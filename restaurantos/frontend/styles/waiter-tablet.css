@@ -43,6 +43,9 @@
   .app-shell-waiter > .app-header #btn-logout { display: none; }
 
   .app-shell-waiter .waiter-workspace {
+    /* Remove the fade-in transform: it would trap viewport-fixed navigation. */
+    animation: none !important;
+    transform: none !important;
     height: calc(100dvh - 48px) !important;
     min-height: 0 !important;
     flex: 1 1 auto;
@@ -226,6 +229,9 @@
 
   /* Active session: one page scroll, no nested menu scroll region. */
   .app-shell-waiter .waiter-active-session {
+    /* Fixed cart sheet must be positioned against the viewport, not this card. */
+    animation: none !important;
+    transform: none !important;
     padding: 8px !important;
     min-width: 0;
     overflow: visible;
