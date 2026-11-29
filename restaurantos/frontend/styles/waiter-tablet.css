@@ -42,6 +42,11 @@
   }
   .app-shell-waiter > .app-header #btn-logout { display: none; }
 
+  .app-shell-waiter #workspace-root-mount {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
   .app-shell-waiter .waiter-workspace {
     /* Remove the fade-in transform: it would trap viewport-fixed navigation. */
     animation: none !important;
