@@ -11,7 +11,9 @@ export class OrderBuilderDrawer {
     this.onUpdateItems = onUpdateItems;
     this.onReviewOrder = onReviewOrder;
     this.container = null;
-    this.isCollapsed = !(this.draftItems && this.draftItems.length);
+    // Tablet POS starts with a compact cart summary; the waiter expands it on demand.
+    // Desktop presentation is unchanged because collapse styles are tablet-scoped.
+    this.isCollapsed = true;
   }
 
   render() {
@@ -70,6 +72,9 @@ export class OrderBuilderDrawer {
         <div class="drawer-header-actions">
           <span class="badge ${this.draftItems.length ? 'badge-info' : ''}" style="font-size:0.75rem; font-weight:700;">
             ${totalQty} Item${totalQty !== 1 ? 's' : ''}
+          </span>
+          <span class="drawer-header-total" style="font-size:0.82rem; font-weight:800; color:var(--accent-primary); white-space:nowrap;">
+            ₹${subtotal.toFixed(2)}
           </span>
           <button type="button" class="drawer-cart-toggle" id="btn-toggle-cart" aria-expanded="${!this.isCollapsed}">
             ${this.isCollapsed ? 'View order' : 'Hide order'} <span aria-hidden="true">${this.isCollapsed ? '⌃' : '⌄'}</span>
