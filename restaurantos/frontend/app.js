@@ -159,7 +159,7 @@ export class ApplicationShell {
     const displayRoleName = session.roleName || session.role_name || session.role || (canonicalRoleId ? canonicalRoleId.replace('role-', '').replace(/-/g, ' ').toUpperCase() : routingWorkspace || 'Staff');
 
     this.appEl.innerHTML = `
-      <div class="flex-col h-full" style="min-height:100vh;">
+      <div class="flex-col h-full ${routingWorkspace === 'waiter' || canonicalRoleId === 'role-waiter' ? 'app-shell-waiter' : ''}" style="min-height:100vh;">
         <!-- Persistent Platform Connectivity Banner -->
         <div id="connectivity-banner-mount" style="width:100%; display:none;"></div>
 
