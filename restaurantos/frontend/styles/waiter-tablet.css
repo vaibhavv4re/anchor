@@ -4,6 +4,7 @@
  * Desktop and every non-waiter workspace retain their existing presentation.
  */
 .waiter-tablet-nav { display: none; }
+.waiter-active-session .drawer-cart-toggle { display: none; }
 
 @media (max-width: 1024px) and (pointer: coarse) {
   /* The waiter shell owns the viewport; the content pane is the only page scroller. */
