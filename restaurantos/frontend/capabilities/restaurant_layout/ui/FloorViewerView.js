@@ -185,20 +185,18 @@ export class FloorViewerView {
 
         if (actionType === 'SEAT_GUESTS') {
           // Open Group 3 CreateSessionModal
-          const modalMount = this.container.querySelector('#inspector-modal-mount');
-          if (modalMount) {
-            modalMount.innerHTML = '';
-            const sessionModal = new CreateSessionModal({
-              tableNumber: projection.tableNumber,
-              onClose: () => { modalMount.innerHTML = ''; },
-              onSessionCreated: (session) => {
-                modalMount.innerHTML = '';
-                this.activeSessionId = session.id;
-                this.updateContent();
-              }
-            });
-            modalMount.appendChild(sessionModal.render());
-          }
+          // Portal the modal to body so transformed floor-view ancestors cannot
+          // trap its fixed overlay beneath the tablet navigation or table grid.
+          const sessionModal = new CreateSessionModal({
+            tableNumber: projection.tableNumber,
+            onClose: () => { sessionModal.modalEl?.remove(); },
+            onSessionCreated: (session) => {
+              sessionModal.modalEl?.remove();
+              this.activeSessionId = session.id;
+              this.updateContent();
+            }
+          });
+          document.body.appendChild(sessionModal.render());
         } else if (actionType === 'OPEN_SESSION' || actionType === 'OPEN_BILL') {
           const activeProj = sessionProjectionService.getActiveProjectionForTable(projection.tableNumber);
           if (activeProj) {
