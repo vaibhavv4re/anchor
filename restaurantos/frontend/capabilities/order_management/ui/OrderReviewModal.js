@@ -78,7 +78,7 @@ export class OrderReviewModal {
 
   bindEvents() {
     this.modalEl.addEventListener('click', (e) => {
-      if (e.target === this.modalEl) {
+      if (e.target === this.modalEl && !this.isSubmitting && !this.pendingOrder) {
         this.modalEl.remove();
         if (this.onClose) this.onClose();
       }
@@ -141,7 +141,7 @@ export class OrderReviewModal {
         this.isSubmitting = false;
         button.disabled = false;
         button.textContent = 'Retry sending order';
-        if (cancelButton) cancelButton.disabled = false;
+        if (cancelButton) cancelButton.disabled = true;
         if (status) {
           status.style.display = 'block';
           status.style.background = 'rgba(220,38,38,.16)';
