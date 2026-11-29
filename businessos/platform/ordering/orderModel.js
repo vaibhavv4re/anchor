@@ -214,10 +214,9 @@ class OrderModel {
 
       // Routing is triggered by order:confirmed. Persist the final aggregate
       // after that synchronous subscriber has embedded its KOT/BOT tickets.
-      const latestOrder = this.getOrder(orderRecord.id, orderRecord.tenantId) || orderRecord;
-      const tickets = latestOrder.tickets || latestOrder.data?.tickets || [];
+      const tickets = orderRecord.tickets || orderRecord.data?.tickets || [];
       if (tickets.length > 0) {
-        await dg.update('orders', latestOrder.id, latestOrder);
+        await dg.update('orders', orderRecord.id, orderRecord);
       }
       return { synced: true, offline: false, tickets };
     } catch (error) {
