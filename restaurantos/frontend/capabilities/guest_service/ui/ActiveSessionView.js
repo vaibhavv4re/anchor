@@ -36,7 +36,7 @@ export class ActiveSessionView {
 
   render() {
     this.container = document.createElement('div');
-    this.container.className = 'card animate-fade-in';
+    this.container.className = 'card animate-fade-in waiter-active-session';
     this.container.style.padding = 'var(--space-xl)';
 
     this.subscribeEvents();
@@ -393,7 +393,7 @@ export class ActiveSessionView {
       </div>
 
       <!-- Menu Browser & Order Builder Layout -->
-      <div class="session-order-workspace" style="display:grid; grid-template-columns:minmax(0, 1fr) 340px; gap:16px; align-items:start; margin-bottom:var(--space-md); width:100%;">
+      <div class="session-order-workspace waiter-session-order-workspace" style="display:grid; grid-template-columns:minmax(0, 1fr) 340px; gap:16px; align-items:start; margin-bottom:var(--space-md); width:100%;">
         <div id="menu-browser-mount" style="min-width:0; width:100%;"></div>
         <div id="order-drawer-mount" style="min-width:0; width:100%; position:sticky; top:12px;"></div>
       </div>

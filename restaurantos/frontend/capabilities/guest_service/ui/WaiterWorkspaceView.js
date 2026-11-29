@@ -134,7 +134,7 @@ export class WaiterWorkspaceView {
       <div class="waiter-workspace animate-fade-in" style="display:flex; flex-direction:column; min-height:calc(100vh - 60px); width:100%;">
         
         <!-- TOP WAITER ACTION & STATUS BAR -->
-        <header style="background:var(--bg-surface-1); border-bottom:1px solid var(--border-subtle); padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <header class="waiter-workspace-header" style="background:var(--bg-surface-1); border-bottom:1px solid var(--border-subtle); padding:12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
           <div style="display:flex; align-items:center; gap:14px;">
             <div style="font-size:1.4rem;">🍽️</div>
             <div>
@@ -154,10 +154,10 @@ export class WaiterWorkspaceView {
         </header>
 
         <!-- MAIN OPERATIONAL WORKSPACE BODY -->
-        <div style="display:flex; flex:1; overflow:hidden;">
+        <div class="waiter-workspace-body" style="display:flex; flex:1; overflow:hidden;">
           
           <!-- STREAMLINED WAITER SIDEBAR (Zero Admin Clutter) -->
-          <aside style="width:220px; background:var(--bg-surface-1); border-right:1px solid var(--border-subtle); padding:16px 12px; display:flex; flex-direction:column; justify-content:space-between;">
+          <aside class="waiter-sidebar" style="width:220px; background:var(--bg-surface-1); border-right:1px solid var(--border-subtle); padding:16px 12px; display:flex; flex-direction:column; justify-content:space-between;">
             <div style="display:flex; flex-direction:column; gap:6px;">
               <div style="font-size:0.7rem; color:var(--text-muted); font-weight:700; text-transform:uppercase; margin-bottom:6px; padding-left:8px;">
                 Service Navigation
@@ -199,9 +199,30 @@ export class WaiterWorkspaceView {
           </aside>
 
           <!-- ACTIVE CONTENT MOUNT -->
-          <main id="waiter-content-mount" style="flex:1; padding:20px; overflow-y:auto; background:var(--bg-app);">
+          <main id="waiter-content-mount" class="waiter-content" style="flex:1; padding:20px; overflow-y:auto; background:var(--bg-app);">
             <!-- Sub-view rendered dynamically here -->
           </main>
+
+          <!-- Tablet-only navigation. The desktop sidebar remains unchanged. -->
+          <nav class="waiter-tablet-nav" aria-label="Waiter workspace navigation">
+            <button type="button" class="waiter-nav-btn ${this.activeSubView === 'floor' ? 'active' : ''}" data-view="floor" aria-label="Floor and tables">
+              <span class="waiter-nav-icon">🪑</span><span>Floor</span>
+            </button>
+            <button type="button" class="waiter-nav-btn ${this.activeSubView === 'service' ? 'active' : ''}" data-view="service" aria-label="Service and pickup">
+              <span class="waiter-nav-icon">🛎️</span><span>Pickup</span>
+              ${readyTablesCount > 0 ? `<span class="waiter-nav-count">${readyTablesCount}</span>` : ''}
+            </button>
+            <button type="button" class="waiter-nav-btn ${this.activeSubView === 'my_tables' ? 'active' : ''}" data-view="my_tables" aria-label="My active tables">
+              <span class="waiter-nav-icon">🍽️</span><span>My Tables</span>
+              <span class="waiter-nav-count">${mySessions.length}</span>
+            </button>
+            <button type="button" class="waiter-nav-btn ${this.activeSubView === 'menu' ? 'active' : ''}" data-view="menu" aria-label="POS menu">
+              <span class="waiter-nav-icon">📋</span><span>Menu</span>
+            </button>
+            <button type="button" class="waiter-nav-btn ${this.activeSubView === 'attendance' ? 'active' : ''}" data-view="attendance" aria-label="My shift and timesheet">
+              <span class="waiter-nav-icon">🕐</span><span>Shift</span>
+            </button>
+          </nav>
         </div>
       </div>
     `;
@@ -255,8 +276,9 @@ export class WaiterWorkspaceView {
       btn.addEventListener('click', () => {
         this.activeSubView = btn.dataset.view;
         this.selectedTableSessionId = null;
-        this.rootMount.querySelectorAll('.waiter-nav-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+        this.rootMount.querySelectorAll('.waiter-nav-btn').forEach(b => {
+          b.classList.toggle('active', b.dataset.view === this.activeSubView);
+        });
         this.mountActiveSubView(waiterName, waiterId, tenantId, session);
       });
     });
