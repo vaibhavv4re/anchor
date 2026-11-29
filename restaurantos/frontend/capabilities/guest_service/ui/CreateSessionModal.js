@@ -23,7 +23,7 @@ export class CreateSessionModal {
 
   render() {
     this.modalEl = document.createElement('div');
-    this.modalEl.className = 'lock-screen-overlay animate-fade-in';
+    this.modalEl.className = 'lock-screen-overlay animate-fade-in waiter-seat-modal';
     this.updateContent();
     return this.modalEl;
   }
