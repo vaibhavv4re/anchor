@@ -18,6 +18,8 @@ export class OrderReviewModal {
     this.onClose = onClose;
     this.onOrderConfirmed = onOrderConfirmed;
     this.modalEl = null;
+    this.pendingOrder = null;
+    this.isSubmitting = false;
   }
 
   render() {
@@ -63,9 +65,10 @@ export class OrderReviewModal {
           <span style="font-size:1.5rem; font-weight:700; color:var(--accent-primary);">₹${subtotal}</span>
         </div>
 
+        <div id="order-confirm-status" role="status" aria-live="polite" style="display:none; margin-bottom:10px; padding:9px 11px; border-radius:7px; font-size:0.82rem;"></div>
         <div style="display:flex; gap:var(--space-md);">
           <button class="btn-secondary" id="btn-cancel-review" style="flex:1;">← Edit Draft</button>
-          <button class="btn-primary" id="btn-confirm-order-action" style="flex:2; padding:12px;">✨ Confirm Order & Dispatch Tickets</button>
+          <button class="btn-primary" id="btn-confirm-order-action" style="flex:2; min-height:44px; padding:12px;">✨ Confirm Order & Dispatch Tickets</button>
         </div>
       </div>
     `;
@@ -86,30 +89,66 @@ export class OrderReviewModal {
       if (this.onClose) this.onClose();
     });
 
-    this.modalEl.querySelector('#btn-confirm-order-action').addEventListener('click', () => {
-      const activeSession = this.sessionId ? sessionModel.getSession(this.sessionId) : null;
-      const sessionWaiterId = activeSession?.assignedWaiterId || activeSession?.assigned_waiter_id;
-      const currentAuth = authEngine.getCurrentSession();
-      const actorId = currentAuth ? currentAuth.employeeId : 'emp-waiter';
-      const waiterId = sessionWaiterId || actorId;
-      const subtotal = this.draftItems.reduce((acc, it) => acc + (it.price * it.quantity), 0);
+    this.modalEl.querySelector('#btn-confirm-order-action').addEventListener('click', async (event) => {
+      if (this.isSubmitting) return;
+      this.isSubmitting = true;
+      const button = event.currentTarget;
+      const status = this.modalEl.querySelector('#order-confirm-status');
+      const cancelButton = this.modalEl.querySelector('#btn-cancel-review');
+      button.disabled = true;
+      button.textContent = 'Sending order…';
+      if (cancelButton) cancelButton.disabled = true;
+      if (status) {
+        status.style.display = 'block';
+        status.style.background = 'var(--bg-surface-2)';
+        status.style.color = 'var(--text-primary)';
+        status.textContent = 'Saving order and dispatching kitchen/bar tickets…';
+      }
 
-      // 1. Create Confirmed Order
-      const confirmedOrder = orderModel.createOrder({
-        sessionId: this.sessionId,
-        tableNumber: this.tableNumber,
-        tableCode: this.tableCode,
-        waiterId,
-        actorId,
-        items: this.draftItems,
-        subtotal
-      });
+      try {
+        if (!this.pendingOrder) {
+          const activeSession = this.sessionId ? sessionModel.getSession(this.sessionId) : null;
+          const sessionWaiterId = activeSession?.assignedWaiterId || activeSession?.assigned_waiter_id;
+          const currentAuth = authEngine.getCurrentSession();
+          const actorId = currentAuth ? currentAuth.employeeId : 'emp-waiter';
+          const waiterId = sessionWaiterId || actorId;
+          const subtotal = this.draftItems.reduce((acc, it) => acc + (it.price * it.quantity), 0);
 
-      // 2. Advance Session Milestone to ORDER_CONFIRMED
-      sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.ORDERS_STARTED);
+          // Create once only. If cloud sync fails, retry the same order rather
+          // than publishing a second order:confirmed event or duplicating KOT/BOT.
+          this.pendingOrder = orderModel.createOrder({
+            sessionId: this.sessionId,
+            tableNumber: this.tableNumber,
+            tableCode: this.tableCode,
+            waiterId,
+            actorId,
+            items: this.draftItems,
+            subtotal
+          });
+        }
 
-      this.modalEl.remove();
-      if (this.onOrderConfirmed) this.onOrderConfirmed(confirmedOrder);
+        const syncResult = await orderModel.syncConfirmedOrder(this.pendingOrder);
+        sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.ORDERS_STARTED);
+
+        if (status && syncResult.offline) {
+          status.textContent = 'Order saved on this device. Cloud sync is pending until connectivity returns.';
+          status.style.background = 'rgba(217,119,6,.16)';
+        }
+        this.modalEl.remove();
+        if (this.onOrderConfirmed) this.onOrderConfirmed(this.pendingOrder);
+      } catch (error) {
+        console.error('[OrderReviewModal] Order confirmation failed:', error);
+        this.isSubmitting = false;
+        button.disabled = false;
+        button.textContent = 'Retry sending order';
+        if (cancelButton) cancelButton.disabled = false;
+        if (status) {
+          status.style.display = 'block';
+          status.style.background = 'rgba(220,38,38,.16)';
+          status.style.color = 'var(--text-primary)';
+          status.textContent = 'Order was not confirmed in the cloud. Your draft is still here and has not been cleared. Check the connection and tap Retry sending order.';
+        }
+      }
     });
   }
 }
