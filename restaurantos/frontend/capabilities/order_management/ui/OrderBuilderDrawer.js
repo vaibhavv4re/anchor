@@ -11,11 +11,12 @@ export class OrderBuilderDrawer {
     this.onUpdateItems = onUpdateItems;
     this.onReviewOrder = onReviewOrder;
     this.container = null;
+    this.isCollapsed = !(this.draftItems && this.draftItems.length);
   }
 
   render() {
     this.container = document.createElement('div');
-    this.container.className = 'card order-builder-drawer animate-fade-in';
+    this.container.className = `card order-builder-drawer animate-fade-in${this.isCollapsed ? ' is-collapsed' : ''}`;
     this.container.style.cssText = 'padding:16px; display:flex; flex-direction:column; background:var(--bg-surface-1); border:1px solid var(--border-subtle); border-radius:8px; width:100%; box-sizing:border-box;';
     this.updateContent();
     return this.container;
@@ -66,9 +67,14 @@ export class OrderBuilderDrawer {
         <div style="font-size:0.9rem; font-weight:800; text-transform:uppercase; color:var(--text-main); display:flex; align-items:center; gap:6px;">
           <span>🛒</span> Current Order Draft
         </div>
-        <span class="badge ${this.draftItems.length ? 'badge-info' : ''}" style="font-size:0.75rem; font-weight:700;">
-          ${totalQty} Item${totalQty !== 1 ? 's' : ''}
-        </span>
+        <div class="drawer-header-actions">
+          <span class="badge ${this.draftItems.length ? 'badge-info' : ''}" style="font-size:0.75rem; font-weight:700;">
+            ${totalQty} Item${totalQty !== 1 ? 's' : ''}
+          </span>
+          <button type="button" class="drawer-cart-toggle" id="btn-toggle-cart" aria-expanded="${!this.isCollapsed}">
+            ${this.isCollapsed ? 'View order' : 'Hide order'} <span aria-hidden="true">${this.isCollapsed ? '⌃' : '⌄'}</span>
+          </button>
+        </div>
       </div>
 
       <!-- Scrollable Items List -->
@@ -77,7 +83,7 @@ export class OrderBuilderDrawer {
       </div>
 
       <!-- Subtotal & Review CTA -->
-      <div style="border-top:1px solid var(--border-subtle); padding-top:12px; margin-top:12px;">
+      <div class="drawer-footer" style="border-top:1px solid var(--border-subtle); padding-top:12px; margin-top:12px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <span style="font-size:0.9rem; font-weight:600; color:var(--text-secondary);">Estimated Total:</span>
           <span style="font-size:1.35rem; font-weight:800; color:var(--accent-primary);">₹${subtotal.toFixed(2)}</span>
@@ -93,6 +99,16 @@ export class OrderBuilderDrawer {
   }
 
   bindEvents() {
+    const toggleCartBtn = this.container.querySelector('#btn-toggle-cart');
+    if (toggleCartBtn) {
+      toggleCartBtn.addEventListener('click', () => {
+        this.isCollapsed = !this.isCollapsed;
+        this.container.classList.toggle('is-collapsed', this.isCollapsed);
+        toggleCartBtn.setAttribute('aria-expanded', String(!this.isCollapsed));
+        toggleCartBtn.innerHTML = `${this.isCollapsed ? 'View order' : 'Hide order'} <span aria-hidden="true">${this.isCollapsed ? '⌃' : '⌄'}</span>`;
+      });
+    }
+
     this.container.querySelectorAll('.btn-qty-plus').forEach(btn => {
       btn.addEventListener('click', () => {
         const idx = parseInt(btn.dataset.idx);
