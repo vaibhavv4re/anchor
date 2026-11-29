@@ -4,8 +4,9 @@
  * Desktop/web presentation remains the existing layout.
  */
 .waiter-tablet-nav { display: none; }
+.waiter-active-session .drawer-cart-toggle { display: none; }
 
-@media (max-width: 1024px) {
+@media (max-width: 1024px) and (pointer: coarse) {
   .app-shell-waiter { min-height: 100vh; min-height: 100dvh; }
   .app-shell-waiter > .app-header {
     padding: 8px 14px; gap: 8px; flex-wrap: nowrap; min-height: 56px;
@@ -110,7 +111,7 @@
 }
 
 /* 8-inch tablet portrait: two-column floor/menu grids, full-width menu and cart sheet. */
-@media (max-width: 900px) and (orientation: portrait) {
+@media (max-width: 900px) and (orientation: portrait) and (pointer: coarse) {
   .app-shell-waiter > .app-header {
     min-height: 52px; padding: 6px 10px;
   }
@@ -218,7 +219,7 @@
   .waiter-active-session .cat-tab { min-height: 46px !important; }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 420px) and (pointer: coarse) {
   .waiter-content .grid-cols-3,
   .waiter-content .grid-responsive-4,
   .waiter-content #table-grid-mount { grid-template-columns: 1fr !important; }
@@ -228,7 +229,7 @@
 }
 
 /* Landscape tablet: keep menu and cart side-by-side while reclaiming shell width. */
-@media (min-width: 761px) and (max-width: 1024px) and (orientation: landscape) {
+@media (min-width: 761px) and (max-width: 1024px) and (orientation: landscape) and (pointer: coarse) {
   .waiter-content { padding: 12px !important; }
   .waiter-active-session .session-order-workspace {
     grid-template-columns: minmax(0, 1fr) minmax(280px, 34%) !important;
