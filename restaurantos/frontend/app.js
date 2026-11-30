@@ -197,6 +197,8 @@ export class ApplicationShell {
             </div>
 
             <button class="btn-secondary" id="btn-lock-session" title="Lock Session" style="padding:8px 12px;">🔒 Lock</button>
+            ${this._canViewSubView(session, 'ca') && this.activeSubView !== 'ca' && this.activeSubView !== 'accounts' ? `<button class="btn-secondary" id="btn-accounts-compliance" title="Accounts & Compliance" style="padding:8px 12px;">📚 Accounts & Compliance</button>` : ''}
+            ${this.activeSubView === 'ca' || this.activeSubView === 'accounts' ? `<button class="btn-secondary" id="btn-back-workspace" title="Return to your workspace" style="padding:8px 12px;">← Back to Workspace</button>` : ''}
             ${this._isObservatoryAllowed(canonicalRoleId) ? `<button class="btn-secondary" id="btn-observatory" title="Observability Control Center" style="padding:8px 12px;">🛰️ Observatory</button>` : ''}
             <button class="btn-secondary" id="btn-logout" title="Clock Out & Logout" style="padding:8px 12px; color:var(--status-danger);">🚪 Logout</button>
           </div>
@@ -235,6 +237,17 @@ export class ApplicationShell {
     // Observatory Control Center takes precedence over normal workspace routing
     // when on its hash route AND the role is allowlisted (superadmin/owner). All
     // other roles fall through to their workspace (fail-closed).
+    // Accounts & Compliance is an explicitly permission-gated cross-workspace
+    // destination. Admin, Owner and Super Admin can open it from their own
+    // workspace without changing their assigned role/workspace. CA remains
+    // read-only inside AccountsCaWorkspaceView.
+    if ((this.activeSubView === 'ca' || this.activeSubView === 'accounts') && this._canViewSubView(session, 'ca')) {
+      const accountsWs = new AccountsCaWorkspaceView(opts);
+      this._activeWorkspaceInstance = accountsWs;
+      await accountsWs.render(rootMount, session);
+      return;
+    }
+
     if (this._isObservatoryRoute(canonicalRoleId)) {
       const obsView = new ObservabilityControlCenterView({
         ...opts,
@@ -528,6 +541,22 @@ export class ApplicationShell {
     if (logoutBtn) {
       logoutBtn.addEventListener('click', () => {
         this.authEngine.logout();
+        this.activeSubView = 'auto';
+        this.render();
+      });
+    }
+
+    const accountsBtn = this.appEl.querySelector('#btn-accounts-compliance');
+    if (accountsBtn) {
+      accountsBtn.addEventListener('click', () => {
+        this.activeSubView = 'ca';
+        this.render();
+      });
+    }
+
+    const backWorkspaceBtn = this.appEl.querySelector('#btn-back-workspace');
+    if (backWorkspaceBtn) {
+      backWorkspaceBtn.addEventListener('click', () => {
         this.activeSubView = 'auto';
         this.render();
       });

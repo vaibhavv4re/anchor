@@ -1107,18 +1107,23 @@ export class AccountsCaWorkspaceView {
   // 5. TAX / GST REPORTING MODULE
   // =========================================================================
   renderTaxTab() {
-    const gst = accountingProjectionService.getGstSummary({ dateFilter: this.dateFilter });
-    const apOverview = accountingProjectionService.getApOverview({ tenantId: null });
-    const inputGst = apOverview.totalDisbursed * 0.05; // Eligible ITC
-    const netGstPosition = gst.totalTaxLiability - inputGst;
+    const gst = accountingProjectionService.getGstSummary({ dateFilter: this.dateFilter }) || {};
+    const apOverview = accountingProjectionService.getApOverview({ tenantId: null }) || {};
+    // Use the canonical projection field names. Normalize absent values so an
+    // empty/new tenant renders zeroes instead of crashing the CA workspace.
+    const outputGst = Number(gst.totalGstLiability) || 0;
+    const outputCgst = Number(gst.outputCgst) || 0;
+    const outputSgst = Number(gst.outputSgst) || 0;
+    const inputGst = (Number(apOverview.totalDisbursed) || 0) * 0.05; // Eligible ITC
+    const netGstPosition = outputGst - inputGst;
 
     return `
       <div style="display:flex; flex-direction:column; gap:24px;">
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:16px;">
           <div class="card" style="padding:20px; background:var(--bg-surface-2); border-left:4px solid #8b5cf6;">
             <div style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">OUTPUT GST (SALES)</div>
-            <div style="font-size:1.8rem; font-weight:800; color:#8b5cf6; margin-top:4px;">₹${gst.totalTaxLiability.toFixed(2)}</div>
-            <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:4px;">CGST: ₹${gst.totalCgst.toFixed(2)} | SGST: ₹${gst.totalSgst.toFixed(2)}</div>
+            <div style="font-size:1.8rem; font-weight:800; color:#8b5cf6; margin-top:4px;">₹${outputGst.toFixed(2)}</div>
+            <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:4px;">CGST: ₹${outputCgst.toFixed(2)} | SGST: ₹${outputSgst.toFixed(2)}</div>
           </div>
 
           <div class="card" style="padding:20px; background:var(--bg-surface-2); border-left:4px solid #10b981;">
@@ -1206,6 +1211,8 @@ export class AccountsCaWorkspaceView {
               </select></div>
             <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">Effective From</label>
               <input id="reg-effective-from" type="date" class="input" style="width:100%; margin-top:4px; padding:10px;" value="${reg.effectiveFrom || ''}" /></div>
+            <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">FSSAI Licence Number</label><input id="reg-fssai" class="input" style="width:100%; margin-top:4px; padding:10px;" value="${reg.fssaiLicense || '11526023000139'}" /></div>
+            <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">Registered Address</label><input id="reg-address" class="input" style="width:100%; margin-top:4px; padding:10px;" value="${reg.address || ''}" /></div>
             <div style="display:flex; align-items:center;"><label style="display:flex; align-items:center; gap:8px; font-weight:700; cursor:pointer; min-height:44px;">
               <input id="reg-registered" type="checkbox" ${reg.isGstRegistered !== false ? 'checked' : ''} /> GST Registered</label></div>
           </div>
@@ -1237,6 +1244,7 @@ export class AccountsCaWorkspaceView {
                 <input id="bar-split-default" type="checkbox" ${bar.splitByDefault ? 'checked' : ''} /> Default new bills to Food/Bar split</label>
             </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:16px;">
+              <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">Maharashtra VAT TIN (Bar bill)</label><input id="bar-vat-tin" class="input" style="width:100%; margin-top:4px; padding:10px;" value="${bar.vatTin || '27353237222V'}" placeholder="Maharashtra VAT TIN" /></div>
               <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">Bar Legal / Trade Name</label>
                 <input id="bar-licence-name" class="input" style="width:100%; margin-top:4px; padding:10px;" value="${bar.licenceName || ''}" placeholder="e.g. Anchor Excise Bar" ${bar.separateExciseLicence ? '' : 'disabled'} /></div>
               <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">Excise Licence No.</label>
@@ -1373,6 +1381,24 @@ export class AccountsCaWorkspaceView {
     const c = this.container;
     if (!c) return;
 
+    // Refresh authoritative configuration when the Tax Setup workspace is opened.
+    // Guard against a render loop: the refreshed data causes one re-render only.
+    if (!this._taxConfigRefreshStarted) {
+      this._taxConfigRefreshStarted = true;
+      taxConfigurationModel.refreshTaxConfiguration().then(() => {
+        if (this.container && this.activeTab === 'tax_setup') this.updateContent();
+      }).catch((err) => {
+        this._taxConfigRefreshStarted = false;
+        const banner = c.querySelector('#tax-save-banner');
+        if (banner) {
+          banner.style.display = 'block';
+          banner.style.background = 'rgba(239,68,68,0.12)';
+          banner.style.color = '#ef4444';
+          banner.textContent = 'Unable to refresh tax configuration from Supabase: ' + (err.message || String(err));
+        }
+      });
+    }
+
     // Live filter of the item-mapping table.
     const search = c.querySelector('#item-map-search');
     if (search) {
@@ -1429,7 +1455,7 @@ export class AccountsCaWorkspaceView {
     // Save -> assemble config from the DOM and persist through the model.
     const btnSave = c.querySelector('#btn-save-tax-config');
     if (btnSave) {
-      btnSave.addEventListener('click', () => {
+      btnSave.addEventListener('click', async () => {
         if (!this._guardWrite()) return;
         try {
           const cfg = taxConfigurationModel.getTaxConfiguration();
@@ -1443,7 +1469,9 @@ export class AccountsCaWorkspaceView {
             stateCode: c.querySelector('#reg-state-code') ? c.querySelector('#reg-state-code').value.trim() : cfg.gstRegistration.stateCode,
             registrationType: c.querySelector('#reg-type') ? c.querySelector('#reg-type').value : cfg.gstRegistration.registrationType,
             effectiveFrom: c.querySelector('#reg-effective-from') ? c.querySelector('#reg-effective-from').value : cfg.gstRegistration.effectiveFrom,
-            isGstRegistered: c.querySelector('#reg-registered') ? c.querySelector('#reg-registered').checked : cfg.gstRegistration.isGstRegistered
+            isGstRegistered: c.querySelector('#reg-registered') ? c.querySelector('#reg-registered').checked : cfg.gstRegistration.isGstRegistered,
+            fssaiLicense: c.querySelector('#reg-fssai') ? c.querySelector('#reg-fssai').value.trim() : cfg.gstRegistration.fssaiLicense,
+            address: c.querySelector('#reg-address') ? c.querySelector('#reg-address').value.trim() : cfg.gstRegistration.address
           };
 
           cfg.serviceCharge = {
@@ -1459,6 +1487,7 @@ export class AccountsCaWorkspaceView {
             splitByDefault: c.querySelector('#bar-split-default') ? c.querySelector('#bar-split-default').checked : false,
             licenceName: c.querySelector('#bar-licence-name') ? c.querySelector('#bar-licence-name').value.trim() : '',
             licenceNumber: c.querySelector('#bar-licence-number') ? c.querySelector('#bar-licence-number').value.trim() : '',
+            vatTin: c.querySelector('#bar-vat-tin') ? c.querySelector('#bar-vat-tin').value.trim() : (cfg.barBilling.vatTin || ''),
             gstin: c.querySelector('#bar-gstin') ? c.querySelector('#bar-gstin').value.trim() : '',
             address: c.querySelector('#bar-address') ? c.querySelector('#bar-address').value.trim() : ''
           };
@@ -1503,7 +1532,10 @@ export class AccountsCaWorkspaceView {
             __default: (cfg.itemTaxMappings && cfg.itemTaxMappings.__default) || 'RESTAURANT_FOOD'
           };
 
-          taxConfigurationModel.saveTaxConfiguration(cfg);
+          btnSave.disabled = true;
+          btnSave.dataset.originalLabel = btnSave.textContent;
+          btnSave.textContent = 'Saving to Supabase…';
+          await taxConfigurationModel.saveTaxConfiguration(cfg);
 
           const banner = c.querySelector('#tax-save-banner');
           if (banner) {
@@ -1511,7 +1543,7 @@ export class AccountsCaWorkspaceView {
             banner.style.background = 'rgba(16,185,129,0.15)';
             banner.style.color = '#10b981';
             banner.style.border = '1px solid rgba(16,185,129,0.3)';
-            banner.textContent = '✅ Tax configuration saved. New bills will use these rates immediately.';
+            banner.textContent = '✅ Saved and verified in Supabase. Configuration and audit history are available across devices.';
           }
           // Re-render after a short beat so the banner is visible briefly.
           setTimeout(() => this.updateContent(), 700);
@@ -1522,8 +1554,11 @@ export class AccountsCaWorkspaceView {
             banner.style.background = 'rgba(239,68,68,0.15)';
             banner.style.color = '#ef4444';
             banner.style.border = '1px solid rgba(239,68,68,0.3)';
-            banner.textContent = '⚠️ Failed to save: ' + (err && err.message ? err.message : String(err));
+            banner.textContent = '⚠️ ' + (err && err.message ? err.message : String(err));
           }
+        } finally {
+          btnSave.disabled = false;
+          btnSave.textContent = btnSave.dataset.originalLabel || '💾 Save Configuration';
         }
       });
     }
