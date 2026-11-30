@@ -1212,24 +1212,31 @@ export class CashierWorkspaceView {
           <div style="font-size:2rem; font-weight:800; color:var(--accent-primary);">₹${amount.toFixed(2)}</div>
         </div>
 
-        <div style="margin-bottom:16px;">
-          <label style="font-size:0.85rem; font-weight:700; display:block; margin-bottom:8px;">Select Payment Method:</label>
-          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
-            <button class="btn-pay-method active" data-method="UPI" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--accent-primary); background:var(--bg-surface-2); cursor:pointer;">
-              📱 UPI / QR
-            </button>
-            <button class="btn-pay-method" data-method="CASH" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--border-subtle); background:var(--bg-surface-2); cursor:pointer;">
-              💵 Cash
-            </button>
-            <button class="btn-pay-method" data-method="CARD" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--border-subtle); background:var(--bg-surface-2); cursor:pointer;">
-              💳 Card
-            </button>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; padding:10px 12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:8px;">
+          <div><div style="font-weight:800; font-size:0.9rem;">Split payment</div><div style="font-size:0.75rem; color:var(--text-muted);">Accept this bill through more than one method</div></div>
+          <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; font-weight:800; cursor:pointer;"><input id="toggle-split-payment" type="checkbox" style="width:18px; height:18px; accent-color:var(--accent-primary);" /> Enable</label>
+        </div>
+        <div id="single-payment-panel">
+          <div style="margin-bottom:16px;">
+            <label style="font-size:0.85rem; font-weight:700; display:block; margin-bottom:8px;">Select Payment Method:</label>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+              <button class="btn-pay-method active" data-method="UPI" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--accent-primary); background:var(--bg-surface-2); cursor:pointer;">📱 UPI / QR</button>
+              <button class="btn-pay-method" data-method="CASH" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--border-subtle); background:var(--bg-surface-2); cursor:pointer;">💵 Cash</button>
+              <button class="btn-pay-method" data-method="CARD" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--border-subtle); background:var(--bg-surface-2); cursor:pointer;">💳 Card</button>
+            </div>
+          </div>
+          <div style="margin-bottom:20px;">
+            <label style="font-size:0.85rem; font-weight:700; display:block; margin-bottom:4px;">Reference No. / Notes (Optional):</label>
+            <input type="text" id="input-pay-ref" class="input-field w-full" placeholder="e.g. UPI Ref # 984729103" style="padding:10px; font-size:0.9rem;" />
           </div>
         </div>
-
-        <div style="margin-bottom:20px;">
-          <label style="font-size:0.85rem; font-weight:700; display:block; margin-bottom:4px;">Reference No. / Notes (Optional):</label>
-          <input type="text" id="input-pay-ref" class="input-field w-full" placeholder="e.g. UPI Ref # 984729103" style="padding:10px; font-size:0.9rem;" />
+        <div id="split-payment-panel" style="display:none; margin-bottom:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><label style="font-size:0.85rem; font-weight:800;">Payment breakdown</label><button type="button" id="btn-add-split-payment" class="btn-secondary" style="padding:6px 10px; font-size:0.78rem; font-weight:800;">＋ Add method</button></div>
+          <div id="split-payment-rows" style="display:flex; flex-direction:column; gap:10px;"></div>
+          <div style="margin-top:12px; padding:12px; border-radius:8px; background:var(--bg-surface-2); border:1px solid var(--border-subtle);">
+            <div style="display:flex; justify-content:space-between; font-size:0.85rem;"><span>Allocated</span><strong id="split-payment-allocated">₹0.00</strong></div>
+            <div style="display:flex; justify-content:space-between; font-size:0.85rem; margin-top:5px;"><span>Remaining</span><strong id="split-payment-remaining">₹${amount.toFixed(2)}</strong></div>
+          </div>
         </div>
 
         <button id="btn-confirm-payment-final" class="btn-primary w-full" style="padding:12px; font-weight:800; font-size:1.05rem; background:var(--status-success); color:#000; cursor:pointer;">
@@ -1239,17 +1246,77 @@ export class CashierWorkspaceView {
     `;
 
     let selectedMethod = 'UPI';
+    let splitMode = false;
+    let splitEntries = [{ paymentMethod: 'UPI', amount: Number(amount.toFixed(2)), referenceNo: '' }];
     const methodBtns = modalEl.querySelectorAll('.btn-pay-method');
     methodBtns.forEach(btn => {
       btn.addEventListener('click', () => {
-        methodBtns.forEach(b => {
-          b.style.borderColor = 'var(--border-subtle)';
-          b.classList.remove('active');
-        });
+        methodBtns.forEach(b => { b.style.borderColor = 'var(--border-subtle)'; b.classList.remove('active'); });
         btn.style.borderColor = 'var(--accent-primary)';
         btn.classList.add('active');
         selectedMethod = btn.dataset.method;
       });
+    });
+
+    const splitToggle = modalEl.querySelector('#toggle-split-payment');
+    const singlePanel = modalEl.querySelector('#single-payment-panel');
+    const splitPanel = modalEl.querySelector('#split-payment-panel');
+    const confirmPaymentBtn = modalEl.querySelector('#btn-confirm-payment-final');
+    const moneyText = value => '₹' + Number(value || 0).toFixed(2);
+    const renderSplitRows = () => {
+      const rows = modalEl.querySelector('#split-payment-rows');
+      rows.innerHTML = splitEntries.map((entry, index) => `
+        <div data-split-row="${index}" style="padding:10px; border:1px solid var(--border-subtle); border-radius:8px; background:var(--bg-surface-2);">
+          <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+            <select class="input-field split-payment-method" data-index="${index}" style="flex:1; padding:8px; font-size:0.85rem;">
+              <option value="UPI" ${entry.paymentMethod === 'UPI' ? 'selected' : ''}>📱 UPI / QR</option>
+              <option value="CASH" ${entry.paymentMethod === 'CASH' ? 'selected' : ''}>💵 Cash</option>
+              <option value="CARD" ${entry.paymentMethod === 'CARD' ? 'selected' : ''}>💳 Card</option>
+            </select>
+            <button type="button" class="btn-remove-split-payment" data-index="${index}" ${splitEntries.length === 1 ? 'disabled' : ''} style="padding:6px 9px; border:1px solid var(--border-subtle); border-radius:6px; background:transparent; color:var(--text-secondary);">✕</button>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <input class="input-field split-payment-amount" data-index="${index}" type="number" min="0.01" step="0.01" value="${entry.amount}" placeholder="Amount" style="padding:9px; min-width:0;" />
+            <input class="input-field split-payment-reference" data-index="${index}" type="text" value="${entry.referenceNo || ''}" placeholder="Reference (optional)" style="padding:9px; min-width:0;" />
+          </div>
+        </div>`).join('');
+      rows.querySelectorAll('.split-payment-method').forEach(el => el.addEventListener('change', () => { splitEntries[Number(el.dataset.index)].paymentMethod = el.value; updateSplitSummary(); }));
+      rows.querySelectorAll('.split-payment-amount').forEach(el => el.addEventListener('input', () => { splitEntries[Number(el.dataset.index)].amount = Number(el.value); updateSplitSummary(); }));
+      rows.querySelectorAll('.split-payment-reference').forEach(el => el.addEventListener('input', () => { splitEntries[Number(el.dataset.index)].referenceNo = el.value; }));
+      rows.querySelectorAll('.btn-remove-split-payment').forEach(el => el.addEventListener('click', () => {
+        if (splitEntries.length <= 1) return;
+        splitEntries.splice(Number(el.dataset.index), 1); renderSplitRows(); updateSplitSummary();
+      }));
+    };
+    const updateSplitSummary = () => {
+      const allocated = splitEntries.reduce((sum, entry) => sum + (Number.isFinite(entry.amount) ? entry.amount : 0), 0);
+      const remaining = Math.round((amount - allocated) * 100) / 100;
+      modalEl.querySelector('#split-payment-allocated').textContent = moneyText(allocated);
+      const remainingEl = modalEl.querySelector('#split-payment-remaining');
+      remainingEl.textContent = moneyText(Math.abs(remaining) < 0.005 ? 0 : remaining);
+      remainingEl.style.color = Math.abs(remaining) < 0.005 ? 'var(--status-success)' : (remaining < 0 ? 'var(--status-danger)' : 'var(--status-warning)');
+      const valid = splitEntries.length > 0 && splitEntries.every(e => ['UPI', 'CASH', 'CARD'].includes(e.paymentMethod) && Number.isFinite(e.amount) && e.amount > 0) && Math.abs(remaining) <= 0.01;
+      confirmPaymentBtn.disabled = !valid;
+      confirmPaymentBtn.style.opacity = valid ? '1' : '0.55';
+      confirmPaymentBtn.textContent = valid ? `✅ Confirm Split Settlement (${moneyText(allocated)})` : `Allocation must match bill total (${moneyText(amount)})`;
+    };
+    modalEl.querySelector('#btn-add-split-payment').addEventListener('click', () => {
+      const allocated = splitEntries.reduce((sum, entry) => sum + (Number.isFinite(entry.amount) ? entry.amount : 0), 0);
+      splitEntries.push({ paymentMethod: 'CASH', amount: Math.max(0, Math.round((amount - allocated) * 100) / 100), referenceNo: '' });
+      renderSplitRows(); updateSplitSummary();
+    });
+    splitToggle.addEventListener('change', () => {
+      splitMode = splitToggle.checked;
+      singlePanel.style.display = splitMode ? 'none' : 'block';
+      splitPanel.style.display = splitMode ? 'block' : 'none';
+      if (splitMode) {
+        splitEntries = [{ paymentMethod: selectedMethod, amount: Number(amount.toFixed(2)), referenceNo: '' }];
+        renderSplitRows(); updateSplitSummary();
+      } else {
+        confirmPaymentBtn.disabled = false;
+        confirmPaymentBtn.style.opacity = '1';
+        confirmPaymentBtn.textContent = `✅ Confirm Payment Settlement (₹${amount.toFixed(2)})`;
+      }
     });
 
     const closeBtn = modalEl.querySelector('#btn-close-pay-modal');
@@ -1258,34 +1325,29 @@ export class CashierWorkspaceView {
     const confirmBtn = modalEl.querySelector('#btn-confirm-payment-final');
     if (confirmBtn) {
       confirmBtn.addEventListener('click', () => {
-        const refNo = modalEl.querySelector('#input-pay-ref').value;
+        const refNo = splitMode ? '' : modalEl.querySelector('#input-pay-ref').value;
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier') : 'Cashier Desk';
 
-        // 1. Record immutable payment record via paymentModel (linked to invoiceNo)
-        const paymentRecord = paymentModel.recordPayment({
-          sessionId,
-          invoiceNumber: invoiceNo,
-          amount,
-          paymentMethod: selectedMethod,
-          referenceNo: refNo,
-          receivedBy: cashierId,
-          receivedByName: cashierName
-        });
+        let paymentRecords;
+        try {
+          paymentRecords = splitMode
+            ? paymentModel.recordPaymentBatch({ sessionId, invoiceNumber: invoiceNo, expectedAmount: amount, entries: splitEntries, receivedBy: cashierId, receivedByName: cashierName })
+            : [paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName })];
+        } catch (error) {
+          alert(error.message || 'Unable to record payment. Please verify the payment amounts.');
+          return;
+        }
 
-        // 2. Transition session milestone to PAYMENT_RECEIVED & table to PAID_CLEARING
+        // Preserve the existing one-time bill settlement lifecycle for both modes.
         sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
         sessionModel.updateSession(sessionId, { billStatus: 'PAID', paymentStatus: 'SETTLED' });
         tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
+        platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
 
-        platformEventBus.publish('table:state:changed', {
-          tableNumber: tableNo,
-          newState: PhysicalTableStates.PAID_CLEARING,
-          sessionId
-        });
-
-        alert(`✅ Payment ${paymentRecord.paymentId} of ₹${amount.toFixed(2)} via ${selectedMethod} SETTLED for Table ${tableNo}! Invoice: ${paymentRecord.invoiceNumber}. Table status set to PAID / CLEARING.`);
+        const paymentSummary = paymentRecords.map(p => `${p.paymentMethod} ₹${p.amount.toFixed(2)}`).join(' + ');
+        alert(`✅ Payment of ₹${amount.toFixed(2)} SETTLED for Table ${tableNo} via ${paymentSummary}. Invoice: ${invoiceNo}. Table status set to PAID / CLEARING.`);
         modalEl.remove();
         this.updateContent(sessionUser);
       });
