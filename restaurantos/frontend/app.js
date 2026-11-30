@@ -46,6 +46,7 @@ import { ManagerWorkspaceView } from './capabilities/manager/ui/ManagerWorkspace
 import { InventoryWorkspaceView } from './capabilities/inventory/ui/InventoryWorkspaceView.js';
 import { KitchenDisplaySystemView } from './capabilities/kitchen/ui/KitchenDisplaySystemView.js';
 import { WaiterWorkspaceView } from './capabilities/guest_service/ui/WaiterWorkspaceView.js';
+import { MobileWaiterWorkspaceView } from './capabilities/guest_service/mobile/MobileWaiterWorkspaceView.js';
 import { AccountsCaWorkspaceView } from './capabilities/accounting/ui/AccountsCaWorkspaceView.js';
 import { OwnerWorkspaceView } from './capabilities/owner/ui/OwnerWorkspaceView.js';
 import { ObservabilityControlCenterView } from './capabilities/observability/ui/ObservabilityControlCenterView.js';
@@ -283,7 +284,8 @@ export class ApplicationShell {
     } else if (this.activeSubView === 'kds' || routingWorkspace === 'kds') {
       this.renderKDSWorkspace(rootMount, session);
     } else if (routingWorkspace === 'waiter' || canonicalRoleId === 'role-waiter') {
-      const waiterWs = new WaiterWorkspaceView(opts);
+      const WaiterView = waiterViewMode === 'mobile' ? MobileWaiterWorkspaceView : WaiterWorkspaceView;
+      const waiterWs = new WaiterView(opts);
       if (this._waiterViewSnapshot) {
         waiterWs.activeSubView = this._waiterViewSnapshot.activeSubView || 'floor';
         waiterWs.selectedTableSessionId = this._waiterViewSnapshot.selectedTableSessionId || null;
