@@ -4167,6 +4167,51 @@ export class InventoryWorkspaceView {
 
     let poBasket = []; // Array of [{ itemCode, itemName, supplierSku, quantity, uom, catalogueUnitPrice, poUnitPrice, priceOverride, lineTotal }]
 
+    const getItemCode = item => item && (item.itemCode || item.item_code || item.sku || item.id);
+    const getPackagingDefinitions = item => {
+      const defs = item && (item.packagingDefinitions || item.packaging_definitions || item.data?.packagingDefinitions || item.data?.packaging_definitions);
+      return Array.isArray(defs) ? defs : [];
+    };
+    const getSupplierPackDefinitions = item => {
+      const supplierCode = (selSup?.value || '').toUpperCase().trim();
+      return getPackagingDefinitions(item).filter(d => {
+        const owner = String(d.supplierId || d.supplierCode || '').toUpperCase().trim();
+        return owner === supplierCode || !owner;
+      });
+    };
+    const getDefinitionPurchaseUom = d => d?.levels?.[0]?.unitCode || '';
+    const getDefinitionContent = d => {
+      const levels = d?.levels || [];
+      if (levels.length < 2) return null;
+      let qty = 1;
+      for (let i=1;i<levels.length;i++) qty *= Number(levels[i].childQuantity || 1);
+      return { quantity: qty, uom: d.contentUom || levels[levels.length-1].unitCode };
+    };
+    const findPackDefinition = (item, uom) => getSupplierPackDefinitions(item).find(d => getDefinitionPurchaseUom(d) === uom) || null;
+    const getCatalogueUom = row => row.cataloguePriceUom || row.originalCatalogueUom || row.uom || 'KG';
+    const getCataloguePriceForPack = (row, definition) => {
+      const basePrice = Number(row.originalCatalogueUnitPrice ?? row.catalogueUnitPrice ?? 0);
+      const catalogueUom = getCatalogueUom(row);
+      if (!definition) return { price: basePrice, uom: catalogueUom };
+      const content = getDefinitionContent(definition);
+      if (!content) return { price: basePrice, uom: catalogueUom };
+      const converted = convertMeasurement(content.quantity, content.uom, catalogueUom);
+      return { price: basePrice * converted, uom: catalogueUom };
+    };
+    const refreshBasketPack = row => {
+      const item = items.find(i => String(getItemCode(i)).toUpperCase() === String(row.itemCode).toUpperCase()) || {};
+      const definition = findPackDefinition(item, row.uom);
+      row.packagingDefinitionId = definition?.id || null;
+      row.packagingDefinitionSnapshot = definition ? JSON.parse(JSON.stringify(definition)) : null;
+      const pricing = getCataloguePriceForPack(row, definition);
+      row.catalogueUnitPrice = pricing.price;
+      if (!row.priceManuallyOverridden) row.poUnitPrice = pricing.price;
+      row.lineTotal = (Number(row.quantity) || 0) * (Number(row.poUnitPrice) || 0);
+      row.packagingContentQuantity = definition ? getDefinitionContent(definition)?.quantity : null;
+      row.packagingContentUom = definition ? getDefinitionContent(definition)?.uom : null;
+    };
+
+
     mount.innerHTML = `
       <div class="card animate-fade-in" style="background:var(--bg-surface-1); padding:24px; border-radius:8px; max-width:1280px; margin:0 auto;">
         <!-- Top Navigation & Header -->
@@ -4392,8 +4437,17 @@ export class InventoryWorkspaceView {
                     <td style="padding:10px;">
                       <input type="number" class="inp-basket-qty" data-idx="${idx}" value="${row.quantity}" min="0.01" step="any" style="width:80px; padding:6px 8px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-surface-2); font-weight:700; text-align:center; color:var(--text-main);" />
                     </td>
-                    <td style="padding:10px;">
-                      <span class="badge badge-secondary" style="font-weight:700;">${row.uom || 'KG'}</span>
+                    <td style="padding:10px; min-width:150px;">
+                      <select class="sel-basket-uom" data-idx="${idx}" style="max-width:125px;padding:6px;background:var(--bg-surface-2);color:var(--text-main);border:1px solid var(--border-subtle);border-radius:4px;">
+                        ${(() => {
+                          const item = items.find(i => String(getItemCode(i)).toUpperCase() === String(row.itemCode).toUpperCase()) || {};
+                          const defs = getSupplierPackDefinitions(item);
+                          const options = defs.map(d => getDefinitionPurchaseUom(d)).filter(Boolean);
+                          if (!options.includes(row.uom)) options.unshift(row.uom || getCatalogueUom(row));
+                          return [...new Set(options)].map(u => '<option value="' + u + '" ' + (u === row.uom ? 'selected' : '') + '>' + u + '</option>').join('');
+                        })()}
+                      </select>
+                      <button type="button" class="btn-po-quick-pack" data-idx="${idx}" style="display:block;margin-top:5px;padding:4px 6px;font-size:.68rem;">+ Add pack</button>
                     </td>
                     <td style="padding:10px; color:var(--text-muted); font-family:monospace;">
                       ₹${cataloguePrice.toLocaleString('en-IN', {minimumFractionDigits:2})}
@@ -4427,6 +4481,22 @@ export class InventoryWorkspaceView {
         </div>
       `;
 
+
+      tableContainer.querySelectorAll('.sel-basket-uom').forEach(sel => {
+        sel.addEventListener('change', e => {
+          const idx = Number(e.target.dataset.idx), row = poBasket[idx];
+          if (!row) return;
+          row.uom = e.target.value;
+          row.priceManuallyOverridden = false;
+          refreshBasketPack(row);
+          renderOrderItemsTable();
+          updateSummarySidebar();
+        });
+      });
+      tableContainer.querySelectorAll('.btn-po-quick-pack').forEach(btn => {
+        btn.addEventListener('click', () => openQuickPackagingModal(Number(btn.dataset.idx)));
+      });
+
       // Wire row input change listeners
       tableContainer.querySelectorAll('.inp-basket-qty').forEach(inp => {
         inp.addEventListener('input', (e) => {
@@ -4452,6 +4522,7 @@ export class InventoryWorkspaceView {
           const val = parseFloat(e.target.value) || 0;
           if (poBasket[idx]) {
             poBasket[idx].poUnitPrice = val;
+            poBasket[idx].priceManuallyOverridden = true;
             poBasket[idx].priceOverride = Math.abs(val - poBasket[idx].catalogueUnitPrice) > 0.01;
             poBasket[idx].lineTotal = poBasket[idx].quantity * val;
             renderOrderItemsTable(); // Re-render to show/hide override badge
@@ -4513,6 +4584,67 @@ export class InventoryWorkspaceView {
 
     selSup.addEventListener('change', onSupplierChange);
     onSupplierChange(); // Initial calculation
+
+
+    // Quick-add supplier pack definition without leaving the PO builder.
+    const openQuickPackagingModal = (basketIndex) => {
+      const row = poBasket[basketIndex];
+      if (!row) return;
+      const item = items.find(i => String(getItemCode(i)).toUpperCase() === String(row.itemCode).toUpperCase()) || {};
+      const itemCode = getItemCode(item) || row.itemCode;
+      const itemName = item.itemName || item.item_name || row.itemName;
+      const supplierCode = selSup.value;
+      const overlay = document.createElement('div');
+      overlay.id = 'po-quick-pack-overlay';
+      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.68);display:flex;align-items:center;justify-content:center;z-index:10050;padding:16px;';
+      const countUoms = Object.values(UOM_REGISTRY).filter(u => u.family === 'COUNT' && u.isContainer).map(u => u.code);
+      const measureUoms = Object.values(UOM_REGISTRY).filter(u => ['WEIGHT','VOLUME'].includes(u.family) || (u.family === 'COUNT' && !u.isContainer)).map(u => u.code);
+      const opts = (list, selected) => list.map(u => '<option value="'+u+'" '+(u===selected?'selected':'')+'>'+u+'</option>').join('');
+      overlay.innerHTML = `
+        <div style="width:100%;max-width:560px;background:var(--bg-surface-1);border:1px solid var(--border-subtle);border-radius:10px;padding:20px;max-height:90vh;overflow:auto;">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><h3 style="margin:0;">Quick add packaging</h3><button id="po-pack-close" type="button">✕</button></div>
+          <p style="color:var(--text-muted);font-size:.85rem;">${itemName} (${itemCode}) · ${supplierCode}</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <label>Purchase pack unit<select id="qpk-pack" style="width:100%;padding:9px;">${opts(countUoms,'CASE')}</select></label>
+            <label>Units per pack<input id="qpk-count" type="number" min=".0001" step="any" value="12" style="width:100%;padding:9px;"></label>
+            <label>Inner unit<select id="qpk-inner" style="width:100%;padding:9px;">${opts(countUoms,'BOTTLE')}</select></label>
+            <label>Content per inner unit<input id="qpk-content" type="number" min=".0001" step="any" value="650" style="width:100%;padding:9px;"></label>
+            <label>Content unit<select id="qpk-uom" style="width:100%;padding:9px;">${opts(measureUoms,'ML')}</select></label>
+          </div>
+          <div id="qpk-preview" style="padding:10px;background:var(--bg-surface-2);margin-top:12px;border-radius:6px;">1 CASE = 12 BOTTLE = 7,800 ML</div>
+          <p style="font-size:.75rem;color:var(--text-muted);">Saved to this SKU for this supplier. It will be available in future purchase orders and goods receipts.</p>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;"><button id="qpk-cancel" type="button" class="btn-secondary">Cancel</button><button id="qpk-save" type="button" class="btn-primary">Save pack & use it</button></div>
+        </div>`;
+      document.body.appendChild(overlay);
+      const q = id => overlay.querySelector('#'+id);
+      const preview = () => { const n=Number(q('qpk-count').value), v=Number(q('qpk-content').value); q('qpk-preview').textContent = n>0&&v>0 ? '1 '+q('qpk-pack').value+' = '+n+' '+q('qpk-inner').value+' = '+(n*v).toLocaleString('en-IN')+' '+q('qpk-uom').value : 'Enter positive quantities'; };
+      ['qpk-pack','qpk-inner','qpk-uom'].forEach(id=>q(id).addEventListener('change',preview));
+      ['qpk-count','qpk-content'].forEach(id=>q(id).addEventListener('input',preview));
+      const close=()=>overlay.remove();
+      q('po-pack-close').addEventListener('click',close); q('qpk-cancel').addEventListener('click',close);
+      q('qpk-save').addEventListener('click',async()=>{
+        try {
+          const pack=q('qpk-pack').value, inner=q('qpk-inner').value, uom=q('qpk-uom').value;
+          const count=Number(q('qpk-count').value), content=Number(q('qpk-content').value);
+          if(!pack||!inner||!uom||!(count>0)||!(content>0)) throw new Error('Select all units and enter positive quantities.');
+          const definitions=getPackagingDefinitions(item).map(d=>({...d}));
+          const next={id:'pkg-'+itemCode+'-'+supplierCode+'-'+Date.now(),itemCode,supplierId:supplierCode,isDefault:definitions.length===0,contentUom:uom,
+            levels:inner===uom
+              ? [{id:'l1',unitCode:pack,isPurchaseUnit:true,isStockUnit:true},{id:'l2',unitCode:uom,childQuantity:count*content,isConsumptionUnit:true,isStockUnit:true}]
+              : [{id:'l1',unitCode:pack,isPurchaseUnit:true,isStockUnit:true},{id:'l2',parentId:'l1',unitCode:inner,childQuantity:count,isStockUnit:true,isSaleUnit:true},{id:'l3',parentId:'l2',unitCode:uom,childQuantity:content,isConsumptionUnit:true}],
+            createdAt:new Date().toISOString(),createdBy:(session&&session.userName)||'Inventory Manager'};
+          const existing=definitions.findIndex(d=>String(d.supplierId||'').toUpperCase()===supplierCode.toUpperCase() && getDefinitionPurchaseUom(d)===pack);
+          if(existing>=0) { if(!confirm('This supplier pack already exists. Replace it for future receipts?')) return; definitions[existing]={...next,id:definitions[existing].id,createdAt:definitions[existing].createdAt}; }
+          else definitions.push(next);
+          const data={...(item.data||{}),packagingDefinitions:definitions,packaging_definitions:definitions};
+          await inventoryItemModel.updateItem(itemCode,{data,packagingDefinitions:definitions,packaging_definitions:definitions},(session&&session.userName)||'Inventory Manager',tenantId);
+          Object.assign(item,{data,packagingDefinitions:definitions,packaging_definitions:definitions});
+          row.uom=pack; row.priceManuallyOverridden=false; refreshBasketPack(row);
+          close(); renderOrderItemsTable(); updateSummarySidebar();
+        } catch(err) { alert(err.message||String(err)); }
+      });
+      preview();
+    };
 
     // Open Supplier-Aware Item Picker Modal
     const openItemPickerModal = () => {
@@ -4674,17 +4806,26 @@ export class InventoryWorkspaceView {
             const itemName = itemObj.itemName || itemObj.item_name || catRecord.supplierItemName || catRecord.supplier_item_name || catRecord.data?.supplierItemName || code;
             const supplierSku = catRecord.supplierSku || catRecord.supplier_sku || catRecord.data?.supplierSku || '';
 
-            poBasket.push({
-              itemCode: code,
+            const itemCode = code;
+            const basketRow = {
+              itemCode,
               itemName,
               supplierSku,
-              quantity: 10, // Default PO order quantity
+              quantity: 10,
               uom,
+              originalCatalogueUom: uom,
+              originalCatalogueUnitPrice: price,
+              cataloguePriceUom: uom,
               catalogueUnitPrice: price,
               poUnitPrice: price,
               priceOverride: false,
+              priceManuallyOverridden: false,
               lineTotal: 10 * price
-            });
+            };
+            const preferredDefinition = getSupplierPackDefinitions(itemObj)[0];
+            if (preferredDefinition) basketRow.uom = getDefinitionPurchaseUom(preferredDefinition);
+            refreshBasketPack(basketRow);
+            poBasket.push(basketRow);
           }
         });
 
@@ -4743,6 +4884,12 @@ export class InventoryWorkspaceView {
           supplierSku: b.supplierSku,
           quantity: b.quantity,
           uom: b.uom,
+          purchaseUom: b.uom,
+          packagingDefinitionId: b.packagingDefinitionId || null,
+          packagingDefinitionSnapshot: b.packagingDefinitionSnapshot || null,
+          packagingContentQuantity: b.packagingContentQuantity || null,
+          packagingContentUom: b.packagingContentUom || null,
+          cataloguePriceUom: b.cataloguePriceUom || b.originalCatalogueUom || b.uom,
           catalogueUnitPrice: b.catalogueUnitPrice,
           poUnitPrice: b.poUnitPrice,
           priceOverride: b.priceOverride,
