@@ -123,7 +123,7 @@ export class ActiveSessionView {
         ` : ''}
 
         <!-- GUEST UPDATE SCRIPT -->
-        <div style="background:rgba(59, 130, 246, 0.08); border-left:4px solid #3b82f6; padding:10px 14px; border-radius:6px; margin-bottom:14px;">
+        <div class="kitchen-guest-update" style="background:rgba(59, 130, 246, 0.08); border-left:4px solid #3b82f6; padding:10px 14px; border-radius:6px; margin-bottom:14px;">
           <div style="font-size:0.75rem; color:#60a5fa; font-weight:800; text-transform:uppercase; letter-spacing:0.5px;">💬 Guest Update Copy</div>
           <div style="font-size:0.9rem; font-weight:700; color:var(--text-primary); margin-top:2px;">
             "${projection.guestScript}"
@@ -154,7 +154,7 @@ export class ActiveSessionView {
             const elapsedStr = item.elapsedMinutes ? `Kitchen elapsed: ${item.elapsedMinutes} min` : 'Just ordered';
 
             return `
-              <div class="kitchen-item-row" style="display:flex; justify-content:space-between; align-items:center; background:${bgCol}; padding:8px 12px; border-radius:6px; border-left:3px solid ${borderCol};">
+              <div class="kitchen-item-row" data-status="${item.status}" style="display:flex; justify-content:space-between; align-items:center; background:${bgCol}; padding:8px 12px; border-radius:6px; border-left:3px solid ${borderCol};">
                 <div>
                   <span style="font-weight:800; color:var(--accent-primary);">${item.quantity}x</span> 
                   <span style="font-weight:700; font-size:0.9rem; color:var(--text-primary);">${item.name}</span>
