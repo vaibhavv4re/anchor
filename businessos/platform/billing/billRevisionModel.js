@@ -68,7 +68,7 @@ class BillRevisionModel {
    * @param {Object} params { sessionId, tableNumber, tableCode, items, subtotal, discountRecords, waiterId, waiterName, tenantId, correlationId }
    * @returns {Object} Bill Revision Record
    */
-  createRevision({ sessionId, tableNumber, tableCode, items = [], subtotal = 0, discountRecords = [], waiterId = 'emp-waiter', waiterName = 'Staff', tenantId = null, correlationId = null, operationId = null }) {
+  createRevision({ sessionId, tableNumber, tableCode, items = [], subtotal = 0, discountRecords = [], waiterId = 'emp-waiter', waiterName = 'Staff', tenantId = null, correlationId = null, operationId = null, includeServiceCharge = true }) {
     const targetTenantId = this._getTenantId(tenantId);
     const primaryTenant = tenantModel.getPrimaryTenant() || {};
     
@@ -139,7 +139,8 @@ class BillRevisionModel {
       items: taxEngineItems,
       discountRecords: discountRecords || [],
       isIntraState: true,
-      tenantId: targetTenantId
+      tenantId: targetTenantId,
+      includeServiceCharge
     });
 
     const grossSales = billTax.grossSales || finalSubtotal || 0;
@@ -188,6 +189,7 @@ class BillRevisionModel {
       sgstAmount,
       serviceChargePercent,
       serviceChargeAmount,
+      serviceChargeApplied: includeServiceCharge,
       
       grandTotal,
       grand_total: grandTotal,
@@ -321,6 +323,19 @@ class BillRevisionModel {
       return all[idx];
     }
     return null;
+  }
+
+  /** Preview the tax totals for an existing revision without mutating it. */
+  previewRevisionTax(revision, includeServiceCharge = true, tenantId = null) {
+    if (!revision) throw new Error('BILL_REVISION_NOT_FOUND');
+    const targetTenantId = this._getTenantId(tenantId || revision.tenantId || revision.tenant_id);
+    return taxConfigurationModel.computeBillTax({
+      items: this._enrichItemsForTax(revision.items || [], targetTenantId),
+      discountRecords: revision.discountRecords || [],
+      isIntraState: true,
+      tenantId: targetTenantId,
+      includeServiceCharge
+    });
   }
 
   /**
