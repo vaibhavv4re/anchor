@@ -1181,6 +1181,7 @@ export class CashierWorkspaceView {
     // optional charge before an immutable fiscal document is created.
     let invoiceNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
     let barInvoiceNo = invoice ? (invoice.barInvoiceNumber || null) : null;
+    const serviceChargeLocked = Boolean(invoice || invoiceNo || (latestRev && latestRev.invoiceStatus === 'ISSUED'));
     let serviceChargeIncluded = invoice
       ? Number(invoice.serviceChargeAmount || 0) > 0
       : !(latestRev && latestRev.serviceChargeApplied === false);
@@ -1210,9 +1211,9 @@ export class CashierWorkspaceView {
         </div>
 
         <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; padding:10px 12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:8px;">
-          <div><div style="font-weight:800; font-size:0.9rem;">Service charge (5%)</div><div id="service-charge-help" style="font-size:0.75rem; color:var(--text-muted);">${invoice ? 'Invoice already issued; charge cannot be changed here.' : 'Included by default. Cashier may waive it at the customer’s request.'}</div></div>
-          <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; font-weight:800; cursor:${invoice ? 'not-allowed' : 'pointer'};">
-            <input id="toggle-service-charge" type="checkbox" ${serviceChargeIncluded ? 'checked' : ''} ${invoice ? 'disabled' : ''} style="width:18px; height:18px; accent-color:var(--accent-primary);" /> Include
+          <div><div style="font-weight:800; font-size:0.9rem;">Service charge (5%)</div><div id="service-charge-help" style="font-size:0.75rem; color:var(--text-muted);">${serviceChargeLocked ? 'Invoice already issued; charge cannot be changed here.' : 'Included by default. Cashier may waive it at the customer’s request.'}</div></div>
+          <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; font-weight:800; cursor:${serviceChargeLocked ? 'not-allowed' : 'pointer'};">
+            <input id="toggle-service-charge" type="checkbox" ${serviceChargeIncluded ? 'checked' : ''} ${serviceChargeLocked ? 'disabled' : ''} style="width:18px; height:18px; accent-color:var(--accent-primary);" /> Include
           </label>
         </div>
 
