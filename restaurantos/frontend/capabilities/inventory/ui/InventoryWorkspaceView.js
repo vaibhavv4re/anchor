@@ -20,6 +20,7 @@ import { barReplenishmentModel } from '../../../../../businessos/platform/bar/ba
 import { UOM_REGISTRY } from '../../../../../businessos/platform/uom/uomRegistry.js';
 import { LEGACY_LOCATION_ALIASES, consolidateLegacyLocations } from '../../../../../businessos/platform/inventory/storageLocationConfig.js';
 import { auditInventoryMaster, cleanupInventoryMaster } from '../../../../../businessos/platform/inventory/inventoryAuditHelper.js';
+import { InventoryPackagingWorkspaceView } from './InventoryPackagingWorkspaceView.js';
 
 export class InventoryWorkspaceView {
   constructor(deps = {}) {
@@ -323,6 +324,7 @@ export class InventoryWorkspaceView {
               <button class="btn-secondary nav-inv-btn ${activeTab === 'inv-master' || activeTab === 'master' || activeTab === 'inv-master-create' ? 'active' : ''}" data-tab="inv-master" style="text-align:left; font-size:0.85rem; padding:8px 10px; border-radius:4px; cursor:pointer;">📦 Master Inventory (${items.length})</button>
               <button class="btn-secondary nav-inv-btn ${activeTab === 'inv-categories' || activeTab === 'inv-categories-create' ? 'active' : ''}" data-tab="inv-categories" style="text-align:left; font-size:0.85rem; padding:8px 10px; border-radius:4px; cursor:pointer;">🏷 Categories & Families (${categories.length})</button>
               <button class="btn-secondary nav-inv-btn ${activeTab === 'inv-uom' || activeTab === 'inv-uom-create' ? 'active' : ''}" data-tab="inv-uom" style="text-align:left; font-size:0.85rem; padding:8px 10px; border-radius:4px; cursor:pointer;">📏 Units of Measure (${uoms.length})</button>
+              <button class="btn-secondary nav-inv-btn ${activeTab === 'inv-packaging' ? 'active' : ''}" data-tab="inv-packaging" style="text-align:left; font-size:0.85rem; padding:8px 10px; border-radius:4px; cursor:pointer;">📦 Packaging & Pack Sizes</button>
               <button class="btn-secondary nav-inv-btn ${activeTab === 'inv-locations' || activeTab === 'locations' || activeTab === 'inv-locations-create' || activeTab === 'inv-locations-import' ? 'active' : ''}" data-tab="inv-locations" style="text-align:left; font-size:0.85rem; padding:8px 10px; border-radius:4px; cursor:pointer;">🏬 Storage Locations (${locations.length})</button>
               <button class="btn-secondary nav-inv-btn ${activeTab === 'inv-suppliers' || activeTab === 'suppliers' || activeTab === 'inv-suppliers-create' || activeTab === 'inv-suppliers-import' ? 'active' : ''}" data-tab="inv-suppliers" style="text-align:left; font-size:0.85rem; padding:8px 10px; border-radius:4px; cursor:pointer;">🏢 Suppliers Master (${suppliers.length})</button>
 
@@ -385,6 +387,12 @@ export class InventoryWorkspaceView {
 
     if (tabKey === 'inv-counts-create') {
       this.renderStockCountFormScreen(mount, tenantId, items, locations, balances, session);
+      return;
+    }
+
+    if (tabKey === 'inv-packaging') {
+      const packagingView = new InventoryPackagingWorkspaceView();
+      await packagingView.render(mount, items, suppliers, tenantId, session);
       return;
     }
 
