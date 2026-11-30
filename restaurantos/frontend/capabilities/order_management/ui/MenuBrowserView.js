@@ -224,10 +224,10 @@ export class MenuBrowserView {
             ` : ''}
 
             <!-- VARIANTS PILLS SECTION -->
-            ${hasVariants ? `
-              <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; border-top:1px dashed var(--border-subtle); padding-top:6px;">
+            ${hasVariants ? (variantOptions.length ? `
+              <div class="menu-variant-options" style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; border-top:1px dashed var(--border-subtle); padding-top:6px;">
                 ${variantOptions.map(v => `
-                  <button class="btn-variant-select ${v.is86 ? 'disabled-86' : ''}" 
+                  <button type="button" class="btn-variant-select ${v.is86 ? 'disabled-86' : ''}" 
                     data-item-id="${item.id}" 
                     data-variant-id="${v.variantId}"
                     data-variant-name="${v.variantName}"
@@ -238,7 +238,7 @@ export class MenuBrowserView {
                   </button>
                 `).join('')}
               </div>
-            ` : (hasVariants ? `<div class="variant-config-warning" style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(217,119,6,.1); color:#d97706; font-size:.75rem; font-weight:700;">⚠️ Variant options are configured but unavailable. Ask a manager to check this menu item.</div>` : '')}
+            ` : `<div class="variant-config-warning" style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(217,119,6,.1); color:#d97706; font-size:.75rem; font-weight:700;">⚠️ Variant options are configured but unavailable. Ask a manager to check this menu item.</div>`) : ''}
           </div>
 
           <!-- Bottom Row: Price & High-Contrast Touch Add Button -->
