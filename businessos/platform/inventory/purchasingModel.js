@@ -13,6 +13,7 @@ import { platformEventBus } from '../events/platformEvents.js';
 import { inventoryMovementModel } from './inventoryMovementModel.js';
 import { inventoryItemModel } from './inventoryItemModel.js';
 import { resolveCanonicalStockQuantity, isContainerUom } from '../uom/uomConversionEngine.js';
+import { receivePackagingStock } from './inventoryPackagingService.js';
 import { supplierModel } from './supplierModel.js';
 
 class PurchasingModel {
@@ -418,7 +419,28 @@ class PurchasingModel {
       // accepted quantity untouched, so existing flows are unchanged.
       const receivingUom = line.uom || (poLine ? poLine.uom : '') || '';
       const stockItem = inventoryItemModel.getItemById(itemCode, targetTenantId);
-      const canonical = resolveCanonicalStockQuantity(stockItem, acceptedQty, receivingUom);
+      const configuredDefinitions = (stockItem && (stockItem.packagingDefinitions || stockItem.packaging_definitions || stockItem.data?.packagingDefinitions || stockItem.data?.packaging_definitions)) || [];
+      const requestedDefinitionId = line.packagingDefinitionId || line.packaging_definition_id || null;
+      const packagingDefinition = line.packagingDefinition || line.packaging_definition ||
+        (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
+          (requestedDefinitionId && d.id === requestedDefinitionId) &&
+          (!d.supplierId || !supplierCode || d.supplierId === supplierCode)
+        ) : null) ||
+        (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
+          (!d.supplierId || !supplierCode || d.supplierId === supplierCode) &&
+          (d.isDefault === true || d.is_default === true)
+        ) : null);
+      let packagingReceipt = null;
+      let canonical;
+      if (packagingDefinition) {
+        packagingReceipt = receivePackagingStock(packagingDefinition, acceptedQty, receivingUom, {
+          unitCost: actualInvoicePrice,
+          receivedAt: new Date().toISOString()
+        });
+        canonical = { quantity: packagingReceipt.contentQuantity, uom: packagingReceipt.contentUom, converted: true, reason: 'PACKAGING_HIERARCHY' };
+      } else {
+        canonical = resolveCanonicalStockQuantity(stockItem, acceptedQty, receivingUom);
+      }
       const stockQty = canonical.quantity;
       const stockUom = canonical.uom || receivingUom || (stockItem ? stockItem.baseUnit : 'KG') || 'KG';
 
@@ -526,7 +548,13 @@ class PurchasingModel {
         priceVariance,
         priceVarianceStr: priceVariance ? `${actualInvoicePrice > poUnitPrice ? '+' : ''}₹${(actualInvoicePrice - poUnitPrice).toFixed(2)}` : '0',
         lineTotal,
-        movementId: movementRecord ? movementRecord.movementId : null
+        movementId: movementRecord ? movementRecord.movementId : null,
+        packagingDefinitionId: packagingReceipt ? packagingReceipt.packagingDefinitionId : null,
+        packagingSnapshot: packagingReceipt ? packagingReceipt.packagingSnapshot : null,
+        purchasedQuantity: packagingReceipt ? packagingReceipt.purchasedQuantity : acceptedQty,
+        purchaseUnit: packagingReceipt ? packagingReceipt.purchaseUnit : receivingUom,
+        stockContentQuantity: packagingReceipt ? packagingReceipt.contentQuantity : stockQty,
+        stockContentUom: packagingReceipt ? packagingReceipt.contentUom : stockUom
       });
     });
 
