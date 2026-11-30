@@ -123,7 +123,7 @@ class PaymentModel {
 
   /**
    * Record an immutable payment transaction record (PAY-2026-XXXX).
-   * @param {Object} params { sessionId, billNumber, revisionNumber, invoiceNumber, amount, paymentMethod, referenceNo, receivedBy, receivedByName, tenantId, correlationId }
+   * @param {Object} params { sessionId, billNumber, revisionNumber, invoiceNumber, amount, paymentMethod, referenceNo, receivedBy, receivedByName, tenantId, correlationId, settlementId }
    * @returns {Object} Payment Record
    */
   recordPayment({ sessionId, billNumber = null, revisionNumber = null, invoiceNumber = null, amount, paymentMethod = 'CASH', referenceNo = '', receivedBy = 'emp-cashier', receivedByName = 'Cashier', tenantId = null, correlationId = null, operationId = null, settlementId = null }) {
@@ -225,6 +225,7 @@ class PaymentModel {
       invoiceNumber: issuedInvoiceNo,
       amount: paymentRecord.amount,
       paymentMethod: paymentRecord.paymentMethod,
+      settlementId: paymentRecord.settlementId,
       receivedByName,
       tableNumber: paymentRecord.tableNumber,
       correlationId: cid,
