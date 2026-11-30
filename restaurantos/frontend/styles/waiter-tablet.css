@@ -603,3 +603,127 @@
     grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)) !important;
   }
 }
+
+
+/* Dedicated mobile waiter workspace. This layer is separate from the legacy
+   sidebar/tablet shell; it reuses the same service renderers and data models. */
+.waiter-mobile-app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-app);
+}
+.waiter-mobile-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 0 0 auto;
+  min-height: 56px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface-1);
+}
+.waiter-mobile-brand { display:flex; align-items:center; gap:9px; min-width:0; }
+.waiter-mobile-brand > span { font-size:1.35rem; }
+.waiter-mobile-brand strong { display:block; font-size:.95rem; line-height:1.2; }
+.waiter-mobile-brand small { display:block; margin-top:2px; color:var(--text-muted); font-size:.7rem; }
+.waiter-mobile-status { display:flex; align-items:center; gap:7px; color:var(--text-secondary); font-size:.72rem; }
+.waiter-mobile-status button {
+  min-width:40px; min-height:40px; padding:5px 8px;
+  border:1px solid var(--border-subtle); border-radius:9px;
+  background:var(--bg-surface-2); color:var(--text-main); font-weight:700;
+}
+.waiter-mobile-content {
+  flex:1 1 auto;
+  min-height:0;
+  min-width:0;
+  overflow-x:hidden;
+  overflow-y:auto;
+  overscroll-behavior-y:contain;
+  -webkit-overflow-scrolling:touch;
+  padding:12px;
+  padding-bottom:calc(84px + env(safe-area-inset-bottom));
+}
+.waiter-mobile-nav {
+  position:fixed;
+  z-index:1100;
+  left:0; right:0; bottom:0;
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  gap:3px;
+  padding:5px 6px calc(5px + env(safe-area-inset-bottom));
+  border-top:1px solid var(--border-subtle);
+  background:var(--bg-surface-1);
+  box-shadow:0 -4px 16px rgba(0,0,0,.2);
+}
+.waiter-mobile-nav .waiter-nav-btn {
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:3px;
+  min-width:0;
+  min-height:50px;
+  padding:4px 2px;
+  border:0;
+  border-radius:9px;
+  background:transparent;
+  color:var(--text-secondary);
+  touch-action:manipulation;
+}
+.waiter-mobile-nav .waiter-nav-btn > span { font-size:1.1rem; line-height:1; }
+.waiter-mobile-nav .waiter-nav-btn small { font-size:.65rem; font-weight:700; }
+.waiter-mobile-nav .waiter-nav-btn.active {
+  color:var(--accent-primary);
+  background:color-mix(in srgb,var(--accent-primary) 14%,transparent);
+}
+.waiter-mobile-nav .waiter-nav-btn b {
+  position:absolute; top:0; right:calc(50% - 22px);
+  min-width:15px; padding:1px 4px; border-radius:10px;
+  background:#10b981; color:#07120e; font-size:.58rem; line-height:1.2;
+}
+.waiter-mobile-app .waiter-content { padding:0 !important; }
+.waiter-mobile-app #table-grid-mount {
+  grid-template-columns:repeat(auto-fill,minmax(150px,1fr)) !important;
+  gap:9px !important;
+}
+.waiter-mobile-app .table-card {
+  min-width:0;
+  min-height:150px;
+  padding:10px !important;
+}
+.waiter-mobile-app .table-card .btn-direct-table-action { min-height:44px; }
+.waiter-mobile-app .dining-area-tabs { overflow-x:auto; }
+.waiter-mobile-app button,
+.waiter-mobile-app [role="button"] { touch-action:manipulation; }
+.waiter-mobile-app .waiter-active-session { padding:0 !important; }
+.waiter-mobile-app .waiter-active-session .session-order-workspace {
+  display:flex !important;
+  flex-direction:column;
+}
+.waiter-mobile-app .waiter-active-session #items-grid-mount {
+  grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+}
+@media (min-width:700px) {
+  .waiter-mobile-app .waiter-mobile-content { padding:16px 20px calc(88px + env(safe-area-inset-bottom)); }
+  .waiter-mobile-app #table-grid-mount { grid-template-columns:repeat(auto-fill,minmax(210px,1fr)) !important; }
+  .waiter-mobile-app .waiter-active-session .session-order-workspace {
+    display:grid !important;
+    grid-template-columns:minmax(0,1fr) minmax(260px,34%);
+    align-items:start;
+    gap:14px;
+  }
+  .waiter-mobile-app .waiter-active-session #items-grid-mount {
+    grid-template-columns:repeat(auto-fill,minmax(150px,1fr)) !important;
+  }
+}
+@media (max-width:380px) {
+  .waiter-mobile-header { padding:6px 8px; }
+  .waiter-mobile-content { padding:8px; padding-bottom:calc(82px + env(safe-area-inset-bottom)); }
+  .waiter-mobile-app #table-grid-mount { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+}
