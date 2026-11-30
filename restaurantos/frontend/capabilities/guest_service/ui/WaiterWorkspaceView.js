@@ -288,10 +288,11 @@ export class WaiterWorkspaceView {
     });
 
     const lockBtn = this.rootMount.querySelector('#btn-waiter-lock');
-    if (lockBtn && this.authEngine) {
+    if (lockBtn) {
       lockBtn.addEventListener('click', () => {
-        this.authEngine.logout();
-        window.location.reload();
+        // Reuse the application shell's lock flow; do not log the waiter out.
+        const shellLockButton = document.getElementById('btn-lock-session');
+        if (shellLockButton) shellLockButton.click();
       });
     }
 
