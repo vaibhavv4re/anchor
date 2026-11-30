@@ -28,12 +28,15 @@ public sealed class PrintWorker(
                         var spoolerId = printer.Print(_options.PrinterName, bytes, $"Anchor {job.job_type} {job.id}");
                         await queue.FinishAsync(job.id, "SPOOLER_ACCEPTED", spoolerId, null, stoppingToken);
                     }
-                    catch (Exception ex)
+                    catch (PrintSubmissionException ex)
                     {
-                        logger.LogError(ex, "Print job {JobId} failed; physical outcome may be ambiguous", job.id);
-                        // Conservative: a failure in/after the spooler write can mean
-                        // the printer received the job. Never auto-reprint ambiguous output.
+                        logger.LogError(ex, "Print job {JobId} may have reached the spooler; marking UNKNOWN", job.id);
                         await queue.FinishAsync(job.id, "UNKNOWN", null, ex.Message, stoppingToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        logger.LogError(ex, "Print job {JobId} failed before spooler submission", job.id);
+                        await queue.FinishAsync(job.id, "FAILED", null, ex.Message, stoppingToken);
                     }
                 }
             }
