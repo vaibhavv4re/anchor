@@ -46,6 +46,7 @@ export class InventoryWorkspaceView {
     this.liveInventoryCategoryFilter = 'ALL';
     this.liveInventoryStatusFilter = 'ALL';
     this.liveInventorySort = 'VALUE_DESC';
+    this.livePackagingDisplayMode = 'COMPACT';
 
     // Filters for Master Inventory (grouped/segmented view)
     this.masterSegment = 'ALL';               // ALL | FOOD | BAR | OPERATING
@@ -886,20 +887,34 @@ export class InventoryWorkspaceView {
           else if (reorderLevel > 0 && qty <= reorderLevel) status = 'LOW_STOCK';
 
           const packagingDefinitions = item.packagingDefinitions || item.packaging_definitions || item.data?.packagingDefinitions || item.data?.packaging_definitions || [];
-          const activePackaging = Array.isArray(packagingDefinitions)
-            ? packagingDefinitions.find(d => d.isDefault === true || d.is_default === true) || packagingDefinitions[0]
-            : null;
-          let packagingSummary = '';
-          if (activePackaging && qty >= 0) {
-            try {
-              const contentUnit = activePackaging.contentUom || activePackaging.levels[activePackaging.levels.length - 1].unitCode;
-              const contentQty = convertMeasurement(qty, b.uom || b.baseUom || item.baseUom || item.base_uom || contentUnit, contentUnit);
-              packagingSummary = summarizePackagingStock(activePackaging, contentQty)
-                .map(level => Number.isInteger(level.quantity) ? level.quantity.toLocaleString('en-IN') : Number(level.quantity.toFixed(3)).toLocaleString('en-IN'))
-                .map((quantity, index) => quantity + ' ' + activePackaging.levels[index].unitCode)
-                .join('  ·  ');
-            } catch (error) { console.warn('[Inventory] Packaging display skipped:', error.message); }
+          // Show every active supplier pack as a labelled mathematical equivalent.
+          // The stock balance is aggregate canonical quantity; these are not physical
+          // sealed-case/bottle counts and must never be summed together.
+          const packagingSummaries = [];
+          if (Array.isArray(packagingDefinitions) && qty >= 0) {
+            packagingDefinitions.filter(d => d && Array.isArray(d.levels) && d.levels.length >= 2).forEach(definition => {
+              try {
+                const contentUnit = definition.contentUom || definition.levels[definition.levels.length - 1].unitCode;
+                const contentQty = convertMeasurement(qty, b.uom || b.baseUom || item.baseUom || item.base_uom || contentUnit, contentUnit);
+                const levels = summarizePackagingStock(definition, contentQty);
+                const supplier = definition.supplierCode || definition.supplierId || 'Generic';
+                const packCode = definition.levels[0].unitCode;
+                packagingSummaries.push({
+                  id: definition.id || supplier + '-' + packCode,
+                  supplier,
+                  packCode,
+                  summary: levels.map((level, index) => {
+                    const value = Number.isInteger(level.quantity) ? level.quantity.toLocaleString('en-IN') : Number(level.quantity.toFixed(3)).toLocaleString('en-IN');
+                    return value + ' ' + definition.levels[index].unitCode;
+                  }).join('  ·  '),
+                  contentUnit
+                });
+              } catch (error) { console.warn('[Inventory] Packaging display skipped:', error.message); }
+            });
           }
+          const packagingSummary = packagingSummaries.length
+            ? packagingSummaries[0].summary
+            : '';
 
           return {
             id: b.id || `${itemCode}_${locationCode}`,
@@ -910,6 +925,7 @@ export class InventoryWorkspaceView {
             locationName: loc.locationName || loc.location_name || locationCode,
             quantity: qty,
             packagingSummary,
+            packagingSummaries,
             baseUom: b.baseUom || b.base_uom || item.baseUom || item.base_uom || 'KG',
             unitCost: unitCost,
             valuation: valuation,
@@ -937,6 +953,8 @@ export class InventoryWorkspaceView {
             locationCode: i.defaultLocationCode || i.default_location_code || 'LOC-805',
             locationName: i.defaultLocationName || 'Main Warehouse',
             quantity: qty,
+            packagingSummary: '',
+            packagingSummaries: [],
             baseUom: i.baseUom || i.base_uom || 'KG',
             unitCost: unitCost,
             valuation: valuation,
