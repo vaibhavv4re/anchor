@@ -428,7 +428,7 @@ export class TaxConfigurationModel {
    * cgstAmount, sgstAmount, grandTotal, ...) so every downstream consumer keeps
    * working unchanged. `isIntraState` defaults true (in-state restaurant dining).
    */
-  computeBillTax({ items = [], discountRecords = [], config = null, isIntraState = true, tenantId = null } = {}) {
+  computeBillTax({ items = [], discountRecords = [], config = null, isIntraState = true, tenantId = null, includeServiceCharge = true } = {}) {
     const cfg = config || this.getTaxConfiguration(tenantId);
     const lines = Array.isArray(items) ? items : [];
 
@@ -528,7 +528,7 @@ export class TaxConfigurationModel {
     const sc = cfg.serviceCharge || { enabled: false, rate: 0 };
     const scEnabled = sc.enabled !== false;
     const scRate = parseFloat(sc.rate) || 0;
-    const serviceChargeAmount = (scEnabled && serviceChargeEligibleBase > 0)
+    const serviceChargeAmount = (includeServiceCharge && scEnabled && serviceChargeEligibleBase > 0)
       ? Math.round(serviceChargeEligibleBase * (scRate / 100) * 100) / 100
       : 0;
 
