@@ -4450,10 +4450,10 @@ export class InventoryWorkspaceView {
                       <button type="button" class="btn-po-quick-pack" data-idx="${idx}" style="display:block;margin-top:5px;padding:4px 6px;font-size:.68rem;">+ Add pack</button>
                     </td>
                     <td style="padding:10px; color:var(--text-muted); font-family:monospace;">
-                      ₹${cataloguePrice.toLocaleString('en-IN', {minimumFractionDigits:2})}
+                      ₹${cataloguePrice.toLocaleString('en-IN', {minimumFractionDigits:2})}<div style="font-size:.68rem;color:var(--text-muted);">per ${row.uom || 'unit'}</div>
                     </td>
                     <td style="padding:10px;">
-                      <input type="number" class="inp-basket-price" data-idx="${idx}" value="${poPrice}" min="0" step="0.01" style="width:95px; padding:6px 8px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-surface-2); font-weight:700; color:var(--status-success);" />
+                      <input type="number" class="inp-basket-price" data-idx="${idx}" value="${poPrice}" min="0" step="0.01" style="width:95px; padding:6px 8px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-surface-2); font-weight:700; color:var(--status-success);" /><div style="font-size:.68rem;color:var(--text-muted);">per ${row.uom || 'unit'}</div>
                       ${priceOverride ? `
                         <div style="font-size:0.7rem; color:var(--status-warning); font-weight:700; margin-top:2px;">
                           ⚠ ${diff > 0 ? `+₹${diff.toFixed(2)}` : `-₹${Math.abs(diff).toFixed(2)}`} override
