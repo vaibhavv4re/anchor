@@ -393,7 +393,7 @@ export class InventoryWorkspaceView {
 
     if (tabKey === 'inv-packaging') {
       const packagingView = new InventoryPackagingWorkspaceView();
-      await packagingView.render(mount, items, suppliers, tenantId, session);
+      await packagingView.render(mount, items, suppliers, tenantId, session, uoms);
       return;
     }
 
