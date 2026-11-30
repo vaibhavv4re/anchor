@@ -1099,8 +1099,35 @@ export class CashierWorkspaceView {
     const reviewServiceChargeToggle = this.container.querySelector('#toggle-review-service-charge');
     if (reviewServiceChargeToggle) {
       reviewServiceChargeToggle.addEventListener('change', () => {
-        this._serviceChargeChoices.set(this.selectedSessionId, reviewServiceChargeToggle.checked);
-        this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
+        const sessionId = this.selectedSessionId;
+        const latest = billRevisionModel.getLatestRevisionForSession(sessionId);
+        if (!latest) {
+          alert('Bill revision not found. Please refresh the bill and try again.');
+          return;
+        }
+        const includeServiceCharge = reviewServiceChargeToggle.checked;
+        try {
+          // Snapshot the customer's approved bill version immediately so the
+          // provisional print copy and later invoice use exactly the same totals.
+          billRevisionModel.createRevision({
+            sessionId,
+            tableNumber: latest.tableNumber,
+            tableCode: latest.tableCode,
+            items: latest.items || [],
+            subtotal: latest.grossSales || latest.subtotal || 0,
+            discountRecords: latest.discountRecords || [],
+            waiterId: latest.waiterId,
+            waiterName: latest.waiterName,
+            tenantId: latest.tenantId || latest.tenant_id,
+            correlationId: `SC-REVIEW-${sessionId}-${Date.now()}`,
+            includeServiceCharge
+          });
+          this._serviceChargeChoices.set(sessionId, includeServiceCharge);
+          this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
+        } catch (error) {
+          alert(error.message || 'Unable to update the service charge. Please try again.');
+          this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
+        }
       });
     }
 
@@ -1118,21 +1145,6 @@ export class CashierWorkspaceView {
           : !(latest && latest.serviceChargeApplied === false);
         try {
           if (!latest) throw new Error('Bill revision not found. Please refresh the bill before issuing.');
-          if (!includeServiceCharge) {
-            billRevisionModel.createRevision({
-              sessionId: this.selectedSessionId,
-              tableNumber: latest.tableNumber,
-              tableCode: latest.tableCode,
-              items: latest.items || [],
-              subtotal: latest.grossSales || latest.subtotal || 0,
-              discountRecords: latest.discountRecords || [],
-              waiterId: latest.waiterId,
-              waiterName: latest.waiterName,
-              tenantId: latest.tenantId || latest.tenant_id,
-              correlationId: `SC-WAIVER-${this.selectedSessionId}-${Date.now()}`,
-              includeServiceCharge: false
-            });
-          }
           const issued = invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, cashierId, cashierName });
           alert(issued && issued.split
             ? `Official invoices generated: Food GST ${issued.invoiceNumber} + Bar VAT ${issued.barInvoiceNumber}. Combined payable ₹${Number(issued.combinedGrandTotal || 0).toFixed(2)}.`
