@@ -21,7 +21,7 @@ import { UOM_REGISTRY } from '../../../../../businessos/platform/uom/uomRegistry
 import { LEGACY_LOCATION_ALIASES, consolidateLegacyLocations } from '../../../../../businessos/platform/inventory/storageLocationConfig.js';
 import { auditInventoryMaster, cleanupInventoryMaster } from '../../../../../businessos/platform/inventory/inventoryAuditHelper.js';
 import { InventoryPackagingWorkspaceView } from './InventoryPackagingWorkspaceView.js';
-import { summarizePackagingStock } from '../../../../../businessos/platform/inventory/inventoryPackagingService.js';
+import { summarizePackagingStock, convertMeasurement } from '../../../../../businessos/platform/inventory/inventoryPackagingService.js';
 
 export class InventoryWorkspaceView {
   constructor(deps = {}) {
@@ -892,8 +892,10 @@ export class InventoryWorkspaceView {
           let packagingSummary = '';
           if (activePackaging && qty >= 0) {
             try {
-              packagingSummary = summarizePackagingStock(activePackaging, qty)
-                .map(level => Number.isInteger(level.quantity) ? level.quantity.toLocaleString('en-IN') : Number(level.quantity.toFixed(3)).toLocaleString('en-IN') + ' approx')
+              const contentUnit = activePackaging.contentUom || activePackaging.levels[activePackaging.levels.length - 1].unitCode;
+              const contentQty = convertMeasurement(qty, b.uom || b.baseUom || item.baseUom || item.base_uom || contentUnit, contentUnit);
+              packagingSummary = summarizePackagingStock(activePackaging, contentQty)
+                .map(level => Number.isInteger(level.quantity) ? level.quantity.toLocaleString('en-IN') : Number(level.quantity.toFixed(3)).toLocaleString('en-IN'))
                 .map((quantity, index) => quantity + ' ' + activePackaging.levels[index].unitCode)
                 .join('  ·  ');
             } catch (error) { console.warn('[Inventory] Packaging display skipped:', error.message); }
