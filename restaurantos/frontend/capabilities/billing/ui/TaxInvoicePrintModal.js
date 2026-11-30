@@ -15,12 +15,13 @@ import { paymentModel } from '../../../../../businessos/platform/billing/payment
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
 
 export class TaxInvoicePrintModal {
-  constructor({ sessionId, revisionIndex = null, onClose = null, onIssueSplit = null }) {
+  constructor({ sessionId, revisionIndex = null, onClose = null, onIssueSplit = null, provisional = false }) {
     this.sessionId = sessionId;
     this.revisionIndex = revisionIndex;
     this.onClose = onClose;
-    // Cashier-provided callback: idempotently issues the Food/Bar split invoice
-    // pair and returns { foodInvoice, barInvoice, combinedGrandTotal }.
+    this.provisional = provisional;
+    // Official invoice callers may still provide this callback; provisional
+    // customer copies never invoke it or consume invoice numbers.
     this.onIssueSplit = onIssueSplit;
     this.modalEl = null;
   }
@@ -39,7 +40,7 @@ export class TaxInvoicePrintModal {
         <!-- PRINT/ACTION HEADER BAR -->
         <div style="background:#1e293b; color:#ffffff; padding:12px 20px; display:flex; justify-content:space-between; align-items:center;">
           <div style="font-weight:700; font-size:0.9rem; display:flex; align-items:center; gap:8px;">
-            <span>🖨️</span> Invoice Print Preview
+            <span>🖨️</span> ${this.provisional ? 'Customer Settlement Copy' : 'Invoice Print Preview'}
           </div>
           <div style="display:flex; gap:10px;">
             <button id="btn-do-browser-print" class="btn-primary" style="padding:6px 14px; font-weight:700; font-size:0.85rem; background:#10b981; color:#000; border:none; cursor:pointer;">
@@ -114,7 +115,7 @@ export class TaxInvoicePrintModal {
         ? invoice.fiscalSections
         : (proj && Array.isArray(proj.fiscalSections) ? proj.fiscalSections : []);
 
-    const invoiceNo = invoice ? invoice.invoiceNumber : (payment ? payment.invoiceNumber : (activeRev && activeRev.invoiceNumber ? activeRev.invoiceNumber : 'DRAFT PREVIEW'));
+    const invoiceNo = this.provisional ? 'PENDING FINAL INVOICE' : (invoice ? invoice.invoiceNumber : (payment ? payment.invoiceNumber : (activeRev && activeRev.invoiceNumber ? activeRev.invoiceNumber : 'DRAFT PREVIEW')));
     const isPaid = payment !== null;
 
     return { restaurantName, gstin, fssai, address, phone, tableNo, tableCode, waiterName, items, grossSales, discountsTotal, discountRecords, taxableAmount, taxLines, charges, serviceCharge, grandTotal, fiscalSections, invoiceNo, isPaid,
@@ -174,7 +175,7 @@ export class TaxInvoicePrintModal {
           <div style="font-size:0.8rem; font-weight:700;">TEL: ${phone || ''}</div>
           <div style="font-size:0.8rem; font-weight:700; margin-top:4px;">GSTIN: ${gstin || ''}${fssai ? ' • FSSAI: ' + fssai : ''}</div>
           <div style="font-size:1rem; font-weight:800; text-transform:uppercase; margin-top:8px; border:1px solid #000; display:inline-block; padding:2px 10px;">
-            ${isDraft ? 'DRAFT ' + title : title}
+            ${this.provisional ? 'PROVISIONAL SETTLEMENT COPY' : (isDraft ? 'DRAFT ' + title : title)}
           </div>
         </div>
 
@@ -189,7 +190,7 @@ export class TaxInvoicePrintModal {
           <div style="text-align:right;">
             <div><strong>DATE:</strong> ${new Date().toLocaleDateString('en-IN')}</div>
             <div><strong>TIME:</strong> ${new Date().toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit'})}</div>
-            <div><strong>STATUS:</strong> ${isPaid ? 'PAID / SETTLED' : 'UNPAID'}</div>
+            <div><strong>STATUS:</strong> ${this.provisional ? 'AWAITING CUSTOMER APPROVAL' : (isPaid ? 'PAID / SETTLED' : 'UNPAID')}</div>
           </div>
         </div>
 
@@ -251,7 +252,7 @@ export class TaxInvoicePrintModal {
     let invoiceNo = m.invoiceNo;
     let barInvoiceNo = m.barInvoiceNo;
     let settlementId = m.settlementId;
-    this._mixedPending = isMixed && !m.hasIssuedInvoice;
+    this._mixedPending = !this.provisional && isMixed && !m.hasIssuedInvoice;
     if (split && split.foodInvoice) {
       invoiceNo = split.foodInvoice.invoiceNumber;
       barInvoiceNo = split.barInvoice ? split.barInvoice.invoiceNumber : barInvoiceNo;
@@ -264,7 +265,7 @@ export class TaxInvoicePrintModal {
 
     container.innerHTML = this._buildDoc({
       name: m.restaurantName, gstin: m.gstin, fssai: m.fssai, address: m.address, phone: m.phone,
-      title: 'TAX INVOICE', invoiceNo, isDraft: String(invoiceNo).startsWith('DRAFT'),
+      title: this.provisional ? 'CUSTOMER SETTLEMENT COPY' : 'TAX INVOICE', invoiceNo, isDraft: this.provisional || String(invoiceNo).startsWith('DRAFT'),
       tableNo: m.tableNo, tableCode: m.tableCode, waiterName: m.waiterName, isPaid: m.isPaid,
       sections: sections, items: m.items, grossSales: m.grossSales, discountsTotal: m.discountsTotal,
       discountRecords: m.discountRecords, taxableAmount: m.taxableAmount, taxLines: m.taxLines,
@@ -285,6 +286,12 @@ export class TaxInvoicePrintModal {
     const printBtn = this.modalEl.querySelector('#btn-do-browser-print');
     if (printBtn) {
       printBtn.addEventListener('click', () => {
+        // Provisional customer copies are non-fiscal previews: printing them
+        // must not issue either invoice in a mixed Food/Bar settlement.
+        if (this.provisional) {
+          this._openPrintWindow();
+          return;
+        }
         // First print of a mixed bill commits the linked FOOD/BAR invoice pair
         // (idempotent), so the printed slip carries real GST + VAT numbers.
         if (this._mixedPending && typeof this.onIssueSplit === 'function' && !this._splitResult) {
