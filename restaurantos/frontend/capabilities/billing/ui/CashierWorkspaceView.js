@@ -1176,22 +1176,14 @@ export class CashierWorkspaceView {
     let amount = (invoice && invoice.combinedGrandTotal)
       ? invoice.combinedGrandTotal
       : (invoice ? invoice.grandTotal : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0)));
-    
-    // Ensure invoice is issued or retrieve existing invoice number
+
+    // Keep invoice issuance until confirmation so the cashier can waive the
+    // optional charge before an immutable fiscal document is created.
     let invoiceNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
     let barInvoiceNo = invoice ? (invoice.barInvoiceNumber || null) : null;
-    if (!invoiceNo) {
-      const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
-      const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
-      const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier') : 'Cashier Desk';
-      const issued = invoiceModel.issueInvoice({ sessionId, cashierId, cashierName });
-      invoiceNo = issued.invoiceNumber;
-      barInvoiceNo = issued.barInvoiceNumber || null;
-      if (issued && issued.combinedGrandTotal) {
-        // Auto-split issued the FOOD+BAR pair — settle the combined payable.
-        amount = issued.combinedGrandTotal;
-      }
-    }
+    let serviceChargeIncluded = invoice
+      ? Number(invoice.serviceChargeAmount || 0) > 0
+      : !(latestRev && latestRev.serviceChargeApplied === false);
 
     const tableNo = proj ? proj.tableNumber : (latestRev ? latestRev.tableNumber : 1);
 
@@ -1207,14 +1199,21 @@ export class CashierWorkspaceView {
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; border-bottom:1px solid var(--border-subtle); padding-bottom:12px;">
           <div>
             <div style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">RECORD PAYMENT SETTLEMENT</div>
-            <h3 style="font-size:1.3rem; margin:2px 0 0; font-weight:800;">Table ${tableNo} • Invoice ${invoiceNo}${barInvoiceNo ? ' + ' + barInvoiceNo : ''}</h3>
+            <h3 id="payment-modal-title" style="font-size:1.3rem; margin:2px 0 0; font-weight:800;">Table ${tableNo} • ${invoiceNo ? 'Invoice ' + invoiceNo + (barInvoiceNo ? ' + ' + barInvoiceNo : '') : 'Invoice pending'}</h3>
           </div>
           <button id="btn-close-pay-modal" class="btn-secondary" style="padding:4px 10px; cursor:pointer;">✕</button>
         </div>
 
-        <div style="margin-bottom:16px; background:var(--bg-surface-2); padding:12px; border-radius:6px; text-align:center;">
+        <div style="margin-bottom:12px; background:var(--bg-surface-2); padding:12px; border-radius:6px; text-align:center;">
           <div style="font-size:0.85rem; color:var(--text-muted);">Amount Due:</div>
-          <div style="font-size:2rem; font-weight:800; color:var(--accent-primary);">₹${amount.toFixed(2)}</div>
+          <div id="payment-amount-due" style="font-size:2rem; font-weight:800; color:var(--accent-primary);">₹${amount.toFixed(2)}</div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; padding:10px 12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:8px;">
+          <div><div style="font-weight:800; font-size:0.9rem;">Service charge (5%)</div><div id="service-charge-help" style="font-size:0.75rem; color:var(--text-muted);">${invoice ? 'Invoice already issued; charge cannot be changed here.' : 'Included by default. Cashier may waive it at the customer’s request.'}</div></div>
+          <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; font-weight:800; cursor:${invoice ? 'not-allowed' : 'pointer'};">
+            <input id="toggle-service-charge" type="checkbox" ${serviceChargeIncluded ? 'checked' : ''} ${invoice ? 'disabled' : ''} style="width:18px; height:18px; accent-color:var(--accent-primary);" /> Include
+          </label>
         </div>
 
         <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; padding:10px 12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:8px;">
@@ -1253,6 +1252,29 @@ export class CashierWorkspaceView {
     let selectedMethod = 'UPI';
     let splitMode = false;
     let splitEntries = [{ paymentMethod: 'UPI', amount: Number(amount.toFixed(2)), referenceNo: '' }];
+    const serviceChargeToggle = modalEl.querySelector('#toggle-service-charge');
+    serviceChargeToggle.addEventListener('change', () => {
+      const nextIncluded = serviceChargeToggle.checked;
+      const preview = latestRev
+        ? billRevisionModel.previewRevisionTax(latestRev, nextIncluded)
+        : null;
+      const nextAmount = preview ? preview.grandTotal : amount;
+      const delta = Math.round((nextAmount - amount) * 100) / 100;
+      amount = nextAmount;
+      serviceChargeIncluded = nextIncluded;
+      modalEl.querySelector('#payment-amount-due').textContent = moneyText(amount);
+      modalEl.querySelector('#split-payment-remaining').textContent = moneyText(amount);
+      if (splitEntries.length) {
+        const last = splitEntries[splitEntries.length - 1];
+        last.amount = Math.max(0, Math.round((last.amount + delta) * 100) / 100);
+        if (last.amount <= 0 && splitEntries.length > 1) splitEntries.pop();
+        else if (splitEntries.length === 1) last.amount = amount;
+      }
+      if (splitMode) { renderSplitRows(); updateSplitSummary(); }
+      else {
+        confirmPaymentBtn.textContent = `✅ Confirm Payment Settlement (₹${amount.toFixed(2)})`;
+      }
+    });
     const methodBtns = modalEl.querySelectorAll('.btn-pay-method');
     methodBtns.forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1335,6 +1357,33 @@ export class CashierWorkspaceView {
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier') : 'Cashier Desk';
 
+        try {
+          if (!invoiceNo) {
+            if (!serviceChargeIncluded && latestRev) {
+              billRevisionModel.createRevision({
+                sessionId,
+                tableNumber: latestRev.tableNumber,
+                tableCode: latestRev.tableCode,
+                items: latestRev.items || [],
+                subtotal: latestRev.grossSales || latestRev.subtotal || 0,
+                discountRecords: latestRev.discountRecords || [],
+                waiterId: latestRev.waiterId,
+                waiterName: latestRev.waiterName,
+                tenantId: latestRev.tenantId || latestRev.tenant_id,
+                correlationId: `SC-WAIVER-${sessionId}-${Date.now()}`,
+                includeServiceCharge: false
+              });
+            }
+            const issued = invoiceModel.issueInvoice({ sessionId, cashierId, cashierName });
+            invoiceNo = issued.invoiceNumber;
+            barInvoiceNo = issued.barInvoiceNumber || null;
+            amount = issued.combinedGrandTotal || issued.grandTotal || amount;
+          }
+        } catch (error) {
+          alert(error.message || 'Unable to prepare the invoice. Please try again.');
+          return;
+        }
+
         let paymentRecords;
         try {
           paymentRecords = splitMode
@@ -1352,7 +1401,7 @@ export class CashierWorkspaceView {
         platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
 
         const paymentSummary = paymentRecords.map(p => `${p.paymentMethod} ₹${p.amount.toFixed(2)}`).join(' + ');
-        alert(`✅ Payment of ₹${amount.toFixed(2)} SETTLED for Table ${tableNo} via ${paymentSummary}. Invoice: ${invoiceNo}. Table status set to PAID / CLEARING.`);
+        alert(`✅ Payment of ₹${amount.toFixed(2)} SETTLED for Table ${tableNo} via ${paymentSummary}. Invoice: ${invoiceNo}${barInvoiceNo ? ' + ' + barInvoiceNo : ''}. Table status set to PAID / CLEARING.`);
         modalEl.remove();
         this.updateContent(sessionUser);
       });
