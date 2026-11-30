@@ -154,7 +154,20 @@ class OrderModel {
     // 2. Persist to Supabase through DataGateway
     const dg = this._getDataGateway();
     if (dg) {
-      dg.create('orders', orderRecord).catch(e => console.warn('[orderModel] Cloud order sync error:', e.message));
+      // Keep the initial write promise off the serialized record so the UI can
+      // wait for persistence without leaking Promise fields into Supabase payloads.
+      Object.defineProperty(orderRecord, '_cloudCreatePromise', {
+        configurable: true,
+        enumerable: false,
+        value: Promise.resolve().then(() => dg.create('orders', orderRecord))
+      });
+      orderRecord._cloudCreatePromise.catch(e => console.warn('[orderModel] Cloud order sync error:', e.message));
+    } else {
+      Object.defineProperty(orderRecord, '_cloudCreatePromise', {
+        configurable: true,
+        enumerable: false,
+        value: Promise.resolve(null)
+      });
     }
 
     // 3. Dispatch confirmation event for Production Routing
@@ -175,6 +188,41 @@ class OrderModel {
     this._broadcastChange('CLOUD_MUTATION', { table: 'orders', operation: 'INSERT', record: orderRecord });
 
     return orderRecord;
+  }
+
+  /**
+   * Wait for the confirmed order and its routed KOT/BOT tickets to persist.
+   * The order:confirmed event routes tickets synchronously before this method
+   * continues. Retry the initial create once if its first cloud write failed.
+   */
+  async syncConfirmedOrder(orderRecord) {
+    if (!orderRecord || !orderRecord.id) throw new Error('Order could not be created.');
+
+    const dg = this._getDataGateway();
+    if (!dg) return { synced: false, offline: true, tickets: orderRecord.tickets || [] };
+
+    try {
+      if (orderRecord._cloudCreatePromise) {
+        try {
+          await orderRecord._cloudCreatePromise;
+        } catch (firstError) {
+          await dg.create('orders', orderRecord);
+        }
+      } else {
+        await dg.create('orders', orderRecord);
+      }
+
+      // Routing is triggered by order:confirmed. Persist the final aggregate
+      // after that synchronous subscriber has embedded its KOT/BOT tickets.
+      const tickets = orderRecord.tickets || orderRecord.data?.tickets || [];
+      if (tickets.length > 0) {
+        await dg.update('orders', orderRecord.id, orderRecord);
+      }
+      return { synced: true, offline: false, tickets };
+    } catch (error) {
+      console.error('[orderModel] Confirmed order persistence failed:', error);
+      throw error;
+    }
   }
 
   /**
