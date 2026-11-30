@@ -4,17 +4,41 @@
  * inventory item's existing JSONB data field; no schema migration required.
  */
 import { inventoryItemModel } from '../../../../../businessos/platform/inventory/inventoryItemModel.js';
+import { UOM_REGISTRY } from '../../../../../businessos/platform/uom/uomRegistry.js';
 
 export class InventoryPackagingWorkspaceView {
   constructor() { this._definitions = []; }
 
-  async render(mount, items = [], suppliers = [], tenantId = 'tenant_h0qc7wf', session = null) {
+  async render(mount, items = [], suppliers = [], tenantId = 'tenant_h0qc7wf', session = null, uoms = []) {
     if (!mount) return;
     const activeItems = (items || []).filter(i => i.active !== false && i.isActive !== false);
     const supplierOptions = (suppliers || []).map(s => {
       const id = s.supplierCode || s.supplier_code || s.id;
       return '<option value="' + this._esc(id) + '">' + this._esc(s.supplierName || s.supplier_name || s.name || id) + '</option>';
     }).join('');
+    // Use the same canonical registry + tenant rows rendered by the UOM Master.
+    const uomMap = new Map(Object.values(UOM_REGISTRY).map(u => [u.code, {
+      uomCode: u.code, uomName: u.name, uomFamily: u.family, isContainer: !!u.isContainer,
+      status: 'ACTIVE'
+    }]));
+    (Array.isArray(uoms) ? uoms : []).forEach(u => {
+      const code = String(u.uomCode || u.uom_code || u.code || '').toUpperCase().trim();
+      if (!code) return;
+      const prior = uomMap.get(code) || {};
+      uomMap.set(code, { ...prior, ...u, uomCode: code,
+        uomFamily: String(u.uomFamily || u.uom_family || u.family || prior.uomFamily || '').toUpperCase(),
+        isContainer: u.isContainer !== undefined ? !!u.isContainer : (u.is_container !== undefined ? !!u.is_container : !!prior.isContainer)
+      });
+    });
+    const canonicalUoms = Array.from(uomMap.values()).filter(u => String(u.status || 'ACTIVE').toUpperCase() === 'ACTIVE');
+    const unitOptions = family => canonicalUoms
+      .filter(u => u.uomFamily === family)
+      .sort((a,b) => String(a.uomCode).localeCompare(String(b.uomCode)))
+      .map(u => '<option value="' + this._esc(u.uomCode) + '">' + this._esc(u.uomCode + ' — ' + (u.uomName || u.uomCode)) + '</option>').join('');
+    const contentOptions = canonicalUoms
+      .filter(u => ['WEIGHT','VOLUME'].includes(u.uomFamily) || (u.uomFamily === 'COUNT' && !u.isContainer))
+      .sort((a,b) => String(a.uomCode).localeCompare(String(b.uomCode)))
+      .map(u => '<option value="' + this._esc(u.uomCode) + '">' + this._esc(u.uomCode + ' — ' + (u.uomName || u.uomCode)) + '</option>').join('');
     mount.innerHTML = `
       <section style="max-width:1100px;margin:auto;display:flex;flex-direction:column;gap:16px;">
         <header><h2 style="margin:0;">📦 Packaging & Unit Setup</h2>
@@ -28,11 +52,11 @@ export class InventoryPackagingWorkspaceView {
           </select>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">
             <div><label>Supplier</label><select id="pkg-supplier" style="width:100%;padding:9px;"> <option value="">Any / not supplier-specific</option>${supplierOptions}</select></div>
-            <div><label>Purchase pack unit</label><input id="pkg-pack" value="CASE" placeholder="CASE / BAG / CRATE" style="width:100%;padding:9px;"></div>
+            <div><label>Purchase pack unit</label><select id="pkg-pack" style="width:100%;padding:9px;"><option value="">Choose packaging unit</option>${unitOptions('COUNT')}</select></div>
             <div><label>Units inside one pack</label><input id="pkg-count" type="number" min="0.0001" step="any" value="12" style="width:100%;padding:9px;"></div>
-            <div><label>Inner unit</label><input id="pkg-inner" value="BOTTLE" placeholder="BOTTLE / CAN / PCS" style="width:100%;padding:9px;"></div>
+            <div><label>Inner unit</label><select id="pkg-inner" style="width:100%;padding:9px;"><option value="">Choose inner unit</option>${unitOptions('COUNT')}</select></div>
             <div><label>Content per inner unit</label><input id="pkg-content" type="number" min="0.0001" step="any" value="650" style="width:100%;padding:9px;"></div>
-            <div><label>Content unit</label><input id="pkg-uom" value="ML" placeholder="ML / G / PCS" style="width:100%;padding:9px;"></div>
+            <div><label>Content unit</label><select id="pkg-uom" style="width:100%;padding:9px;"><option value="">Choose content unit</option>${contentOptions}</select></div>
           </div>
           <div style="margin-top:12px;padding:12px;background:var(--bg-surface-2);border-radius:8px;">
             <strong>Preview</strong><div id="pkg-preview" style="margin-top:5px;">1 CASE = 12 BOTTLES = 7,800 ML</div>
@@ -77,7 +101,8 @@ export class InventoryPackagingWorkspaceView {
       }));
     };
     $('pkg-item').addEventListener('change', refreshExisting);
-    ['pkg-pack','pkg-count','pkg-inner','pkg-content','pkg-uom'].forEach(id => $(id).addEventListener('input',updatePreview));
+    ['pkg-pack','pkg-inner','pkg-uom'].forEach(id => $(id).addEventListener('change',updatePreview));
+    ['pkg-count','pkg-content'].forEach(id => $(id).addEventListener('input',updatePreview));
     $('pkg-clear').addEventListener('click', () => {
       $('pkg-supplier').value=''; $('pkg-pack').value='CASE'; $('pkg-count').value='12';
       $('pkg-inner').value='BOTTLE'; $('pkg-content').value='650'; $('pkg-uom').value='ML'; updatePreview();
@@ -88,7 +113,13 @@ export class InventoryPackagingWorkspaceView {
         if (!item) throw new Error('Choose an inventory item first.');
         const pack=$('pkg-pack').value.trim().toUpperCase(), inner=$('pkg-inner').value.trim().toUpperCase(), uom=$('pkg-uom').value.trim().toUpperCase();
         const count=Number($('pkg-count').value), content=Number($('pkg-content').value);
-        if (!pack || !inner || !uom || !(count>0) || !(content>0)) throw new Error('Enter all units and positive quantities.');
+        if (!pack || !inner || !uom || !(count>0) || !(content>0)) throw new Error('Choose all units and enter positive quantities.');
+        const selectedPack = canonicalUoms.find(u => u.uomCode === pack);
+        const selectedInner = canonicalUoms.find(u => u.uomCode === inner);
+        const selectedContent = canonicalUoms.find(u => u.uomCode === uom);
+        if (!selectedPack || selectedPack.uomFamily !== 'COUNT' || !selectedPack.isContainer) throw new Error('Purchase pack must be an active packaging unit from the UOM Master.');
+        if (!selectedInner || selectedInner.uomFamily !== 'COUNT') throw new Error('Inner unit must be an active count unit from the UOM Master.');
+        if (!selectedContent || !(['WEIGHT','VOLUME'].includes(selectedContent.uomFamily) || (selectedContent.uomFamily === 'COUNT' && !selectedContent.isContainer))) throw new Error('Content unit must be a measurable active UOM from the UOM Master.');
         const itemCode=item.itemCode||item.item_code||item.sku||item.id;
         const definitions=readDefinitions(item).map(d=>({...d}));
         const supplierId=$('pkg-supplier').value||null;
@@ -121,6 +152,9 @@ export class InventoryPackagingWorkspaceView {
         refreshExisting();
       } catch(error) { alert(error.message||String(error)); }
     });
+    $('pkg-pack').value = canonicalUoms.some(u => u.uomCode === 'CASE') ? 'CASE' : '';
+    $('pkg-inner').value = canonicalUoms.some(u => u.uomCode === 'BOTTLE') ? 'BOTTLE' : '';
+    $('pkg-uom').value = canonicalUoms.some(u => u.uomCode === 'ML') ? 'ML' : '';
     updatePreview();
   }
 
