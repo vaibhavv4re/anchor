@@ -330,18 +330,29 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .app-shell-waiter .waiter-active-session .pos-item-card > div:first-child > div:nth-child(3) {
+  /* Hide optional descriptions, never a positional child: variants may be
+     the third card section when a menu item has no description. */
+  .app-shell-waiter .waiter-active-session .pos-item-card .menu-item-description,
+  .waiter-mobile-app .waiter-active-session .pos-item-card .menu-item-description {
     display: none !important;
   }
-  .app-shell-waiter .waiter-active-session .pos-item-card > div:first-child > div:nth-child(4) {
-    gap: 3px !important;
-    margin-top: 4px !important;
-    padding-top: 4px !important;
+  .app-shell-waiter .waiter-active-session .pos-item-card .menu-variant-options,
+  .waiter-mobile-app .waiter-active-session .pos-item-card .menu-variant-options {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center;
+    gap: 5px !important;
+    margin-top: 5px !important;
+    padding-top: 5px !important;
   }
-  .app-shell-waiter .waiter-active-session .pos-item-card .btn-variant-select {
-    min-height: 30px !important;
-    padding: 3px 6px !important;
-    font-size: .62rem !important;
+  .app-shell-waiter .waiter-active-session .pos-item-card .btn-variant-select,
+  .waiter-mobile-app .waiter-active-session .pos-item-card .btn-variant-select {
+    min-height: 36px !important;
+    padding: 6px 9px !important;
+    border-radius: 999px !important;
+    font-size: .68rem !important;
+    line-height: 1.2 !important;
+    white-space: normal;
   }
   .app-shell-waiter .waiter-active-session .pos-item-card > div:last-child {
     padding-top: 5px !important;
