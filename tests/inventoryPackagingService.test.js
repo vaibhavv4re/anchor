@@ -5,7 +5,8 @@ import {
   toContentQuantity,
   summarizePackagingStock,
   receivePackagingStock,
-  consumePackagingStock
+  consumePackagingStock,
+  convertMeasurement
 } from '../businessos/platform/inventory/inventoryPackagingService.js';
 
 const beer = {
@@ -49,4 +50,10 @@ test('pour opens a bottle and retains its remainder', () => {
 test('rejects invalid hierarchy and over-consumption', () => {
   assert.throws(() => validatePackagingDefinition({ ...beer, levels: beer.levels.slice(0, 1) }));
   assert.throws(() => consumePackagingStock({ contentQuantity: 650, packageSizeContent: 650 }, { mode: 'UNIT', quantity: 2 }));
+});
+
+test('converts compatible units to canonical stock UOM and rejects cross-family conversion', () => {
+  assert.equal(convertMeasurement(39000, 'ML', 'LTR'), 39);
+  assert.equal(convertMeasurement(25, 'KG', 'G'), 25000);
+  assert.throws(() => convertMeasurement(1, 'KG', 'LTR'));
 });
