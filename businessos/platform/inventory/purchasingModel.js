@@ -420,9 +420,13 @@ class PurchasingModel {
       const receivingUom = line.uom || (poLine ? poLine.uom : '') || '';
       const stockItem = inventoryItemModel.getItemById(itemCode, targetTenantId);
       const configuredDefinitions = (stockItem && (stockItem.packagingDefinitions || stockItem.packaging_definitions || stockItem.data?.packagingDefinitions || stockItem.data?.packaging_definitions)) || [];
-      const requestedDefinitionId = line.packagingDefinitionId || line.packaging_definition_id || null;
+      const requestedDefinitionId = line.packagingDefinitionId || line.packaging_definition_id ||
+        (poLine && (poLine.packagingDefinitionId || poLine.packaging_definition_id)) || null;
       const grnSupplierCode = po ? (po.supplierCode || po.supplier_code || '') : supplierCode;
+      // Prefer the immutable definition snapshot saved on the PO line. Later edits
+      // to the supplier's packaging master must not rewrite what this PO ordered.
       const packagingDefinition = line.packagingDefinition || line.packaging_definition ||
+        (poLine && (poLine.packagingDefinitionSnapshot || poLine.packaging_snapshot)) ||
         (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
           (requestedDefinitionId && d.id === requestedDefinitionId) &&
           (!d.supplierId || !grnSupplierCode || d.supplierId === grnSupplierCode)
