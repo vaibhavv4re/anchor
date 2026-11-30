@@ -21,6 +21,7 @@ import { UOM_REGISTRY } from '../../../../../businessos/platform/uom/uomRegistry
 import { LEGACY_LOCATION_ALIASES, consolidateLegacyLocations } from '../../../../../businessos/platform/inventory/storageLocationConfig.js';
 import { auditInventoryMaster, cleanupInventoryMaster } from '../../../../../businessos/platform/inventory/inventoryAuditHelper.js';
 import { InventoryPackagingWorkspaceView } from './InventoryPackagingWorkspaceView.js';
+import { summarizePackagingStock } from '../../../../../businessos/platform/inventory/inventoryPackagingService.js';
 
 export class InventoryWorkspaceView {
   constructor(deps = {}) {
@@ -884,6 +885,20 @@ export class InventoryWorkspaceView {
           if (qty <= 0) status = 'OUT_OF_STOCK';
           else if (reorderLevel > 0 && qty <= reorderLevel) status = 'LOW_STOCK';
 
+          const packagingDefinitions = item.packagingDefinitions || item.packaging_definitions || item.data?.packagingDefinitions || item.data?.packaging_definitions || [];
+          const activePackaging = Array.isArray(packagingDefinitions)
+            ? packagingDefinitions.find(d => d.isDefault === true || d.is_default === true) || packagingDefinitions[0]
+            : null;
+          let packagingSummary = '';
+          if (activePackaging && qty >= 0) {
+            try {
+              packagingSummary = summarizePackagingStock(activePackaging, qty)
+                .map(level => Number.isInteger(level.quantity) ? level.quantity.toLocaleString('en-IN') : Number(level.quantity.toFixed(3)).toLocaleString('en-IN') + ' approx')
+                .map((quantity, index) => quantity + ' ' + activePackaging.levels[index].unitCode)
+                .join('  ·  ');
+            } catch (error) { console.warn('[Inventory] Packaging display skipped:', error.message); }
+          }
+
           return {
             id: b.id || `${itemCode}_${locationCode}`,
             itemCode: itemCode,
@@ -892,6 +907,7 @@ export class InventoryWorkspaceView {
             locationCode: locationCode,
             locationName: loc.locationName || loc.location_name || locationCode,
             quantity: qty,
+            packagingSummary,
             baseUom: b.baseUom || b.base_uom || item.baseUom || item.base_uom || 'KG',
             unitCost: unitCost,
             valuation: valuation,
@@ -1027,7 +1043,7 @@ export class InventoryWorkspaceView {
                     <td style="padding:10px; font-weight:600;">${l.itemName}</td>
                     <td style="padding:10px;">${l.categoryCode}</td>
                     <td style="padding:10px;"><span class="badge badge-info">${l.locationName} (${l.locationCode})</span></td>
-                    <td style="padding:10px; font-weight:700; color:var(--status-success);">${l.quantity} ${l.baseUom}</td>
+                    <td style="padding:10px; font-weight:700; color:var(--status-success);">${l.packagingSummary ? '<div>' + l.packagingSummary + '</div><div style="font-size:.72rem;color:var(--text-muted);margin-top:3px;">Content balance: ' + l.quantity + ' ' + l.baseUom + '</div>' : l.quantity + ' ' + l.baseUom}</td>
                     <td style="padding:10px;">₹${l.unitCost ? l.unitCost.toFixed(2) : '0.00'}</td>
                     <td style="padding:10px; font-weight:700; color:var(--status-success);">₹${Math.round(l.valuation).toLocaleString('en-IN')}</td>
                     <td style="padding:10px;">
