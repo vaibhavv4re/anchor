@@ -1206,6 +1206,8 @@ export class AccountsCaWorkspaceView {
               </select></div>
             <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">Effective From</label>
               <input id="reg-effective-from" type="date" class="input" style="width:100%; margin-top:4px; padding:10px;" value="${reg.effectiveFrom || ''}" /></div>
+            <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">FSSAI Licence Number</label><input id="reg-fssai" class="input" style="width:100%; margin-top:4px; padding:10px;" value="${reg.fssaiLicense || '11526023000139'}" /></div>
+            <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">Registered Address</label><input id="reg-address" class="input" style="width:100%; margin-top:4px; padding:10px;" value="${reg.address || ''}" /></div>
             <div style="display:flex; align-items:center;"><label style="display:flex; align-items:center; gap:8px; font-weight:700; cursor:pointer; min-height:44px;">
               <input id="reg-registered" type="checkbox" ${reg.isGstRegistered !== false ? 'checked' : ''} /> GST Registered</label></div>
           </div>
@@ -1237,6 +1239,7 @@ export class AccountsCaWorkspaceView {
                 <input id="bar-split-default" type="checkbox" ${bar.splitByDefault ? 'checked' : ''} /> Default new bills to Food/Bar split</label>
             </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:16px;">
+              <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">Maharashtra VAT TIN (Bar bill)</label><input id="bar-vat-tin" class="input" style="width:100%; margin-top:4px; padding:10px;" value="${bar.vatTin || '27353237222V'}" placeholder="Maharashtra VAT TIN" /></div>
               <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">Bar Legal / Trade Name</label>
                 <input id="bar-licence-name" class="input" style="width:100%; margin-top:4px; padding:10px;" value="${bar.licenceName || ''}" placeholder="e.g. Anchor Excise Bar" ${bar.separateExciseLicence ? '' : 'disabled'} /></div>
               <div><label style="font-weight:700; color:var(--text-muted); text-transform:uppercase; font-size:0.7rem;">Excise Licence No.</label>
@@ -1443,7 +1446,9 @@ export class AccountsCaWorkspaceView {
             stateCode: c.querySelector('#reg-state-code') ? c.querySelector('#reg-state-code').value.trim() : cfg.gstRegistration.stateCode,
             registrationType: c.querySelector('#reg-type') ? c.querySelector('#reg-type').value : cfg.gstRegistration.registrationType,
             effectiveFrom: c.querySelector('#reg-effective-from') ? c.querySelector('#reg-effective-from').value : cfg.gstRegistration.effectiveFrom,
-            isGstRegistered: c.querySelector('#reg-registered') ? c.querySelector('#reg-registered').checked : cfg.gstRegistration.isGstRegistered
+            isGstRegistered: c.querySelector('#reg-registered') ? c.querySelector('#reg-registered').checked : cfg.gstRegistration.isGstRegistered,
+            fssaiLicense: c.querySelector('#reg-fssai') ? c.querySelector('#reg-fssai').value.trim() : cfg.gstRegistration.fssaiLicense,
+            address: c.querySelector('#reg-address') ? c.querySelector('#reg-address').value.trim() : cfg.gstRegistration.address
           };
 
           cfg.serviceCharge = {
@@ -1459,6 +1464,7 @@ export class AccountsCaWorkspaceView {
             splitByDefault: c.querySelector('#bar-split-default') ? c.querySelector('#bar-split-default').checked : false,
             licenceName: c.querySelector('#bar-licence-name') ? c.querySelector('#bar-licence-name').value.trim() : '',
             licenceNumber: c.querySelector('#bar-licence-number') ? c.querySelector('#bar-licence-number').value.trim() : '',
+            vatTin: c.querySelector('#bar-vat-tin') ? c.querySelector('#bar-vat-tin').value.trim() : (cfg.barBilling.vatTin || ''),
             gstin: c.querySelector('#bar-gstin') ? c.querySelector('#bar-gstin').value.trim() : '',
             address: c.querySelector('#bar-address') ? c.querySelector('#bar-address').value.trim() : ''
           };
