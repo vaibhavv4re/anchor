@@ -121,14 +121,12 @@ export class WaiterWorkspaceView {
   }
 
   getMyActiveSessions(waiterId, tenantId) {
+    // The floor is the source of truth for open table sessions. Do not hide a
+    // live session just because its waiter assignment is missing, uses a
+    // different identity alias, or was created by another terminal/role.
+    // Waiter assignment is descriptive metadata, not an eligibility filter.
     const allSessions = sessionModel.getAllSessions(tenantId) || [];
-    if (!waiterId) return [];
-    const assignedId = String(waiterId);
-    return allSessions.filter(s => {
-      if (!s || s.status === 'CLOSED') return false;
-      const ownerId = s.assignedWaiterId || s.assigned_waiter_id || s.waiterId || s.waiter_id;
-      return ownerId != null && String(ownerId) === assignedId;
-    });
+    return allSessions.filter(s => s && String(s.status || '').toUpperCase() !== 'CLOSED');
   }
 
   updateWorkspaceShell(waiterName, waiterId, tenantId, session) {
@@ -383,7 +381,7 @@ export class WaiterWorkspaceView {
           <div>
             <h2 style="font-size:1.75rem; margin:0;">🛎️ My Active Dining Tables</h2>
             <p style="color:var(--text-muted); font-size:0.85rem; margin-top:2px;">
-              Active table sessions assigned to <strong>${waiterName}</strong>. Click any table card to inspect order & live kitchen status.
+              All open table sessions for this restaurant. Click any table card to inspect the order & live kitchen status.
             </p>
           </div>
           <button class="btn-primary" id="btn-mytables-go-floor" style="padding:10px 18px; font-weight:700;">
@@ -396,7 +394,7 @@ export class WaiterWorkspaceView {
             <div style="font-size:3rem; margin-bottom:10px;">🍽️</div>
             <h3 style="margin:0 0 6px;">No Active Tables Assigned</h3>
             <p style="color:var(--text-muted); font-size:0.9rem; max-width:460px; margin:0 auto 16px;">
-              You currently have no open table sessions assigned to your shift. Select an available table from the Floor Map to seat guests.
+              There are currently no open table sessions. Select an available table from the Floor Map to seat guests.
             </p>
             <button class="btn-primary" id="btn-mytables-open-floor" style="padding:10px 18px; font-weight:700;">
               🪑 Go to Floor Map
