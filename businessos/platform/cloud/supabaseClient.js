@@ -987,6 +987,27 @@ export function formatRecordForTable(entityName, job) {
     };
   }
 
+  if (entityName === 'tax_configurations') {
+    const snapshot = p.data && typeof p.data === 'object' ? p.data : p;
+    return {
+      id: p.id || snapshot.id || ('taxcfg-' + (job.tenantId || p.tenantId || p.tenant_id || 'tenant_h0qc7wf')),
+      tenant_id: job.tenantId || p.tenantId || p.tenant_id || snapshot.tenantId || snapshot.tenant_id || 'tenant_h0qc7wf',
+      data: snapshot,
+      updated_at: p.updatedAt || p.updated_at || snapshot.updatedAt || new Date().toISOString()
+    };
+  }
+
+  if (entityName === 'tax_audit_log') {
+    return {
+      id: p.id || ('taxaudit-' + Date.now()),
+      tenant_id: job.tenantId || p.tenantId || p.tenant_id || 'tenant_h0qc7wf',
+      actor: p.actor || 'System',
+      action: p.action || 'TAX_CONFIGURATION_UPDATED',
+      data: p.data || p,
+      created_at: p.timestamp || p.createdAt || new Date().toISOString()
+    };
+  }
+
   // ---- Phase 4 cloud-backed tables (attendance, system_config, devices, roles) ----
   // These engines write both snake_case physical columns and camelCase conveniences,
   // but the tables only expose the snake columns + a `data` JSONB. Project to the real
@@ -1062,6 +1083,20 @@ export function formatPatchForTable(entityName, patch) {
       result[tableCol] = transform(p[tableCol]);
     }
   };
+
+  if (entityName === 'tax_configurations') {
+    copyIfPresent('id', 'id');
+    copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('updatedAt', 'updated_at');
+    return result;
+  } else if (entityName === 'tax_audit_log') {
+    copyIfPresent('id', 'id');
+    copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('actor', 'actor');
+    copyIfPresent('action', 'action');
+    copyIfPresent('createdAt', 'created_at');
+    return result;
+  }
 
   if (entityName === 'inventory') {
     copyIfPresent('uuid', 'uuid');
