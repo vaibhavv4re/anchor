@@ -1383,6 +1383,7 @@ export class AccountsCaWorkspaceView {
       taxConfigurationModel.refreshTaxConfiguration().then(() => {
         if (this.container && this.activeTab === 'tax_setup') this.updateContent();
       }).catch((err) => {
+        this._taxConfigRefreshStarted = false;
         const banner = c.querySelector('#tax-save-banner');
         if (banner) {
           banner.style.display = 'block';
