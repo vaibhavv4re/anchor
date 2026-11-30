@@ -139,3 +139,14 @@ Packaging setup uses the existing **Units of Measure (UOM)** master. The Purchas
 If a required unit is missing, an authorised Inventory Admin should add it through **Master Data → Units of Measure** first. Then reopen Packaging & Pack Sizes. Do not create a duplicate alias or invent a new unit code for a supplier's wording; map supplier terminology to an existing canonical unit wherever possible.
 
 The UOM master defines measurement units and compatible measurement ratios. Packaging definitions separately define supplier-specific relationships such as 1 CASE = 12 BOTTLES and 1 BOTTLE = 650 ML. A CASE or BOTTLE does not acquire a global conversion ratio from the UOM master.
+
+
+## Purchase Order Builder
+
+When a supplier and catalogue item are selected, Anchor looks for a packaging definition matching that supplier and SKU. If one is available, the PO line defaults to that purchase pack. The UOM selector on the line lets the manager choose another configured pack for the same supplier and item.
+
+If the required supplier pack is not configured, use **+ Add pack** on the PO line. This opens a quick setup window without leaving the PO. Enter the pack, number of inner units, inner unit, content quantity and content UOM. Save it to the item and supplier; the new pack is selected on the current PO line and is available on future POs.
+
+PO catalogue and negotiated prices are expressed per selected purchase pack. If a supplier catalogue price is per LTR and the selected pack contains 7.8 LTR, Anchor calculates the equivalent catalogue reference price per CASE. The manager's PO price override is also per CASE. Confirm the supplier's actual pricing basis before submitting.
+
+The PO line stores the selected purchase UOM and a snapshot of its packaging definition. Goods Receipt should use the pack ordered on that PO line, even if the item packaging master is edited later. PO creation does not add stock; stock is added only when the GRN is posted.
