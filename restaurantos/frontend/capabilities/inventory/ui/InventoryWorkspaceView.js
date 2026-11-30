@@ -985,6 +985,17 @@ export class InventoryWorkspaceView {
       const totalValuationAll = stockLines.reduce((sum, l) => sum + l.valuation, 0);
       const totalValuationFiltered = filteredLines.reduce((sum, l) => sum + l.valuation, 0);
 
+      const renderPackagingCell = line => {
+        const variants = Array.isArray(line.packagingSummaries) ? line.packagingSummaries : [];
+        const mode = this.livePackagingDisplayMode || 'COMPACT';
+        if (!variants.length) return '<div>' + line.quantity.toLocaleString('en-IN') + ' ' + line.baseUom + '</div>';
+        const renderVariant = variant => '<div style="margin-top:3px;"><span style="font-weight:700;">' + variant.summary + '</span><span style="display:block;font-size:.66rem;color:var(--text-muted);">' + variant.supplier + ' pack reference</span></div>';
+        const content = mode === 'EXPANDED'
+          ? variants.map(renderVariant).join('')
+          : renderVariant(variants[0]) + (variants.length > 1 ? '<div style="font-size:.68rem;color:var(--text-muted);">+' + (variants.length - 1) + ' other pack reference(s)</div>' : '');
+        return content + '<div style="font-size:.72rem;color:var(--text-muted);margin-top:4px;">Canonical balance: ' + line.quantity.toLocaleString('en-IN') + ' ' + line.baseUom + '</div><div style="font-size:.66rem;color:var(--text-muted);">Mathematical equivalents only — not sealed pack counts</div>';
+      };
+
       mount.innerHTML = `
         <div class="card animate-fade-in" style="background:var(--bg-surface-1); padding:24px; border-radius:8px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
@@ -1033,6 +1044,12 @@ export class InventoryWorkspaceView {
               ${locations.map(l => `<option value="${l.locationCode || l.location_code}" ${locFilter === (l.locationCode || l.location_code) ? 'selected' : ''}>${l.locationName || l.location_name} (${l.locationCode || l.location_code})</option>`).join('')}
             </select>
 
+            <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;color:var(--text-muted);">Pack display
+              <select id="sel-live-pack-display" style="padding:8px 10px;border-radius:6px;border:1px solid var(--border-subtle);">
+                <option value="COMPACT" ${this.livePackagingDisplayMode !== 'EXPANDED' ? 'selected' : ''}>Compact</option>
+                <option value="EXPANDED" ${this.livePackagingDisplayMode === 'EXPANDED' ? 'selected' : ''}>Expanded</option>
+              </select>
+            </label>
             <select id="sel-live-status" style="padding:8px 12px; border-radius:6px; border:1px solid var(--border-subtle);">
               <option value="ALL" ${statusFilter === 'ALL' ? 'selected' : ''}>All Stock Statuses</option>
               <option value="IN_STOCK" ${statusFilter === 'IN_STOCK' ? 'selected' : ''}>In Stock</option>
@@ -1063,7 +1080,7 @@ export class InventoryWorkspaceView {
                     <td style="padding:10px; font-weight:600;">${l.itemName}</td>
                     <td style="padding:10px;">${l.categoryCode}</td>
                     <td style="padding:10px;"><span class="badge badge-info">${l.locationName} (${l.locationCode})</span></td>
-                    <td style="padding:10px; font-weight:700; color:var(--status-success);">${l.packagingSummary ? '<div>' + l.packagingSummary + '</div><div style="font-size:.72rem;color:var(--text-muted);margin-top:3px;">Content balance: ' + l.quantity + ' ' + l.baseUom + '</div>' : l.quantity + ' ' + l.baseUom}</td>
+                    <td style="padding:10px; font-weight:700; color:var(--status-success);">${renderPackagingCell(l)}</td>
                     <td style="padding:10px;">₹${l.unitCost ? l.unitCost.toFixed(2) : '0.00'}</td>
                     <td style="padding:10px; font-weight:700; color:var(--status-success);">₹${Math.round(l.valuation).toLocaleString('en-IN')}</td>
                     <td style="padding:10px;">
@@ -1082,6 +1099,7 @@ export class InventoryWorkspaceView {
       const searchInp = mount.querySelector('#inp-live-search');
       const locSel = mount.querySelector('#sel-live-loc');
       const statusSel = mount.querySelector('#sel-live-status');
+      const packDisplaySel = mount.querySelector('#sel-live-pack-display');
       const tbody = mount.querySelector('#live-stock-tbody');
       const filteredValCard = mount.querySelector('#live-filtered-val-card');
 
@@ -1119,7 +1137,7 @@ export class InventoryWorkspaceView {
                 <td style="padding:10px; font-weight:600;">${l.itemName}</td>
                 <td style="padding:10px;">${l.categoryCode}</td>
                 <td style="padding:10px;"><span class="badge badge-info">${l.locationName} (${l.locationCode})</span></td>
-                <td style="padding:10px; font-weight:700; color:var(--status-success);">${l.quantity} ${l.baseUom}</td>
+                <td style="padding:10px; font-weight:700; color:var(--status-success);">${renderPackagingCell(l)}</td>
                 <td style="padding:10px;">₹${l.unitCost ? l.unitCost.toFixed(2) : '0.00'}</td>
                 <td style="padding:10px; font-weight:700; color:var(--status-success);">₹${Math.round(l.valuation).toLocaleString('en-IN')}</td>
                 <td style="padding:10px;">
@@ -1144,6 +1162,10 @@ export class InventoryWorkspaceView {
       if (searchInp) searchInp.addEventListener('input', updateLiveRows);
       if (locSel) locSel.addEventListener('change', updateLiveRows);
       if (statusSel) statusSel.addEventListener('change', updateLiveRows);
+      if (packDisplaySel) packDisplaySel.addEventListener('change', () => {
+        this.livePackagingDisplayMode = packDisplaySel.value;
+        updateLiveRows();
+      });
     } else if (tabKey === 'inv-transfers') {
       const activeTransfers = stockTransfers.filter(t => (!tenantId || t.tenantId === tenantId || t.tenant_id === tenantId));
       const totalTransferredLines = activeTransfers.reduce((sum, t) => sum + (Array.isArray(t.lines) ? t.lines.length : (t.itemCode ? 1 : 0)), 0);
