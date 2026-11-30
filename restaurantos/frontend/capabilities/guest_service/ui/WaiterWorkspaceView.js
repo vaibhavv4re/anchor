@@ -122,7 +122,13 @@ export class WaiterWorkspaceView {
 
   getMyActiveSessions(waiterId, tenantId) {
     const allSessions = sessionModel.getAllSessions(tenantId) || [];
-    return allSessions.filter(s => s.status !== 'CLOSED');
+    if (!waiterId) return [];
+    const assignedId = String(waiterId);
+    return allSessions.filter(s => {
+      if (!s || s.status === 'CLOSED') return false;
+      const ownerId = s.assignedWaiterId || s.assigned_waiter_id || s.waiterId || s.waiter_id;
+      return ownerId != null && String(ownerId) === assignedId;
+    });
   }
 
   updateWorkspaceShell(waiterName, waiterId, tenantId, session) {
