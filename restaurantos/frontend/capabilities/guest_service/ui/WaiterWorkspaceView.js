@@ -495,9 +495,6 @@ export class WaiterWorkspaceView {
       }
     });
     this.unsubscribeEvents = [];
-    if (this.toastManager && typeof this.toastManager.destroy === 'function') {
-      try { this.toastManager.destroy(); } catch (_) {}
-    }
     this.rootMount = null;
   }
 
