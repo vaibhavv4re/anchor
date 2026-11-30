@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Anchor RestaurantOS - Modular Realtime Operating System",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "npx serve .",
     "start": "npx serve .",
@@ -10,6 +11,47 @@
     "check": "node scratch/ci_check.js",
     "test:pwa": "node scratch/test_pwa_shell.js",
     "test:staging": "node scratch/test-data-gateway.js",
-    "test:uom": "node --test tests/inventoryPackagingService.test.js"
+    "test:uom": "node --test tests/inventoryPackagingService.test.js",
+    "desktop:dev": "electron .",
+    "desktop:build:win": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^37.2.6",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.anchor.restaurantos",
+    "productName": "Anchor RestaurantOS",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "index.html",
+      "app.webmanifest",
+      "businessos/**/*",
+      "restaurantos/**/*",
+      "electron/**/*",
+      "!**/*.map",
+      "!**/tests/**",
+      "!**/test*.js",
+      "!**/scratch/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   }
 }
