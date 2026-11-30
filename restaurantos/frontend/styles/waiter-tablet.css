@@ -366,7 +366,7 @@
     left: 7px;
     right: 7px;
     bottom: calc(62px + env(safe-area-inset-bottom));
-    z-index: 900;
+    z-index: 1100;
     width: auto !important;
     max-height: min(62dvh, 470px);
     overflow: hidden;
@@ -484,5 +484,60 @@
     bottom: auto;
     max-height: calc(100dvh - 170px);
     width: 100% !important;
+  }
+}
+
+
+/* Modals are portalled to body on waiter tablets so fixed overlays escape
+   transformed floor/session ancestors and always sit above the bottom nav. */
+@media (max-width: 1024px) and (pointer: coarse) {
+  .app-shell-waiter ~ .waiter-seat-modal,
+  body > .waiter-seat-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 12000;
+    align-items: flex-start;
+    justify-content: center;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: max(12px, env(safe-area-inset-top)) 12px
+      calc(88px + env(safe-area-inset-bottom));
+    box-sizing: border-box;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+  }
+  body > .waiter-seat-modal > .card {
+    width: min(480px, 100%) !important;
+    max-width: 480px !important;
+    max-height: calc(100dvh - 112px - env(safe-area-inset-top)) !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    margin: auto;
+    box-sizing: border-box;
+    padding: 14px !important;
+  }
+  body > .waiter-seat-modal h2 {
+    font-size: 1.15rem !important;
+    line-height: 1.25;
+  }
+  body > .waiter-seat-modal #btn-cancel-create-session,
+  body > .waiter-seat-modal #btn-submit-create-session {
+    min-height: 44px;
+  }
+  body > .lock-screen-overlay:not(.waiter-seat-modal) {
+    z-index: 12000;
+    align-items: flex-start;
+    padding: max(12px, env(safe-area-inset-top)) 12px
+      calc(82px + env(safe-area-inset-bottom));
+  }
+  body > .lock-screen-overlay:not(.waiter-seat-modal) > .card {
+    max-height: calc(100dvh - 104px - env(safe-area-inset-top));
+    overflow-y: auto;
+    margin: auto;
+    box-sizing: border-box;
+  }
+  .app-shell-waiter .waiter-active-session .order-builder-drawer {
+    z-index: 1100;
   }
 }
