@@ -1376,6 +1376,23 @@ export class AccountsCaWorkspaceView {
     const c = this.container;
     if (!c) return;
 
+    // Refresh authoritative configuration when the Tax Setup workspace is opened.
+    // Guard against a render loop: the refreshed data causes one re-render only.
+    if (!this._taxConfigRefreshStarted) {
+      this._taxConfigRefreshStarted = true;
+      taxConfigurationModel.refreshTaxConfiguration().then(() => {
+        if (this.container && this.activeTab === 'tax_setup') this.updateContent();
+      }).catch((err) => {
+        const banner = c.querySelector('#tax-save-banner');
+        if (banner) {
+          banner.style.display = 'block';
+          banner.style.background = 'rgba(239,68,68,0.12)';
+          banner.style.color = '#ef4444';
+          banner.textContent = 'Unable to refresh tax configuration from Supabase: ' + (err.message || String(err));
+        }
+      });
+    }
+
     // Live filter of the item-mapping table.
     const search = c.querySelector('#item-map-search');
     if (search) {
@@ -1432,7 +1449,7 @@ export class AccountsCaWorkspaceView {
     // Save -> assemble config from the DOM and persist through the model.
     const btnSave = c.querySelector('#btn-save-tax-config');
     if (btnSave) {
-      btnSave.addEventListener('click', () => {
+      btnSave.addEventListener('click', async () => {
         if (!this._guardWrite()) return;
         try {
           const cfg = taxConfigurationModel.getTaxConfiguration();
@@ -1509,7 +1526,10 @@ export class AccountsCaWorkspaceView {
             __default: (cfg.itemTaxMappings && cfg.itemTaxMappings.__default) || 'RESTAURANT_FOOD'
           };
 
-          taxConfigurationModel.saveTaxConfiguration(cfg);
+          btnSave.disabled = true;
+          btnSave.dataset.originalLabel = btnSave.textContent;
+          btnSave.textContent = 'Saving to Supabase…';
+          await taxConfigurationModel.saveTaxConfiguration(cfg);
 
           const banner = c.querySelector('#tax-save-banner');
           if (banner) {
@@ -1517,7 +1537,7 @@ export class AccountsCaWorkspaceView {
             banner.style.background = 'rgba(16,185,129,0.15)';
             banner.style.color = '#10b981';
             banner.style.border = '1px solid rgba(16,185,129,0.3)';
-            banner.textContent = '✅ Tax configuration saved. New bills will use these rates immediately.';
+            banner.textContent = '✅ Saved and verified in Supabase. Configuration and audit history are available across devices.';
           }
           // Re-render after a short beat so the banner is visible briefly.
           setTimeout(() => this.updateContent(), 700);
@@ -1528,8 +1548,11 @@ export class AccountsCaWorkspaceView {
             banner.style.background = 'rgba(239,68,68,0.15)';
             banner.style.color = '#ef4444';
             banner.style.border = '1px solid rgba(239,68,68,0.3)';
-            banner.textContent = '⚠️ Failed to save: ' + (err && err.message ? err.message : String(err));
+            banner.textContent = '⚠️ ' + (err && err.message ? err.message : String(err));
           }
+        } finally {
+          btnSave.disabled = false;
+          btnSave.textContent = btnSave.dataset.originalLabel || '💾 Save Configuration';
         }
       });
     }
