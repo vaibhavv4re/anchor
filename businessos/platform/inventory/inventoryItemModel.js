@@ -513,6 +513,8 @@ class InventoryItemModel {
               : (d.contentQuantity !== undefined ? d.contentQuantity : d.content_quantity))
         ) || 0,
         contentUom: i.contentUom || i.content_uom || d.contentUom || d.content_uom || '',
+        packagingDefinitions: i.packagingDefinitions || i.packaging_definitions || d.packagingDefinitions || d.packaging_definitions || [],
+        packaging_definitions: i.packagingDefinitions || i.packaging_definitions || d.packagingDefinitions || d.packaging_definitions || [],
         displayUnit: i.displayUnit || i.display_unit || d.displayUnit || d.display_unit || '',
         currentUnitCost: cost,
         weightedAverageCost: cost,

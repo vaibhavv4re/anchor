@@ -13,6 +13,7 @@ import { platformEventBus } from '../events/platformEvents.js';
 import { inventoryMovementModel } from './inventoryMovementModel.js';
 import { inventoryItemModel } from './inventoryItemModel.js';
 import { resolveCanonicalStockQuantity, isContainerUom } from '../uom/uomConversionEngine.js';
+import { receivePackagingStock, convertMeasurement } from './inventoryPackagingService.js';
 import { supplierModel } from './supplierModel.js';
 
 class PurchasingModel {
@@ -418,7 +419,43 @@ class PurchasingModel {
       // accepted quantity untouched, so existing flows are unchanged.
       const receivingUom = line.uom || (poLine ? poLine.uom : '') || '';
       const stockItem = inventoryItemModel.getItemById(itemCode, targetTenantId);
-      const canonical = resolveCanonicalStockQuantity(stockItem, acceptedQty, receivingUom);
+      const configuredDefinitions = (stockItem && (stockItem.packagingDefinitions || stockItem.packaging_definitions || stockItem.data?.packagingDefinitions || stockItem.data?.packaging_definitions)) || [];
+      const requestedDefinitionId = line.packagingDefinitionId || line.packaging_definition_id ||
+        (poLine && (poLine.packagingDefinitionId || poLine.packaging_definition_id)) || null;
+      const grnSupplierCode = po ? (po.supplierCode || po.supplier_code || '') : supplierCode;
+      // Prefer the immutable definition snapshot saved on the PO line. Later edits
+      // to the supplier's packaging master must not rewrite what this PO ordered.
+      const packagingDefinition = line.packagingDefinition || line.packaging_definition ||
+        (poLine && (poLine.packagingDefinitionSnapshot || poLine.packaging_snapshot)) ||
+        (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
+          (requestedDefinitionId && d.id === requestedDefinitionId) &&
+          (!d.supplierId || !grnSupplierCode || d.supplierId === grnSupplierCode)
+        ) : null) ||
+        (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
+          (!d.supplierId || !grnSupplierCode || d.supplierId === grnSupplierCode) &&
+          String(d.levels?.[0]?.unitCode || '').toUpperCase() === String(receivingUom || '').toUpperCase()
+        ) : null) ||
+        (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
+          (!d.supplierId || !grnSupplierCode || d.supplierId === grnSupplierCode) &&
+          (d.isDefault === true || d.is_default === true)
+        ) : null);
+      let packagingReceipt = null;
+      let canonical;
+      if (packagingDefinition) {
+        packagingReceipt = receivePackagingStock(packagingDefinition, acceptedQty, receivingUom, {
+          unitCost: actualInvoicePrice,
+          receivedAt: new Date().toISOString()
+        });
+        const canonicalUom = String(stockItem?.baseUnit || stockItem?.baseUom || packagingReceipt.contentUom).toUpperCase();
+        canonical = {
+          quantity: convertMeasurement(packagingReceipt.contentQuantity, packagingReceipt.contentUom, canonicalUom),
+          uom: canonicalUom,
+          converted: true,
+          reason: 'PACKAGING_HIERARCHY'
+        };
+      } else {
+        canonical = resolveCanonicalStockQuantity(stockItem, acceptedQty, receivingUom);
+      }
       const stockQty = canonical.quantity;
       const stockUom = canonical.uom || receivingUom || (stockItem ? stockItem.baseUnit : 'KG') || 'KG';
 
@@ -526,7 +563,13 @@ class PurchasingModel {
         priceVariance,
         priceVarianceStr: priceVariance ? `${actualInvoicePrice > poUnitPrice ? '+' : ''}₹${(actualInvoicePrice - poUnitPrice).toFixed(2)}` : '0',
         lineTotal,
-        movementId: movementRecord ? movementRecord.movementId : null
+        movementId: movementRecord ? movementRecord.movementId : null,
+        packagingDefinitionId: packagingReceipt ? packagingReceipt.packagingDefinitionId : null,
+        packagingSnapshot: packagingReceipt ? packagingReceipt.packagingSnapshot : null,
+        purchasedQuantity: packagingReceipt ? packagingReceipt.purchasedQuantity : acceptedQty,
+        purchaseUnit: packagingReceipt ? packagingReceipt.purchaseUnit : receivingUom,
+        stockContentQuantity: packagingReceipt ? packagingReceipt.contentQuantity : stockQty,
+        stockContentUom: packagingReceipt ? packagingReceipt.contentUom : stockUom
       });
     });
 
