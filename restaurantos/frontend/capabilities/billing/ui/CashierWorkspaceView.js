@@ -483,7 +483,7 @@ export class CashierWorkspaceView {
           ${discountsTotal > 0 ? (row('Discounts Total:', '-' + money(discountsTotal), 'var(--status-warning)') + (discountRecords || []).map(d => `<div style="font-size:0.75rem; color:var(--text-muted); text-align:right; padding-left:12px;">• ${d.reason || d.discountType} (-₹${parseFloat(d.discountAmount).toFixed(2)})</div>`).join('')) : ''}
           ${row('Taxable Value:', money(taxableAmount), 'var(--text-primary)', true)}
           ${taxLines.length > 0 ? taxLines.map(t => row(`${t.type} (${t.rate}%):`, money(t.amount))).join('') : (row('CGST (2.5%):', money(cgst)) + row('SGST (2.5%):', money(sgst)))}
-          ${charges.length > 0 ? charges.map(c => row(`${String(c.type || '').replace('_', ' ')} (${c.rate}%):`, money(c.amount))).join('') : row('Service Charge (5%):', money(serviceCharge))}
+          ${charges.length > 0 ? charges.map(c => row(`${String(c.type || '').replace('_', ' ')} (${c.rate}%):`, money(c.amount))).join('') : (serviceCharge > 0 ? row('Service Charge (5%):', money(serviceCharge)) : '')}
           <div style="display:flex; justify-content:space-between; color:var(--accent-primary); font-size:1.25rem; font-weight:800; border-top:2px solid var(--border-subtle); padding-top:8px; margin-top:4px;">
             <span>GRAND TOTAL:</span> <span>${money(grandTotal)}</span>
           </div>
