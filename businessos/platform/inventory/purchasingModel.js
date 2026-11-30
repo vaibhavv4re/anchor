@@ -424,7 +424,7 @@ class PurchasingModel {
       const packagingDefinition = line.packagingDefinition || line.packaging_definition ||
         (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
           (requestedDefinitionId && d.id === requestedDefinitionId) &&
-          (!d.supplierId || !supplierCode || d.supplierId === supplierCode)
+          (!d.supplierId || !(po ? (po.supplierCode || po.supplier_code) : supplierCode) || d.supplierId === (po ? (po.supplierCode || po.supplier_code) : supplierCode))
         ) : null) ||
         (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
           (!d.supplierId || !supplierCode || d.supplierId === supplierCode) &&
