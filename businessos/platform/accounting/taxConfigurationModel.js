@@ -33,9 +33,11 @@ export class TaxConfigurationModel {
     return {
       tenantId,
       gstRegistration: {
-        gstin: '27AAACR1234F1Z5',
-        legalName: 'Anchor Harbour Hospitality Pvt Ltd',
-        tradeName: 'Anchor Harbour Restaurant',
+        gstin: '27ACPFA0565P1ZS',
+        legalName: 'ANCHOR HARBOUR BAR & KITCHEN LLP',
+        tradeName: 'ANCHOR HARBOUR BAR & KITCHEN LLP',
+        address: '2138, Anchor Farm House, Family Restaurant and Bar, Zai Umbergaon Road, Zai, Palghar, Maharashtra - 401701',
+        fssaiLicense: '11526023000139',
         stateCode: '27',
         stateName: 'Maharashtra',
         registrationType: 'Regular',
@@ -132,6 +134,7 @@ export class TaxConfigurationModel {
         separateExciseLicence: false,
         licenceName: '',
         licenceNumber: '',
+        vatTin: '27353237222V',
         gstin: '',
         address: '',
         splitByDefault: false
@@ -362,13 +365,13 @@ export class TaxConfigurationModel {
    * Resolve the tax category code for a menu line from the config mapping:
    * per-item override > explicit liquor mark > per-category default > __default.
    */
-  resolveCategoryCodeForItem({ itemCode = null, category = null, isLiquor = false } = {}, config = null) {
+  resolveCategoryCodeForItem({ itemCode = null, category = null, isLiquor = false, fiscalClassification = null } = {}, config = null) {
     const cfg = config || this.getTaxConfiguration();
     const mappings = cfg.itemTaxMappings || { categoryDefaults: {}, itemOverrides: {}, __default: 'RESTAURANT_FOOD' };
     const override = (itemCode && mappings.itemOverrides && mappings.itemOverrides[itemCode]) || null;
 
     if (override && override.taxCategoryCode) return override.taxCategoryCode;
-    if (isLiquor || (override && override.isLiquor)) {
+    if (String(fiscalClassification || '').toUpperCase() === 'ALCOHOL' || isLiquor || (override && override.isLiquor)) {
       const alcohol = cfg.taxCategories.find(c => c.code === 'ALCOHOL_SPIRITS')
         || cfg.taxCategories.find(c => String(c.code).indexOf('ALCOHOL') === 0);
       if (alcohol) return alcohol.code;
@@ -382,7 +385,7 @@ export class TaxConfigurationModel {
   /** Resolve the {categoryCode, rule} for a single bill/order line. */
   _resolveForLine(line = {}, config) {
     const code = this.resolveCategoryCodeForItem(
-      { itemCode: line.itemCode || line.itemId, category: line.category || line.rawCategory, isLiquor: line.isLiquor },
+      { itemCode: line.itemCode || line.itemId, category: line.category || line.rawCategory, isLiquor: line.isLiquor, fiscalClassification: line.fiscalClassification },
       config
     );
     const category = config.taxCategories.find(c => c.code === code) || config.taxCategories[0];
