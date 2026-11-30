@@ -218,7 +218,7 @@ export class MenuBrowserView {
 
             <!-- Short Description -->
             ${item.description ? `
-              <div style="font-size:0.78rem; color:var(--text-muted); margin-top:4px; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">
+              <div class="menu-item-description" style="font-size:0.78rem; color:var(--text-muted); margin-top:4px; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;">
                 ${item.description}
               </div>
             ` : ''}
