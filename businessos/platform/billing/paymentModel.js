@@ -68,9 +68,50 @@ class PaymentModel {
   /**
    * Retrieve payment record for session
    */
-  getPaymentForSession(sessionId, tenantId = null) {
+  getPaymentsForSession(sessionId, tenantId = null) {
     const payments = this.getAllPayments(tenantId);
-    return payments.find(p => p.sessionId === sessionId || p.session_id === sessionId) || null;
+    return payments.filter(p => (p.sessionId === sessionId || p.session_id === sessionId) && (p.status === 'SETTLED' || !p.status));
+  }
+
+  getPaymentForSession(sessionId, tenantId = null) {
+    return this.getPaymentsForSession(sessionId, tenantId)[0] || null;
+  }
+
+  /**
+   * Record a set of payment methods against one invoice settlement. Each tender
+   * remains an immutable ledger row and is independently posted to the cash drawer.
+   */
+  recordPaymentBatch({ sessionId, invoiceNumber = null, entries = [], expectedAmount, receivedBy = 'emp-cashier', receivedByName = 'Cashier', tenantId = null, settlementId = null }) {
+    const allowedMethods = ['CASH', 'UPI', 'CARD'];
+    const normalized = (Array.isArray(entries) ? entries : []).map(entry => ({
+      paymentMethod: String(entry.paymentMethod || '').toUpperCase(),
+      amount: Number(entry.amount),
+      referenceNo: String(entry.referenceNo || '').trim()
+    }));
+    const expected = Number(expectedAmount);
+    const total = normalized.reduce((sum, entry) => sum + (Number.isFinite(entry.amount) ? entry.amount : 0), 0);
+    if (!sessionId || !normalized.length) throw new Error('Add at least one payment method.');
+    if (normalized.some(entry => !allowedMethods.includes(entry.paymentMethod) || !Number.isFinite(entry.amount) || entry.amount <= 0)) {
+      throw new Error('Each payment must have a valid method and an amount greater than zero.');
+    }
+    if (!Number.isFinite(expected) || expected <= 0 || Math.abs(total - expected) > 0.01) {
+      throw new Error(`Payment allocation must equal the bill total of ₹${expected.toFixed(2)}.`);
+    }
+
+    const groupId = settlementId || `SET-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    return normalized.map((entry, index) => this.recordPayment({
+      sessionId,
+      invoiceNumber,
+      amount: Math.round(entry.amount * 100) / 100,
+      paymentMethod: entry.paymentMethod,
+      referenceNo: entry.referenceNo,
+      receivedBy,
+      receivedByName,
+      tenantId,
+      settlementId: groupId,
+      correlationId: `${groupId}-${index + 1}`,
+      operationId: `${groupId}-${index + 1}`
+    }));
   }
 
   /**
@@ -85,14 +126,14 @@ class PaymentModel {
    * @param {Object} params { sessionId, billNumber, revisionNumber, invoiceNumber, amount, paymentMethod, referenceNo, receivedBy, receivedByName, tenantId, correlationId }
    * @returns {Object} Payment Record
    */
-  recordPayment({ sessionId, billNumber = null, revisionNumber = null, invoiceNumber = null, amount, paymentMethod = 'CASH', referenceNo = '', receivedBy = 'emp-cashier', receivedByName = 'Cashier', tenantId = null, correlationId = null, operationId = null }) {
+  recordPayment({ sessionId, billNumber = null, revisionNumber = null, invoiceNumber = null, amount, paymentMethod = 'CASH', referenceNo = '', receivedBy = 'emp-cashier', receivedByName = 'Cashier', tenantId = null, correlationId = null, operationId = null, settlementId = null }) {
     const targetTenantId = this._getTenantId(tenantId);
 
     const cid = correlationId || 'CID-' + Math.floor(10000 + Math.random() * 90000);
     const opId = operationId || cid;
     const dg = this._getDataGateway();
     if (dg && typeof dg.isOperationProcessed === 'function' && dg.isOperationProcessed(opId)) {
-      const existingPayment = this.getPaymentForSession(sessionId, targetTenantId);
+      const existingPayment = this.getAllPayments(targetTenantId).find(p => p.correlationId === cid);
       if (existingPayment) return existingPayment;
     }
     if (dg && typeof dg.markOperationProcessed === 'function') {
@@ -141,7 +182,8 @@ class PaymentModel {
       receivedByName: receivedByName || 'Cashier',
       receivedAt: now.toISOString(),
       createdAt: now.toISOString(),
-      correlationId: cid
+      correlationId: cid,
+      settlementId: settlementId || cid
     };
 
     // 1. Write to local offline store
