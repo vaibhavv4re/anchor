@@ -727,3 +727,152 @@
   .waiter-mobile-content { padding:8px; padding-bottom:calc(82px + env(safe-area-inset-bottom)); }
   .waiter-mobile-app #table-grid-mount { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
 }
+
+/* Mobile waiter refinement: compress session context and keep kitchen attention
+   proportional to urgency. Desktop/tablet layouts are intentionally untouched. */
+@media (max-width: 699px) and (pointer: coarse) {
+  .waiter-mobile-app .waiter-active-session .session-header-row {
+    align-items: flex-start !important;
+    gap: 8px !important;
+    margin-bottom: 8px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .session-header-row h2 {
+    font-size: 1.15rem !important;
+    line-height: 1.2 !important;
+    flex-wrap: wrap;
+    gap: 5px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .session-header-row > div:last-child {
+    width: 100%;
+    gap: 6px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .session-header-row button {
+    min-height: 36px !important;
+    padding: 6px 9px !important;
+    font-size: .72rem !important;
+  }
+
+  /* Guest count, notes and confirmed item count become compact tiles. */
+  .waiter-mobile-app .waiter-active-session .session-context-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+    margin-bottom: 8px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .session-summary-card {
+    min-width: 0;
+    padding: 7px 9px !important;
+    border-radius: 8px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .session-summary-card > div:first-child {
+    font-size: .66rem !important;
+  }
+  .waiter-mobile-app .waiter-active-session .session-summary-card > div:nth-child(2) {
+    font-size: .86rem !important;
+    line-height: 1.2 !important;
+    margin-top: 2px !important;
+    overflow-wrap: anywhere;
+  }
+  .waiter-mobile-app .waiter-active-session .session-summary-notes > div:nth-child(2) {
+    white-space: normal !important;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .waiter-mobile-app .waiter-active-session #btn-open-running-bill-card {
+    grid-column: 1 / -1;
+    padding: 7px 9px !important;
+  }
+  .waiter-mobile-app .waiter-active-session #btn-open-running-bill-card > div:last-child {
+    font-size: 1rem !important;
+  }
+
+  /* Kitchen queue is a compact tracker, not a stack of full-size alert cards. */
+  .waiter-mobile-app .waiter-active-session .kitchen-service-status-card {
+    padding: 9px !important;
+    margin-bottom: 8px !important;
+    border-radius: 9px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-service-status-card > div:first-child {
+    gap: 5px !important;
+    margin-bottom: 7px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-service-status-card > div:first-child > div:first-child {
+    font-size: .78rem !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-service-status-card > div:first-child > div:last-child {
+    width: 100%;
+    padding: 3px 6px !important;
+    font-size: .64rem !important;
+    line-height: 1.35;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-guest-update {
+    padding: 6px 8px !important;
+    margin-bottom: 7px !important;
+    border-left-width: 3px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-guest-update > div:first-child {
+    font-size: .62rem !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-guest-update > div:last-child {
+    font-size: .72rem !important;
+    line-height: 1.25;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-item-list {
+    gap: 4px !important;
+    margin-bottom: 8px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-item-row {
+    align-items: center !important;
+    gap: 6px !important;
+    padding: 6px 7px !important;
+    border-radius: 6px !important;
+    border-left-width: 3px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-item-row > div:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+    line-height: 1.2;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-item-row > div:first-child > span:nth-child(2) {
+    font-size: .76rem !important;
+    overflow-wrap: anywhere;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-item-row > div:last-child {
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-item-row > div:last-child > span:first-child {
+    font-size: .62rem !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-item-row .badge {
+    font-size: .58rem !important;
+    padding: 2px 5px !important;
+    white-space: nowrap;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-item-row button {
+    min-width: 34px !important;
+    min-height: 34px !important;
+    width: 34px;
+    padding: 2px !important;
+    font-size: .72rem !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-item-row[data-status="READY"] {
+    background: rgba(16,185,129,.12) !important;
+    border-left-color: #10b981 !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-item-row[data-status="QUEUED"] > div:last-child > span:first-child,
+  .waiter-mobile-app .waiter-active-session .kitchen-item-row[data-status="PREPARING"] > div:last-child > span:first-child {
+    color: var(--text-muted);
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-service-status-card details {
+    padding-top: 7px !important;
+    margin-top: 3px !important;
+  }
+  .waiter-mobile-app .waiter-active-session .kitchen-service-status-card details summary {
+    min-height: 32px;
+    font-size: .68rem !important;
+  }
+}
