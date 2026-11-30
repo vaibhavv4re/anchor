@@ -12,7 +12,6 @@ public sealed class PrintQueueClient(HttpClient http, IOptions<AgentOptions> opt
     {
         var request = new HttpRequestMessage(HttpMethod.Post,
             $"{_options.SupabaseUrl.TrimEnd('/')}/rest/v1/rpc/{name}");
-        request.Headers apikey = null;
         request.Headers.Add("apikey", _options.SupabaseAnonKey);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.SupabaseAnonKey);
         request.Content = JsonContent.Create(body);
