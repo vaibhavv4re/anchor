@@ -421,13 +421,14 @@ class PurchasingModel {
       const stockItem = inventoryItemModel.getItemById(itemCode, targetTenantId);
       const configuredDefinitions = (stockItem && (stockItem.packagingDefinitions || stockItem.packaging_definitions || stockItem.data?.packagingDefinitions || stockItem.data?.packaging_definitions)) || [];
       const requestedDefinitionId = line.packagingDefinitionId || line.packaging_definition_id || null;
+      const grnSupplierCode = po ? (po.supplierCode || po.supplier_code || '') : supplierCode;
       const packagingDefinition = line.packagingDefinition || line.packaging_definition ||
         (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
           (requestedDefinitionId && d.id === requestedDefinitionId) &&
-          (!d.supplierId || !(po ? (po.supplierCode || po.supplier_code) : supplierCode) || d.supplierId === (po ? (po.supplierCode || po.supplier_code) : supplierCode))
+          (!d.supplierId || !grnSupplierCode || d.supplierId === grnSupplierCode)
         ) : null) ||
         (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
-          (!d.supplierId || !supplierCode || d.supplierId === supplierCode) &&
+          (!d.supplierId || !grnSupplierCode || d.supplierId === grnSupplierCode) &&
           (d.isDefault === true || d.is_default === true)
         ) : null);
       let packagingReceipt = null;
