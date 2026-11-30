@@ -315,6 +315,7 @@ export class TaxConfigurationModel {
         tenantId: targetTenantId,
         tenant_id: targetTenantId,
         actor,
+        action: 'TAX_CONFIGURATION_UPDATED',
         timestamp: new Date().toISOString(),
         changeSummary: changes.length ? changes.join('; ') : 'configuration saved (no rate/mapping deltas detected)',
         changes,
