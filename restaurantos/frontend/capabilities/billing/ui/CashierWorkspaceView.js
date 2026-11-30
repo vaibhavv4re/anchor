@@ -519,12 +519,8 @@ export class CashierWorkspaceView {
     const grossSales = activeRev ? (activeRev.grossSales || activeRev.subtotal) : (proj ? proj.subtotal : 0);
     const discountsTotal = activeRev ? (activeRev.discountsTotal || activeRev.discounts || 0) : 0;
     const discountRecords = activeRev ? (activeRev.discountRecords || []) : [];
-    const taxableAmount = taxPreview ? taxPreview.taxableAmount : (activeRev ? activeRev.taxableAmount : (grossSales - discountsTotal));
-
-    const taxLines = taxPreview ? (taxPreview.taxLines || []) : (activeRev ? (activeRev.taxLines || []) : []);
-    const charges = taxPreview ? (taxPreview.charges || []) : (activeRev ? (activeRev.charges || []) : []);
-    const cgst = taxPreview ? taxPreview.cgstAmount : (activeRev ? activeRev.cgstAmount : (proj ? proj.cgstAmount : 0));
-    const sgst = taxPreview ? taxPreview.sgstAmount : (activeRev ? activeRev.sgstAmount : (proj ? proj.sgstAmount : 0));
+    // Resolve the service-charge choice and preview before reading any preview fields.
+    // Keep these declarations ahead of taxableAmount/taxLines to avoid a TDZ ReferenceError.
     const storedServiceChargeChoice = this._serviceChargeChoices.has(sessionId)
       ? this._serviceChargeChoices.get(sessionId)
       : !(activeRev && activeRev.serviceChargeApplied === false);
@@ -532,6 +528,12 @@ export class CashierWorkspaceView {
     const taxPreview = activeRev && !serviceChargeLocked
       ? billRevisionModel.previewRevisionTax(activeRev, storedServiceChargeChoice)
       : null;
+
+    const taxableAmount = taxPreview ? taxPreview.taxableAmount : (activeRev ? activeRev.taxableAmount : (grossSales - discountsTotal));
+    const taxLines = taxPreview ? (taxPreview.taxLines || []) : (activeRev ? (activeRev.taxLines || []) : []);
+    const charges = taxPreview ? (taxPreview.charges || []) : (activeRev ? (activeRev.charges || []) : []);
+    const cgst = taxPreview ? taxPreview.cgstAmount : (activeRev ? activeRev.cgstAmount : (proj ? proj.cgstAmount : 0));
+    const sgst = taxPreview ? taxPreview.sgstAmount : (activeRev ? activeRev.sgstAmount : (proj ? proj.sgstAmount : 0));
     const serviceChargeIncluded = serviceChargeLocked
       ? Number(invoice ? invoice.serviceChargeAmount : activeRev.serviceChargeAmount) > 0
       : storedServiceChargeChoice;
