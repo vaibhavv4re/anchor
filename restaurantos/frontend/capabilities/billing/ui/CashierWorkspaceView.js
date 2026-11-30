@@ -626,9 +626,7 @@ export class CashierWorkspaceView {
               <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 16px; font-weight:700;">
                 🖨️ Print Draft
               </button>
-              <button id="btn-cashier-issue-inv" class="btn-primary" style="padding:10px 16px; font-weight:800; background:var(--accent-primary); color:#fff;">
-                📜 Finalize & Issue Tax Invoice
-              </button>
+              <span style="font-size:0.78rem; color:var(--text-muted); font-weight:700; align-self:center;">Customer approval pending • Invoice generated after payment</span>
             </div>
           `))}
         </div>
@@ -1059,48 +1057,22 @@ export class CashierWorkspaceView {
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier Desk') : 'Cashier Desk';
+        const selectedInvoice = invoiceModel.getInvoiceForSession(this.selectedSessionId);
         const modal = new TaxInvoicePrintModal({
           sessionId: this.selectedSessionId,
           revisionIndex: this.selectedRevisionIndex,
-          onClose: () => {},
-          // Persist the Food/Bar split pair only when the cashier actually prints
-          // in split mode. Idempotent, so re-prints reuse the same numbers.
-          onIssueSplit: () => invoiceModel.issueSplitInvoices({
-            sessionId: this.selectedSessionId,
-            cashierId,
-            cashierName
-          })
+          // Before payment this is a provisional customer settlement copy.
+          // It must never consume an invoice number or issue fiscal documents.
+          provisional: !selectedInvoice,
+          onClose: () => {}
         });
         const mount = this.container.querySelector('#cashier-modal-mount');
         if (mount) mount.appendChild(modal.render());
       });
     }
 
-    // 3. Finalize & Issue Tax Invoice Action (via invoiceModel.js)
-    const issueInvBtn = this.container.querySelector('#btn-cashier-issue-inv');
-    if (issueInvBtn) {
-      issueInvBtn.addEventListener('click', () => {
-        if (!this.selectedSessionId) return;
-        const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
-        const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
-        const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier') : 'Cashier Desk';
-
-        const invRecord = invoiceModel.issueInvoice({
-          sessionId: this.selectedSessionId,
-          cashierId,
-          cashierName
-        });
-
-        // Mixed Food+Bar bills now auto-issue the linked GST + VAT pair behind
-        // the one consolidated bill; show both numbers, one settlement.
-        if (invRecord && invRecord.split) {
-          alert(`📜 Mixed bill issued as two linked invoices:\nFood GST ${invRecord.invoiceNumber} + Bar VAT ${invRecord.barInvoiceNumber}\nCombined payable ₹${(invRecord.combinedGrandTotal || 0).toFixed(2)} on one settlement. Recall to Waiter is now locked.`);
-        } else {
-          alert(`📜 Official GST Tax Invoice ${invRecord.invoiceNumber} (FY ${invRecord.financialYear}) Finalized & Issued! Recall to Waiter is now locked.`);
-        }
-        this.updateContent(sessionUser);
-      });
-    }
+    // 3. Official invoice issuance is intentionally part of payment confirmation.
+    // The pre-payment print action produces only a provisional settlement copy.
 
     // 4. Record Payment Action
     const markPaidBtn = this.container.querySelector('#btn-cashier-mark-paid');
