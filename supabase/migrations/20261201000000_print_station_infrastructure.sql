@@ -69,8 +69,7 @@ as $$
       and s.device_token_hash = encode(digest(coalesce(p_device_token,''), 'sha256'), 'hex')
   );
 $$;
-revoke all on function public.print_station_auth(text,text) from public;
-grant execute on function public.print_station_auth(text,text) to anon, authenticated;
+revoke all on function public.print_station_auth(text,text) from public, anon, authenticated;
 
 create or replace function public.print_station_heartbeat(
   p_station_id text, p_device_token text, p_agent_version text default null,
@@ -101,11 +100,14 @@ begin
     raise exception 'Invalid station credentials' using errcode = '28000';
   end if;
 
-  -- Expired claims return to the queue only if the prior worker never acknowledged
-  -- spooler acceptance. UNKNOWN jobs are deliberately not auto-retried.
+  -- A station may have printed after claiming but crashed before acknowledging.
+  -- An expired lease is therefore ambiguous: require manual inspection/reprint.
+  -- Never automatically requeue a job that may already have reached the spooler.
   update public.print_jobs
-     set status = 'QUEUED', claimed_at = null, lease_expires_at = null,
-         claimed_by = null, available_at = now(), updated_at = now()
+     set status = 'UNKNOWN', claimed_at = null, lease_expires_at = null,
+         claimed_by = null,
+         last_error = coalesce(last_error, 'Agent lease expired before print outcome was acknowledged; inspect printer before any manual reprint.'),
+         updated_at = now()
    where station_id = p_station_id and status = 'CLAIMED'
      and lease_expires_at < now();
 
