@@ -208,43 +208,57 @@ export class TaxConfigurationModel {
     return cfg.barBilling || this.getDefaultConfiguration(this._getTenantId(tenantId)).barBilling;
   }
 
-  /**
-   * Save / Update Tax Configuration
-   */
-  saveTaxConfiguration(config, tenantId = null) {
+  /** Refresh the tenant tax configuration and audit trail from Supabase. */
+  async refreshTaxConfiguration(tenantId = null) {
     const targetTenantId = this._getTenantId(tenantId);
-    const previous = this.getTaxConfiguration(targetTenantId);
-    const updatedRecord = {
-      ...config,
-      tenantId: targetTenantId,
-      tenant_id: targetTenantId,
-      updatedAt: new Date().toISOString()
-    };
-
     const dg = this._getDataGateway();
-    // Always persist locally so a CA edit (and its audit) survives immediately,
-    // even before the cloud `tax_configurations` table is provisioned. Then
-    // best-effort mirror to the cloud; a missing table must never lose the edit.
-    const existing = offlineStore.getCollection('tax_configurations') || [];
-    const idx = existing.findIndex(c => c.tenantId === targetTenantId || c.tenant_id === targetTenantId);
-    if (idx !== -1) {
-      existing[idx] = updatedRecord;
-    } else {
-      existing.push(updatedRecord);
+    if (!dg || !dg.isOnline || !dg.cloudAdapter || typeof dg.cloudAdapter.getCollection !== 'function') return this.getTaxConfiguration(targetTenantId);
+    const [configs, audits] = await Promise.all([
+      dg.cloudAdapter.getCollection('tax_configurations', targetTenantId),
+      dg.cloudAdapter.getCollection('tax_audit_log', targetTenantId)
+    ]);
+    if (!configs || !configs.success || !Array.isArray(configs.data)) throw new Error(configs?.error || 'TAX_CONFIGURATION_CLOUD_READ_FAILED');
+    const localConfigs = offlineStore.getCollection('tax_configurations') || [];
+    const remoteConfig = configs.data.find(row => row.tenantId === targetTenantId || row.tenant_id === targetTenantId);
+    if (remoteConfig) {
+      const idx = localConfigs.findIndex(row => row.tenantId === targetTenantId || row.tenant_id === targetTenantId);
+      if (idx >= 0) localConfigs[idx] = remoteConfig; else localConfigs.push(remoteConfig);
+      offlineStore.setCollection('tax_configurations', localConfigs);
     }
-    offlineStore.setCollection('tax_configurations', existing);
-
-    if (dg && typeof dg.create === 'function') {
-      try {
-        Promise.resolve(dg.create('tax_configurations', updatedRecord)).catch(() => {});
-      } catch (_) {}
+    if (audits && audits.success && Array.isArray(audits.data)) {
+      const localAudits = offlineStore.getCollection('tax_audit_log') || [];
+      const others = localAudits.filter(row => (row.tenantId || row.tenant_id) !== targetTenantId);
+      offlineStore.setCollection('tax_audit_log', others.concat(audits.data));
     }
-
-    this._recordTaxAudit(targetTenantId, previous, updatedRecord);
-    platformEventBus.publish('tax_config:updated', updatedRecord);
-    return updatedRecord;
+    return this.getTaxConfiguration(targetTenantId);
   }
 
+  /** Save configuration to Supabase first; cache is updated only after a verified write. */
+  async saveTaxConfiguration(config, tenantId = null) {
+    const targetTenantId = this._getTenantId(tenantId);
+    const previous = this.getTaxConfiguration(targetTenantId);
+    const recordId = 'taxcfg-' + targetTenantId;
+    const updatedRecord = { ...config, id: recordId, tenantId: targetTenantId, tenant_id: targetTenantId, updatedAt: new Date().toISOString() };
+    const dg = this._getDataGateway();
+    if (!dg || !dg.isOnline || !dg.cloudAdapter || typeof dg.cloudAdapter.update !== 'function') {
+      throw new Error('Supabase is unavailable. Reconnect before saving tax configuration; changes have not been reported as saved.');
+    }
+    await dg.cloudAdapter.update('tax_configurations', recordId, { id: recordId, tenantId: targetTenantId, tenant_id: targetTenantId, data: updatedRecord, updatedAt: updatedRecord.updatedAt });
+    const persisted = await dg.cloudAdapter.getById('tax_configurations', recordId, targetTenantId);
+    if (!persisted || (persisted.tenantId || persisted.tenant_id) !== targetTenantId) throw new Error('Tax configuration write could not be verified in Supabase. Please retry.');
+    const existing = offlineStore.getCollection('tax_configurations') || [];
+    const idx = existing.findIndex(row => row.tenantId === targetTenantId || row.tenant_id === targetTenantId);
+    if (idx >= 0) existing[idx] = persisted; else existing.push(persisted);
+    offlineStore.setCollection('tax_configurations', existing);
+    const auditEntry = this._recordTaxAudit(targetTenantId, previous, updatedRecord);
+    if (auditEntry) {
+      await dg.cloudAdapter.create('tax_audit_log', auditEntry);
+      const auditRows = await dg.cloudAdapter.getCollection('tax_audit_log', targetTenantId);
+      if (!auditRows || !auditRows.success || !auditRows.data.some(row => row.id === auditEntry.id)) throw new Error('Configuration saved, but its audit entry could not be verified in Supabase.');
+    }
+    platformEventBus.publish('tax_config:updated', persisted);
+    return persisted;
+  }
   /**
    * Append an immutable audit entry describing what changed in a tax config
    * save (rule rate old->new, added/removed rules, mapping/liquor changes).
