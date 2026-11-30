@@ -33,6 +33,7 @@ export class CashierWorkspaceView {
     this.platformEventBus = deps.platformEventBus || platformEventBus;
     this.unsubscribeEvents = [];
     this._shiftPanel = null;
+    this._serviceChargeChoices = new Map();
   }
 
   filterRecordsByDateRange(records, dateRange = 'today', dateField = 'issuedAt') {
@@ -518,14 +519,24 @@ export class CashierWorkspaceView {
     const grossSales = activeRev ? (activeRev.grossSales || activeRev.subtotal) : (proj ? proj.subtotal : 0);
     const discountsTotal = activeRev ? (activeRev.discountsTotal || activeRev.discounts || 0) : 0;
     const discountRecords = activeRev ? (activeRev.discountRecords || []) : [];
-    const taxableAmount = activeRev ? activeRev.taxableAmount : (grossSales - discountsTotal);
+    const taxableAmount = taxPreview ? taxPreview.taxableAmount : (activeRev ? activeRev.taxableAmount : (grossSales - discountsTotal));
 
-    const taxLines = activeRev ? (activeRev.taxLines || []) : [];
-    const charges = activeRev ? (activeRev.charges || []) : [];
-    const cgst = activeRev ? activeRev.cgstAmount : (proj ? proj.cgstAmount : 0);
-    const sgst = activeRev ? activeRev.sgstAmount : (proj ? proj.sgstAmount : 0);
-    const serviceCharge = activeRev ? activeRev.serviceChargeAmount : (proj ? (proj.serviceChargeAmount || 0) : 0);
-    const grandTotal = activeRev ? activeRev.grandTotal : (proj ? proj.grandTotal : 0);
+    const taxLines = taxPreview ? (taxPreview.taxLines || []) : (activeRev ? (activeRev.taxLines || []) : []);
+    const charges = taxPreview ? (taxPreview.charges || []) : (activeRev ? (activeRev.charges || []) : []);
+    const cgst = taxPreview ? taxPreview.cgstAmount : (activeRev ? activeRev.cgstAmount : (proj ? proj.cgstAmount : 0));
+    const sgst = taxPreview ? taxPreview.sgstAmount : (activeRev ? activeRev.sgstAmount : (proj ? proj.sgstAmount : 0));
+    const storedServiceChargeChoice = this._serviceChargeChoices.has(sessionId)
+      ? this._serviceChargeChoices.get(sessionId)
+      : !(activeRev && activeRev.serviceChargeApplied === false);
+    const serviceChargeLocked = Boolean(invoice || (activeRev && activeRev.invoiceStatus === 'ISSUED'));
+    const taxPreview = activeRev && !serviceChargeLocked
+      ? billRevisionModel.previewRevisionTax(activeRev, storedServiceChargeChoice)
+      : null;
+    const serviceChargeIncluded = serviceChargeLocked
+      ? Number(invoice ? invoice.serviceChargeAmount : activeRev.serviceChargeAmount) > 0
+      : storedServiceChargeChoice;
+    const serviceCharge = taxPreview ? taxPreview.serviceChargeAmount : (activeRev ? activeRev.serviceChargeAmount : (proj ? (proj.serviceChargeAmount || 0) : 0));
+    const grandTotal = taxPreview ? taxPreview.grandTotal : (activeRev ? activeRev.grandTotal : (proj ? proj.grandTotal : 0));
     // Authoritative Food(GST) vs Bar(VAT) split, computed by the tax engine and
     // snapshotted on the revision. The view only renders it - it never re-classifies.
     const fiscalSections = (activeRev && Array.isArray(activeRev.fiscalSections) && activeRev.fiscalSections.length)
@@ -589,8 +600,19 @@ export class CashierWorkspaceView {
           </div>
         ` : ''}
 
+        ${!isIssued && !isPaid && !isRecalled ? `
+          <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:14px; padding:14px 16px; border:1px solid var(--accent-primary); background:var(--bg-surface-2); border-radius:8px;">
+            <div>
+              <div style="font-weight:800; font-size:0.95rem;">Service Charge (5%)</div>
+              <div style="font-size:0.78rem; color:var(--text-muted);">Included by default. Waive here if the customer requests it, before generating the invoice.</div>
+            </div>
+            <label style="display:flex; align-items:center; gap:8px; white-space:nowrap; font-size:0.85rem; font-weight:800; cursor:pointer;">
+              <input id="toggle-review-service-charge" type="checkbox" ${serviceChargeIncluded ? 'checked' : ''} style="width:18px; height:18px; accent-color:var(--accent-primary);" />
+              Include
+            </label>
+          </div>` : ''}
         <!-- ITEMIZED / FISCAL BREAKDOWN (engine-driven Food vs Bar split) -->
-        ${this._renderFiscalBillView({ items, fiscalSections, grossSales, discountsTotal, discountRecords, taxableAmount, taxLines, charges, cgst, sgst, serviceCharge, grandTotal })}
+        ${this._renderFiscalBillView({ items, fiscalSections: taxPreview && taxPreview.fiscalSections ? taxPreview.fiscalSections : fiscalSections, grossSales, discountsTotal, discountRecords, taxableAmount, taxLines, charges, cgst, sgst, serviceCharge, grandTotal })}
 
         <!-- STATE-AWARE ACTION BAR WITH STRICT RECALL GATE -->
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; border-top:1px solid var(--border-subtle); padding-top:16px;">
@@ -624,9 +646,11 @@ export class CashierWorkspaceView {
             </button>
             <div style="display:flex; gap:10px;">
               <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 16px; font-weight:700;">
-                🖨️ Print Draft
+                🖨️ Print Customer Copy
               </button>
-              <span style="font-size:0.78rem; color:var(--text-muted); font-weight:700; align-self:center;">Customer approval pending • Invoice generated after payment</span>
+              <button id="btn-cashier-issue-inv" class="btn-primary" style="padding:10px 16px; font-weight:800; background:var(--accent-primary); color:#fff;">
+                📜 Generate Invoice
+              </button>
             </div>
           `))}
         </div>
@@ -1071,8 +1095,55 @@ export class CashierWorkspaceView {
       });
     }
 
-    // 3. Official invoice issuance is intentionally part of payment confirmation.
-    // The pre-payment print action produces only a provisional settlement copy.
+    // Keep the service-charge decision on the bill-review screen.
+    const reviewServiceChargeToggle = this.container.querySelector('#toggle-review-service-charge');
+    if (reviewServiceChargeToggle) {
+      reviewServiceChargeToggle.addEventListener('change', () => {
+        this._serviceChargeChoices.set(this.selectedSessionId, reviewServiceChargeToggle.checked);
+        this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
+      });
+    }
+
+    // Generate the official invoice only after customer approval of the reviewed bill.
+    const issueInvBtn = this.container.querySelector('#btn-cashier-issue-inv');
+    if (issueInvBtn) {
+      issueInvBtn.addEventListener('click', () => {
+        if (!this.selectedSessionId) return;
+        const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
+        const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
+        const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier') : 'Cashier Desk';
+        const latest = billRevisionModel.getLatestRevisionForSession(this.selectedSessionId);
+        const includeServiceCharge = this._serviceChargeChoices.has(this.selectedSessionId)
+          ? this._serviceChargeChoices.get(this.selectedSessionId)
+          : !(latest && latest.serviceChargeApplied === false);
+        try {
+          if (!latest) throw new Error('Bill revision not found. Please refresh the bill before issuing.');
+          if (!includeServiceCharge) {
+            billRevisionModel.createRevision({
+              sessionId: this.selectedSessionId,
+              tableNumber: latest.tableNumber,
+              tableCode: latest.tableCode,
+              items: latest.items || [],
+              subtotal: latest.grossSales || latest.subtotal || 0,
+              discountRecords: latest.discountRecords || [],
+              waiterId: latest.waiterId,
+              waiterName: latest.waiterName,
+              tenantId: latest.tenantId || latest.tenant_id,
+              correlationId: `SC-WAIVER-${this.selectedSessionId}-${Date.now()}`,
+              includeServiceCharge: false
+            });
+          }
+          const issued = invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, cashierId, cashierName });
+          alert(issued && issued.split
+            ? `Official invoices generated: Food GST ${issued.invoiceNumber} + Bar VAT ${issued.barInvoiceNumber}. Combined payable ₹${Number(issued.combinedGrandTotal || 0).toFixed(2)}.`
+            : `Official tax invoice ${issued.invoiceNumber} generated. Payable ₹${Number(issued.grandTotal || 0).toFixed(2)}.`);
+          this._serviceChargeChoices.delete(this.selectedSessionId);
+          this.updateContent(sessionUser);
+        } catch (error) {
+          alert(error.message || 'Unable to generate invoice. Please try again.');
+        }
+      });
+    }
 
     // 4. Record Payment Action
     const markPaidBtn = this.container.querySelector('#btn-cashier-mark-paid');
@@ -1153,10 +1224,6 @@ export class CashierWorkspaceView {
     // optional charge before an immutable fiscal document is created.
     let invoiceNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
     let barInvoiceNo = invoice ? (invoice.barInvoiceNumber || null) : null;
-    const serviceChargeLocked = Boolean(invoice || invoiceNo || (latestRev && latestRev.invoiceStatus === 'ISSUED'));
-    let serviceChargeIncluded = invoice
-      ? Number(invoice.serviceChargeAmount || 0) > 0
-      : !(latestRev && latestRev.serviceChargeApplied === false);
 
     const tableNo = proj ? proj.tableNumber : (latestRev ? latestRev.tableNumber : 1);
 
@@ -1180,13 +1247,6 @@ export class CashierWorkspaceView {
         <div style="margin-bottom:12px; background:var(--bg-surface-2); padding:12px; border-radius:6px; text-align:center;">
           <div style="font-size:0.85rem; color:var(--text-muted);">Amount Due:</div>
           <div id="payment-amount-due" style="font-size:2rem; font-weight:800; color:var(--accent-primary);">₹${amount.toFixed(2)}</div>
-        </div>
-
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; padding:10px 12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:8px;">
-          <div><div style="font-weight:800; font-size:0.9rem;">Service charge (5%)</div><div id="service-charge-help" style="font-size:0.75rem; color:var(--text-muted);">${serviceChargeLocked ? 'Invoice already issued; charge cannot be changed here.' : 'Included by default. Cashier may waive it at the customer’s request.'}</div></div>
-          <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; font-weight:800; cursor:${serviceChargeLocked ? 'not-allowed' : 'pointer'};">
-            <input id="toggle-service-charge" type="checkbox" ${serviceChargeIncluded ? 'checked' : ''} ${serviceChargeLocked ? 'disabled' : ''} style="width:18px; height:18px; accent-color:var(--accent-primary);" /> Include
-          </label>
         </div>
 
         <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; padding:10px 12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:8px;">
@@ -1225,29 +1285,6 @@ export class CashierWorkspaceView {
     let selectedMethod = 'UPI';
     let splitMode = false;
     let splitEntries = [{ paymentMethod: 'UPI', amount: Number(amount.toFixed(2)), referenceNo: '' }];
-    const serviceChargeToggle = modalEl.querySelector('#toggle-service-charge');
-    serviceChargeToggle.addEventListener('change', () => {
-      const nextIncluded = serviceChargeToggle.checked;
-      const preview = latestRev
-        ? billRevisionModel.previewRevisionTax(latestRev, nextIncluded)
-        : null;
-      const nextAmount = preview ? preview.grandTotal : amount;
-      const delta = Math.round((nextAmount - amount) * 100) / 100;
-      amount = nextAmount;
-      serviceChargeIncluded = nextIncluded;
-      modalEl.querySelector('#payment-amount-due').textContent = moneyText(amount);
-      modalEl.querySelector('#split-payment-remaining').textContent = moneyText(amount);
-      if (splitEntries.length) {
-        const last = splitEntries[splitEntries.length - 1];
-        last.amount = Math.max(0, Math.round((last.amount + delta) * 100) / 100);
-        if (last.amount <= 0 && splitEntries.length > 1) splitEntries.pop();
-        else if (splitEntries.length === 1) last.amount = amount;
-      }
-      if (splitMode) { renderSplitRows(); updateSplitSummary(); }
-      else {
-        confirmPaymentBtn.textContent = `✅ Confirm Payment Settlement (₹${amount.toFixed(2)})`;
-      }
-    });
     const methodBtns = modalEl.querySelectorAll('.btn-pay-method');
     methodBtns.forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1332,25 +1369,7 @@ export class CashierWorkspaceView {
 
         try {
           if (!invoiceNo) {
-            if (!serviceChargeIncluded && latestRev) {
-              billRevisionModel.createRevision({
-                sessionId,
-                tableNumber: latestRev.tableNumber,
-                tableCode: latestRev.tableCode,
-                items: latestRev.items || [],
-                subtotal: latestRev.grossSales || latestRev.subtotal || 0,
-                discountRecords: latestRev.discountRecords || [],
-                waiterId: latestRev.waiterId,
-                waiterName: latestRev.waiterName,
-                tenantId: latestRev.tenantId || latestRev.tenant_id,
-                correlationId: `SC-WAIVER-${sessionId}-${Date.now()}`,
-                includeServiceCharge: false
-              });
-            }
-            const issued = invoiceModel.issueInvoice({ sessionId, cashierId, cashierName });
-            invoiceNo = issued.invoiceNumber;
-            barInvoiceNo = issued.barInvoiceNumber || null;
-            amount = issued.combinedGrandTotal || issued.grandTotal || amount;
+            throw new Error('Generate the invoice from bill review before recording payment.');
           }
         } catch (error) {
           alert(error.message || 'Unable to prepare the invoice. Please try again.');
