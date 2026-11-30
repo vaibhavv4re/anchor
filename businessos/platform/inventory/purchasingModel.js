@@ -13,7 +13,7 @@ import { platformEventBus } from '../events/platformEvents.js';
 import { inventoryMovementModel } from './inventoryMovementModel.js';
 import { inventoryItemModel } from './inventoryItemModel.js';
 import { resolveCanonicalStockQuantity, isContainerUom } from '../uom/uomConversionEngine.js';
-import { receivePackagingStock } from './inventoryPackagingService.js';
+import { receivePackagingStock, convertMeasurement } from './inventoryPackagingService.js';
 import { supplierModel } from './supplierModel.js';
 
 class PurchasingModel {
@@ -437,7 +437,13 @@ class PurchasingModel {
           unitCost: actualInvoicePrice,
           receivedAt: new Date().toISOString()
         });
-        canonical = { quantity: packagingReceipt.contentQuantity, uom: packagingReceipt.contentUom, converted: true, reason: 'PACKAGING_HIERARCHY' };
+        const canonicalUom = String(stockItem?.baseUnit || stockItem?.baseUom || packagingReceipt.contentUom).toUpperCase();
+        canonical = {
+          quantity: convertMeasurement(packagingReceipt.contentQuantity, packagingReceipt.contentUom, canonicalUom),
+          uom: canonicalUom,
+          converted: true,
+          reason: 'PACKAGING_HIERARCHY'
+        };
       } else {
         canonical = resolveCanonicalStockQuantity(stockItem, acceptedQty, receivingUom);
       }
