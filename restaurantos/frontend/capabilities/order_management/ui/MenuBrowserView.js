@@ -192,7 +192,7 @@ export class MenuBrowserView {
       const spiceIndicator = item.spicinessLevel === 'SPICY' ? '🌶️ Spicy' : (item.spicinessLevel === 'MEDIUM' ? '🌶️ Med' : '');
       const inCartItem = this.draftItems ? this.draftItems.find(d => d.itemId === item.id || d.name === item.name) : null;
       const inCartQty = inCartItem ? inCartItem.quantity : 0;
-      const hasVariants = item.hasVariants && Array.isArray(item.variants) && item.variants.length > 0;
+      const hasVariants = Array.isArray(item.variants) && item.variants.length > 0;
 
       return `
         <div class="card pos-item-card animate-fade-in" data-idx="${idx}" data-item-id="${item.id}">
@@ -349,7 +349,7 @@ export class MenuBrowserView {
       if (!item) return;
 
       // If item has variants, attach default (first available) variant info when clicking generic Add
-      if (item.hasVariants && Array.isArray(item.variants) && item.variants.length > 0) {
+      if (Array.isArray(item.variants) && item.variants.length > 0) {
         const defaultVar = item.variants.find(v => !v.is86) || item.variants[0];
         item = {
           ...item,
