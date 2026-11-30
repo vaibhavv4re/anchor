@@ -284,6 +284,11 @@ export class ApplicationShell {
       this.renderKDSWorkspace(rootMount, session);
     } else if (routingWorkspace === 'waiter' || canonicalRoleId === 'role-waiter') {
       const waiterWs = new WaiterWorkspaceView(opts);
+      if (this._waiterViewSnapshot) {
+        waiterWs.activeSubView = this._waiterViewSnapshot.activeSubView || 'floor';
+        waiterWs.selectedTableSessionId = this._waiterViewSnapshot.selectedTableSessionId || null;
+        this._waiterViewSnapshot = null;
+      }
       this._activeWorkspaceInstance = waiterWs;
       await waiterWs.render(rootMount, session);
     } else {
@@ -505,6 +510,13 @@ export class ApplicationShell {
         const nextMode = this.waiterViewMode === 'mobile' ? 'desktop' : 'mobile';
         try { localStorage.setItem('anchor.waiter.viewMode', nextMode); } catch (_) {}
         this.waiterViewMode = nextMode;
+        const currentView = this._activeWorkspaceInstance;
+        if (currentView && (currentView instanceof WaiterWorkspaceView)) {
+          this._waiterViewSnapshot = {
+            activeSubView: currentView.activeSubView,
+            selectedTableSessionId: currentView.selectedTableSessionId
+          };
+        }
         const session = this.authEngine.getCurrentSession();
         if (session) this.renderWorkspace(session);
       });
