@@ -157,9 +157,21 @@ export class ApplicationShell {
     const routingWorkspace = session.workspace || catalogWorkspaceFor(canonicalRoleId);
 
     const displayRoleName = session.roleName || session.role_name || session.role || (canonicalRoleId ? canonicalRoleId.replace('role-', '').replace(/-/g, ' ').toUpperCase() : routingWorkspace || 'Staff');
+    const isWaiterWorkspace = routingWorkspace === 'waiter' || canonicalRoleId === 'role-waiter';
+    const mobileByDevice = typeof window !== 'undefined' && (
+      window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 1024
+    );
+    let waiterViewMode = mobileByDevice ? 'mobile' : 'desktop';
+    if (isWaiterWorkspace && !mobileByDevice && typeof localStorage !== 'undefined') {
+      try {
+        const savedMode = localStorage.getItem('anchor.waiter.viewMode');
+        if (savedMode === 'mobile' || savedMode === 'desktop') waiterViewMode = savedMode;
+      } catch (_) {}
+    }
+    this.waiterViewMode = waiterViewMode;
 
     this.appEl.innerHTML = `
-      <div class="flex-col h-full ${routingWorkspace === 'waiter' || canonicalRoleId === 'role-waiter' ? 'app-shell-waiter' : ''}" style="min-height:100vh;">
+      <div class="flex-col h-full ${isWaiterWorkspace ? 'app-shell-waiter' : ''} ${isWaiterWorkspace && waiterViewMode === 'mobile' ? 'waiter-force-mobile' : ''}" style="min-height:100vh;">
         <!-- Persistent Platform Connectivity Banner -->
         <div id="connectivity-banner-mount" style="width:100%; display:none;"></div>
 
@@ -173,6 +185,7 @@ export class ApplicationShell {
           <div class="flex items-center gap-md" style="flex-wrap:wrap;">
             <!-- Header Connectivity Status Badge Mount -->
             <div id="connectivity-status-mount"></div>
+            ${isWaiterWorkspace && !mobileByDevice ? `<button class="btn-secondary waiter-view-toggle" id="btn-waiter-view-toggle" type="button" aria-label="Switch waiter layout" style="padding:8px 12px;">${waiterViewMode === 'mobile' ? '▦ Mobile View · Switch to Desktop' : '▣ Desktop View · Switch to Mobile'}</button>` : ''}
 
             <div class="employee-confirm-avatar" style="padding:4px 12px;">
               <img src="${session.avatarUrl || 'https://api.dicebear.com/7.x/avataaars/svg?seed=' + encodeURIComponent(session.employeeName || 'Staff')}" class="employee-avatar-img" alt="${session.employeeName}" style="width:32px; height:32px; border-radius:50%;">
@@ -483,6 +496,17 @@ export class ApplicationShell {
     if (lockBtn) {
       lockBtn.addEventListener('click', () => {
         this.authEngine.lockSession();
+      });
+    }
+
+    const viewToggle = this.appEl.querySelector('#btn-waiter-view-toggle');
+    if (viewToggle) {
+      viewToggle.addEventListener('click', () => {
+        const nextMode = this.waiterViewMode === 'mobile' ? 'desktop' : 'mobile';
+        try { localStorage.setItem('anchor.waiter.viewMode', nextMode); } catch (_) {}
+        this.waiterViewMode = nextMode;
+        const session = this.authEngine.getCurrentSession();
+        if (session) this.renderWorkspace(session);
       });
     }
 
