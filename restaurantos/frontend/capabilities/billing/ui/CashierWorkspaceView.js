@@ -333,7 +333,8 @@ export class CashierWorkspaceView {
                 const revisions = billRevisionModel.getRevisionsForSession(s.id);
                 const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
                 const invoice = invoiceModel.getInvoiceForSession(s.id);
-                const payment = paymentModel.getPaymentForSession(s.id);
+                const payments = paymentModel.getPaymentsForSession(s.id);
+                const payment = payments[0] || null;
                 const proj = sessionProjectionService.getSessionProjection(s.id);
                 
                 const isSelected = s.id === this.selectedSessionId;
@@ -346,7 +347,7 @@ export class CashierWorkspaceView {
                 else if (isRecalled) badgeHtml = `<span class="badge badge-warning">🟡 RECALLED</span>`;
                 else if (isIssued) badgeHtml = `<span class="badge badge-info">🔵 INVOICED</span>`;
 
-                const totalDisplay = payment ? payment.amount : (invoice ? invoice.grandTotal : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0)));
+                const totalDisplay = payment ? payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) : (invoice ? (invoice.combinedGrandTotal || invoice.grandTotal) : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0)));
                 const revCount = revisions.length > 0 ? revisions.length : 1;
                 const invNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
 
@@ -495,7 +496,10 @@ export class CashierWorkspaceView {
     const revisions = billRevisionModel.getRevisionsForSession(sessionId);
     const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
     const invoice = invoiceModel.getInvoiceForSession(sessionId);
-    const payment = paymentModel.getPaymentForSession(sessionId);
+    const payments = paymentModel.getPaymentsForSession(sessionId);
+    const payment = payments[0] || null;
+    const paidTotal = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const paymentMethods = [...new Set(payments.map(p => p.paymentMethod).filter(Boolean))].join(' + ');
 
     if (!proj && !latestRev && !invoice) {
       return `<div class="card" style="padding:20px;">Session details not found.</div>`;
@@ -578,9 +582,10 @@ export class CashierWorkspaceView {
           </div>
         ` : ''}
 
-        ${payment ? `
+        ${payments.length ? `
           <div class="card" style="background:#10b98115; border:1px solid #10b981; padding:12px 16px; border-radius:6px; font-size:0.85rem; color:#10b981; font-weight:700;">
-            🟢 Payment <strong>${payment.paymentId}</strong> of <strong>₹${payment.amount.toFixed(2)}</strong> settled via <strong>${payment.paymentMethod}</strong> (Invoice ${payment.invoiceNumber}) by ${payment.receivedByName} on ${new Date(payment.receivedAt).toLocaleTimeString()}.
+            🟢 ${payments.length > 1 ? 'Split payment' : 'Payment'} of <strong>₹${paidTotal.toFixed(2)}</strong> settled via <strong>${paymentMethods}</strong> (Invoice ${payment.invoiceNumber}) by ${payment.receivedByName} on ${new Date(payment.receivedAt).toLocaleTimeString()}.
+            ${payments.length > 1 ? `<div style="margin-top:6px; font-weight:600;">${payments.map(p => `${p.paymentMethod}: ₹${Number(p.amount).toFixed(2)}${p.referenceNo ? ' · ' + p.referenceNo : ''}`).join(' | ')}</div>` : ''}
           </div>
         ` : ''}
 
