@@ -488,6 +488,19 @@ export class WaiterWorkspaceView {
     });
   }
 
+  destroy() {
+    this.unsubscribeEvents.forEach(unsubscribe => {
+      if (typeof unsubscribe === 'function') {
+        try { unsubscribe(); } catch (_) {}
+      }
+    });
+    this.unsubscribeEvents = [];
+    if (this.toastManager && typeof this.toastManager.destroy === 'function') {
+      try { this.toastManager.destroy(); } catch (_) {}
+    }
+    this.rootMount = null;
+  }
+
   renderPosMenuView(mount, waiterName, waiterId, tenantId, session) {
     mount.innerHTML = `
       <div class="animate-fade-in" style="display:flex; flex-direction:column; gap:16px;">
