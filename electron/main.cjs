@@ -1,13 +1,13 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const APP_ENTRY = path.join(__dirname, '..', 'index.html');
 let mainWindow;
 
 function isTrustedAppFrame(frame) {
   try {
-    const framePath = path.resolve(decodeURIComponent(new URL(frame.url).pathname));
-    return frame.url.startsWith('file://') && framePath === path.resolve(APP_ENTRY);
+    return frame.url === pathToFileURL(APP_ENTRY).href;
   } catch {
     return false;
   }
@@ -60,7 +60,7 @@ function createWindow() {
 
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-    if (!targetUrl.startsWith('file://')) event.preventDefault();
+    if (targetUrl !== pathToFileURL(APP_ENTRY).href) event.preventDefault();
   });
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.on('closed', () => { mainWindow = null; });
