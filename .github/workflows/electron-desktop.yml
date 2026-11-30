@@ -2,6 +2,15 @@ name: Anchor Desktop Windows Build
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: ['architecture/realtime-modularization']
+    paths:
+      - 'electron/**'
+      - 'package.json'
+      - 'index.html'
+      - 'businessos/**'
+      - 'restaurantos/**'
+      - '.github/workflows/electron-desktop.yml'
   push:
     branches: ['feat/electron-desktop-printing']
     paths:
