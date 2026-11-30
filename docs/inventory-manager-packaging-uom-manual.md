@@ -28,7 +28,7 @@ Never guess pack quantities. Ask the supplier or check the label.
 
 ## 3. Create a packaging hierarchy
 
-For a new item, open Inventory and find the item master. Add a packaging definition for the supplier.
+For a new or existing item, open **Inventory Manager Workspace → Master Data → Packaging & Pack Sizes**. Select the inventory item and supplier, then enter the pack and contents. This screen saves supplier-specific definitions for future goods receipts.
 
 For the beer example, enter the levels in this order:
 
@@ -40,7 +40,7 @@ For the beer example, enter the levels in this order:
 
 Mark CASE as a purchase unit. Mark BOTTLE as a unit staff can sell/issue if whole bottles are sold. Mark ML as the consumption unit if drinks are poured or recipes use millilitres.
 
-The supplier-specific definition matters. If Supplier A sells 12 bottles per case and Supplier B sells 24, create two definitions for the same inventory item. Do not create a duplicate SKU just because the supplier's pack is different.
+The supplier-specific definition matters. If Supplier A sells 12 bottles per case and Supplier B sells 24, create two definitions for the same inventory item. Do not create a duplicate SKU just because the supplier's pack is different. For a direct pack-to-weight/volume item (for example, one 25 KG bag), set the inner unit and content unit to the same unit (KG); Anchor stores a direct BAG → KG conversion.
 
 ## 4. Choose how the item is consumed
 
@@ -62,7 +62,7 @@ When a delivery arrives:
 5. Enter the invoice cost and complete the normal goods-receipt checks.
 6. Confirm the converted content quantity before posting.
 
-Example: receive 5 CASES. Anchor calculates 60 BOTTLES and 39 L. The receipt must preserve the pack conversion used on that date.
+Example: receive 5 CASES. Anchor calculates 60 BOTTLES and 39 L. The receipt must preserve the pack conversion used on that date. Anchor posts the resulting content quantity in the item's canonical stock UOM, while the GRN retains the supplier pack and conversion snapshot.
 
 ## 6. Understand the stock display
 
@@ -125,7 +125,7 @@ A delivery is 5 cases, 12 bottles per case, 650 ml per bottle.
 
 A full bottle sale consumes 1 BOTTLE = 650 ML.
 
-A 330 ml pour consumes 330 ML and leaves 320 ML in the opened bottle.
+A 330 ml pour consumes 330 ML from the aggregate stock balance. Tracking the identity and remaining 320 ML of that particular opened bottle is a future extension, not part of this release.
 
 A recipe requiring 45 ml consumes 45 ML through the recipe/BOM.
 
