@@ -142,7 +142,7 @@ begin
     raise exception 'Invalid print outcome';
   end if;
   update public.print_jobs
-     set status = p_outcome, spooler_job_id = p_spooler_job_id,
+     set spooler_job_id = p_spooler_job_id,
          last_error = left(p_error,2000), claimed_at = null,
          lease_expires_at = null, updated_at = now(),
          available_at = case when p_outcome = 'FAILED' and attempts < max_attempts
