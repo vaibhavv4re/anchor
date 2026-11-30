@@ -98,7 +98,7 @@ export class ActiveSessionView {
     const auditLogs = sessionAuditModel.getAuditLogsForSession(projection.sessionId) || [];
 
     return `
-      <div class="card animate-fade-in" style="background:var(--bg-surface-1); border:1px solid var(--border-subtle); padding:16px; border-radius:10px; margin-bottom:var(--space-md);">
+      <div class="card animate-fade-in kitchen-service-status-card" style="background:var(--bg-surface-1); border:1px solid var(--border-subtle); padding:16px; border-radius:10px; margin-bottom:var(--space-md);">
         
         <!-- HEADER & COUNTS -->
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
@@ -123,7 +123,7 @@ export class ActiveSessionView {
         ` : ''}
 
         <!-- GUEST UPDATE SCRIPT -->
-        <div style="background:rgba(59, 130, 246, 0.08); border-left:4px solid #3b82f6; padding:10px 14px; border-radius:6px; margin-bottom:14px;">
+        <div class="kitchen-guest-update" style="background:rgba(59, 130, 246, 0.08); border-left:4px solid #3b82f6; padding:10px 14px; border-radius:6px; margin-bottom:14px;">
           <div style="font-size:0.75rem; color:#60a5fa; font-weight:800; text-transform:uppercase; letter-spacing:0.5px;">💬 Guest Update Copy</div>
           <div style="font-size:0.9rem; font-weight:700; color:var(--text-primary); margin-top:2px;">
             "${projection.guestScript}"
@@ -131,7 +131,7 @@ export class ActiveSessionView {
         </div>
 
         <!-- ITEM LEVEL TRACKER LIST -->
-        <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:16px;">
+        <div class="kitchen-item-list" style="display:flex; flex-direction:column; gap:8px; margin-bottom:16px;">
           ${allItems.map((item, idx) => {
             const isReady = item.status === 'READY';
             const isPrep = item.status === 'PREPARING';
@@ -154,7 +154,7 @@ export class ActiveSessionView {
             const elapsedStr = item.elapsedMinutes ? `Kitchen elapsed: ${item.elapsedMinutes} min` : 'Just ordered';
 
             return `
-              <div style="display:flex; justify-content:space-between; align-items:center; background:${bgCol}; padding:8px 12px; border-radius:6px; border-left:3px solid ${borderCol};">
+              <div class="kitchen-item-row" data-status="${item.status}" style="display:flex; justify-content:space-between; align-items:center; background:${bgCol}; padding:8px 12px; border-radius:6px; border-left:3px solid ${borderCol};">
                 <div>
                   <span style="font-weight:800; color:var(--accent-primary);">${item.quantity}x</span> 
                   <span style="font-weight:700; font-size:0.9rem; color:var(--text-primary);">${item.name}</span>
@@ -299,7 +299,7 @@ export class ActiveSessionView {
 
     this.container.innerHTML = `
       <!-- TOP SESSION HEADER -->
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space-md); flex-wrap:wrap; gap:12px;">
+      <div class="session-header-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space-md); flex-wrap:wrap; gap:12px;">
         <div>
           <div style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">ACTIVE GUEST SERVICE SESSION</div>
           <h2 style="font-size:1.75rem; margin-top:2px; display:flex; align-items:center; gap:10px;">
@@ -322,13 +322,13 @@ export class ActiveSessionView {
       </div>
 
       <!-- Guest Operational Context & Live Financial Running Bill Strip (Responsive Auto-Fit Row) -->
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin-bottom:var(--space-md);">
-        <div class="card" style="background:var(--bg-surface-2); padding:var(--space-sm) var(--space-md);">
+      <div class="session-context-summary" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin-bottom:var(--space-md);">
+        <div class="card session-summary-card session-summary-guests" style="background:var(--bg-surface-2); padding:var(--space-sm) var(--space-md);">
           <div style="font-size:0.75rem; color:var(--text-muted);">Guest Count</div>
           <div style="font-size:1.1rem; font-weight:700; margin-top:2px;">👥 ${projection.guestCount} Guests</div>
         </div>
         
-        <div class="card" style="background:var(--bg-surface-2); padding:var(--space-sm) var(--space-md);">
+        <div class="card session-summary-card session-summary-notes" style="background:var(--bg-surface-2); padding:var(--space-sm) var(--space-md);">
           <div style="font-size:0.75rem; color:var(--text-muted);">Dietary & Notes</div>
           <div style="font-size:0.85rem; margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
             ${projection.celebrationFlag ? `<span class="badge badge-warning" style="margin-right:4px;">🎂 ${projection.celebrationFlag}</span>` : ''}
@@ -336,7 +336,7 @@ export class ActiveSessionView {
           </div>
         </div>
 
-        <div class="card" style="background:var(--bg-surface-2); padding:var(--space-sm) var(--space-md);">
+        <div class="card session-summary-card session-summary-items" style="background:var(--bg-surface-2); padding:var(--space-sm) var(--space-md);">
           <div style="font-size:0.75rem; color:var(--text-muted);">Confirmed Items</div>
           <div style="font-size:1.1rem; font-weight:700; margin-top:2px; color:var(--text-primary);">
             📦 ${projection.itemizedList ? projection.itemizedList.length : 0} Item(s)
