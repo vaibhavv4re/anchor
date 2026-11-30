@@ -37,6 +37,20 @@ export function validatePackagingDefinition(definition) {
   return { ...definition, levels: levels.map(l => ({ ...l, unitCode: code(l.unitCode) })) };
 }
 
+/** Convert between compatible measurement units only (never weight to volume). */
+export function convertMeasurement(quantity, fromUnit, toUnit) {
+  const factors = {
+    MG: ['WEIGHT', 0.001], G: ['WEIGHT', 1], KG: ['WEIGHT', 1000], TON: ['WEIGHT', 1000000],
+    ML: ['VOLUME', 1], L: ['VOLUME', 1000], LTR: ['VOLUME', 1000],
+    PCS: ['COUNT', 1], NOS: ['COUNT', 1], DOZEN: ['COUNT', 12]
+  };
+  const from = code(fromUnit), to = code(toUnit);
+  if (from === to) return number(quantity, 'Quantity');
+  const a = factors[from], b = factors[to];
+  if (!a || !b || a[0] !== b[0]) throw new Error('Cannot convert ' + from + ' to ' + to + ': units are not in the same measurement family.');
+  return number(quantity, 'Quantity') * a[1] / b[1];
+}
+
 /** Convert quantity at any configured level to the smallest/content level. */
 export function toContentQuantity(definition, quantity, unitCode) {
   const valid = validatePackagingDefinition(definition);
