@@ -192,7 +192,8 @@ export class MenuBrowserView {
       const spiceIndicator = item.spicinessLevel === 'SPICY' ? '🌶️ Spicy' : (item.spicinessLevel === 'MEDIUM' ? '🌶️ Med' : '');
       const inCartItem = this.draftItems ? this.draftItems.find(d => d.itemId === item.id || d.name === item.name) : null;
       const inCartQty = inCartItem ? inCartItem.quantity : 0;
-      const hasVariants = Array.isArray(item.variants) && item.variants.length > 0;
+      const variantOptions = Array.isArray(item.variants) ? item.variants : [];
+      const hasVariants = Boolean(item.hasVariants || variantOptions.length);
 
       return `
         <div class="card pos-item-card animate-fade-in" data-idx="${idx}" data-item-id="${item.id}">
@@ -225,19 +226,19 @@ export class MenuBrowserView {
             <!-- VARIANTS PILLS SECTION -->
             ${hasVariants ? `
               <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; border-top:1px dashed var(--border-subtle); padding-top:6px;">
-                ${item.variants.map(v => `
+                ${variantOptions.map(v => `
                   <button class="btn-variant-select ${v.is86 ? 'disabled-86' : ''}" 
                     data-item-id="${item.id}" 
                     data-variant-id="${v.variantId}"
                     data-variant-name="${v.variantName}"
                     data-variant-price="${v.price}"
                     ${v.is86 ? 'disabled' : ''}
-                    style="padding:3px 8px; font-size:0.75rem; border-radius:4px; font-weight:700; cursor:${v.is86 ? 'not-allowed' : 'pointer'}; background:${v.is86 ? 'var(--bg-surface-2)' : 'var(--bg-app)'}; border:1px solid ${v.is86 ? 'var(--border-subtle)' : 'var(--accent-primary)'}; color:${v.is86 ? 'var(--text-muted)' : 'var(--accent-primary)'}; opacity:${v.is86 ? 0.6 : 1};">
+                    style="padding:8px 11px; min-height:42px; font-size:0.82rem; border-radius:7px; font-weight:700; cursor:${v.is86 ? 'not-allowed' : 'pointer'}; background:${v.is86 ? 'var(--bg-surface-2)' : 'var(--bg-app)'}; border:1px solid ${v.is86 ? 'var(--border-subtle)' : 'var(--accent-primary)'}; color:${v.is86 ? 'var(--text-muted)' : 'var(--accent-primary)'}; opacity:${v.is86 ? 0.6 : 1};">
                     ${v.variantName} ₹${v.price} ${v.is86 ? '(86)' : ''}
                   </button>
                 `).join('')}
               </div>
-            ` : ''}
+            ` : (hasVariants ? `<div class="variant-config-warning" style="margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(217,119,6,.1); color:#d97706; font-size:.75rem; font-weight:700;">⚠️ Variant options are configured but unavailable. Ask a manager to check this menu item.</div>` : '')}
           </div>
 
           <!-- Bottom Row: Price & High-Contrast Touch Add Button -->
@@ -247,9 +248,7 @@ export class MenuBrowserView {
               ${item.itemCode ? `<span style="font-size:0.7rem; color:var(--text-muted); margin-left:4px; font-family:monospace;">${item.itemCode}</span>` : ''}
             </div>
 
-            <button class="btn-primary btn-add-pos-item" data-idx="${idx}" data-item-id="${item.id}" style="padding:6px 14px; font-size:0.85rem; font-weight:700; border-radius:6px; display:flex; align-items:center; gap:4px; background:var(--accent-primary); color:#000;">
-              <span>+</span> Add
-            </button>
+            ${hasVariants ? (variantOptions.length ? `<span class="variant-selection-hint" style="font-size:.72rem; color:var(--text-secondary); font-weight:700; text-align:right;">Choose an option above ↑</span>` : `<button type="button" class="btn-add-pos-item" disabled style="padding:7px 10px; font-size:.75rem; border-radius:6px; opacity:.45; cursor:not-allowed;">Options unavailable</button>`) : `<button type="button" class="btn-primary btn-add-pos-item" data-idx="${idx}" data-item-id="${item.id}" style="padding:6px 14px; font-size:0.85rem; font-weight:700; border-radius:6px; display:flex; align-items:center; gap:4px; background:var(--accent-primary); color:#000;"><span>+</span> Add</button>`}
           </div>
         </div>
       `;
@@ -345,24 +344,12 @@ export class MenuBrowserView {
 
   bindGridButtons() {
     const triggerSelect = (idx, cardEl, btnEl) => {
-      let item = (this.currentItems && this.currentItems[idx]) || null;
+      const item = (this.currentItems && this.currentItems[idx]) || null;
       if (!item) return;
 
-      // If item has variants, attach default (first available) variant info when clicking generic Add
-      if (Array.isArray(item.variants) && item.variants.length > 0) {
-        const defaultVar = item.variants.find(v => !v.is86) || item.variants[0];
-        item = {
-          ...item,
-          variantId: defaultVar.variantId,
-          variantName: defaultVar.variantName,
-          selectedVariantId: defaultVar.variantId,
-          selectedVariantName: defaultVar.variantName,
-          name: `${item.name} (${defaultVar.variantName})`,
-          baseName: item.name,
-          price: parseFloat(defaultVar.price) || item.price,
-          sellingPrice: parseFloat(defaultVar.price) || item.price
-        };
-      }
+      // Variant-bearing items must be added through an explicit option button.
+      // Never silently choose the first/default variant from the card or Add CTA.
+      if (item.hasVariants || (Array.isArray(item.variants) && item.variants.length > 0)) return;
 
       // Visual feedback pulse
       if (cardEl) {
@@ -441,14 +428,15 @@ export class MenuBrowserView {
     cards.forEach(card => {
       const idx = parseInt(card.dataset.idx, 10);
       const addBtn = card.querySelector('.btn-add-pos-item');
-      if (addBtn) {
+      if (addBtn && !addBtn.disabled) {
         addBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           triggerSelect(idx, card, addBtn);
         });
       }
       
-      card.addEventListener('click', () => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('.btn-variant-select') || e.target.closest('button') || e.target.closest('a')) return;
         const idx = parseInt(card.dataset.idx, 10);
         const btn = card.querySelector('.btn-add-pos-item');
         triggerSelect(idx, card, btn);
