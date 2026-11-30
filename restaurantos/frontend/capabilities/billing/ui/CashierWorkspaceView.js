@@ -33,6 +33,7 @@ export class CashierWorkspaceView {
     this.platformEventBus = deps.platformEventBus || platformEventBus;
     this.unsubscribeEvents = [];
     this._shiftPanel = null;
+    this._serviceChargeChoices = new Map();
   }
 
   filterRecordsByDateRange(records, dateRange = 'today', dateField = 'issuedAt') {
@@ -333,7 +334,8 @@ export class CashierWorkspaceView {
                 const revisions = billRevisionModel.getRevisionsForSession(s.id);
                 const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
                 const invoice = invoiceModel.getInvoiceForSession(s.id);
-                const payment = paymentModel.getPaymentForSession(s.id);
+                const payments = paymentModel.getPaymentsForSession(s.id);
+                const payment = payments[0] || null;
                 const proj = sessionProjectionService.getSessionProjection(s.id);
                 
                 const isSelected = s.id === this.selectedSessionId;
@@ -346,7 +348,7 @@ export class CashierWorkspaceView {
                 else if (isRecalled) badgeHtml = `<span class="badge badge-warning">🟡 RECALLED</span>`;
                 else if (isIssued) badgeHtml = `<span class="badge badge-info">🔵 INVOICED</span>`;
 
-                const totalDisplay = payment ? payment.amount : (invoice ? invoice.grandTotal : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0)));
+                const totalDisplay = payment ? payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) : (invoice ? (invoice.combinedGrandTotal || invoice.grandTotal) : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0)));
                 const revCount = revisions.length > 0 ? revisions.length : 1;
                 const invNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
 
@@ -482,7 +484,7 @@ export class CashierWorkspaceView {
           ${discountsTotal > 0 ? (row('Discounts Total:', '-' + money(discountsTotal), 'var(--status-warning)') + (discountRecords || []).map(d => `<div style="font-size:0.75rem; color:var(--text-muted); text-align:right; padding-left:12px;">• ${d.reason || d.discountType} (-₹${parseFloat(d.discountAmount).toFixed(2)})</div>`).join('')) : ''}
           ${row('Taxable Value:', money(taxableAmount), 'var(--text-primary)', true)}
           ${taxLines.length > 0 ? taxLines.map(t => row(`${t.type} (${t.rate}%):`, money(t.amount))).join('') : (row('CGST (2.5%):', money(cgst)) + row('SGST (2.5%):', money(sgst)))}
-          ${charges.length > 0 ? charges.map(c => row(`${String(c.type || '').replace('_', ' ')} (${c.rate}%):`, money(c.amount))).join('') : row('Service Charge (5%):', money(serviceCharge))}
+          ${charges.length > 0 ? charges.map(c => row(`${String(c.type || '').replace('_', ' ')} (${c.rate}%):`, money(c.amount))).join('') : (serviceCharge > 0 ? row('Service Charge (5%):', money(serviceCharge)) : '')}
           <div style="display:flex; justify-content:space-between; color:var(--accent-primary); font-size:1.25rem; font-weight:800; border-top:2px solid var(--border-subtle); padding-top:8px; margin-top:4px;">
             <span>GRAND TOTAL:</span> <span>${money(grandTotal)}</span>
           </div>
@@ -495,7 +497,10 @@ export class CashierWorkspaceView {
     const revisions = billRevisionModel.getRevisionsForSession(sessionId);
     const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
     const invoice = invoiceModel.getInvoiceForSession(sessionId);
-    const payment = paymentModel.getPaymentForSession(sessionId);
+    const payments = paymentModel.getPaymentsForSession(sessionId);
+    const payment = payments[0] || null;
+    const paidTotal = payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const paymentMethods = [...new Set(payments.map(p => p.paymentMethod).filter(Boolean))].join(' + ');
 
     if (!proj && !latestRev && !invoice) {
       return `<div class="card" style="padding:20px;">Session details not found.</div>`;
@@ -514,14 +519,26 @@ export class CashierWorkspaceView {
     const grossSales = activeRev ? (activeRev.grossSales || activeRev.subtotal) : (proj ? proj.subtotal : 0);
     const discountsTotal = activeRev ? (activeRev.discountsTotal || activeRev.discounts || 0) : 0;
     const discountRecords = activeRev ? (activeRev.discountRecords || []) : [];
-    const taxableAmount = activeRev ? activeRev.taxableAmount : (grossSales - discountsTotal);
+    // Resolve the service-charge choice and preview before reading any preview fields.
+    // Keep these declarations ahead of taxableAmount/taxLines to avoid a TDZ ReferenceError.
+    const storedServiceChargeChoice = this._serviceChargeChoices.has(sessionId)
+      ? this._serviceChargeChoices.get(sessionId)
+      : !(activeRev && activeRev.serviceChargeApplied === false);
+    const serviceChargeLocked = Boolean(invoice || (activeRev && activeRev.invoiceStatus === 'ISSUED'));
+    const taxPreview = activeRev && !serviceChargeLocked
+      ? billRevisionModel.previewRevisionTax(activeRev, storedServiceChargeChoice)
+      : null;
 
-    const taxLines = activeRev ? (activeRev.taxLines || []) : [];
-    const charges = activeRev ? (activeRev.charges || []) : [];
-    const cgst = activeRev ? activeRev.cgstAmount : (proj ? proj.cgstAmount : 0);
-    const sgst = activeRev ? activeRev.sgstAmount : (proj ? proj.sgstAmount : 0);
-    const serviceCharge = activeRev ? activeRev.serviceChargeAmount : (proj ? (proj.serviceChargeAmount || 0) : 0);
-    const grandTotal = activeRev ? activeRev.grandTotal : (proj ? proj.grandTotal : 0);
+    const taxableAmount = taxPreview ? taxPreview.taxableAmount : (activeRev ? activeRev.taxableAmount : (grossSales - discountsTotal));
+    const taxLines = taxPreview ? (taxPreview.taxLines || []) : (activeRev ? (activeRev.taxLines || []) : []);
+    const charges = taxPreview ? (taxPreview.charges || []) : (activeRev ? (activeRev.charges || []) : []);
+    const cgst = taxPreview ? taxPreview.cgstAmount : (activeRev ? activeRev.cgstAmount : (proj ? proj.cgstAmount : 0));
+    const sgst = taxPreview ? taxPreview.sgstAmount : (activeRev ? activeRev.sgstAmount : (proj ? proj.sgstAmount : 0));
+    const serviceChargeIncluded = serviceChargeLocked
+      ? Number(invoice ? invoice.serviceChargeAmount : activeRev.serviceChargeAmount) > 0
+      : storedServiceChargeChoice;
+    const serviceCharge = taxPreview ? taxPreview.serviceChargeAmount : (activeRev ? activeRev.serviceChargeAmount : (proj ? (proj.serviceChargeAmount || 0) : 0));
+    const grandTotal = taxPreview ? taxPreview.grandTotal : (activeRev ? activeRev.grandTotal : (proj ? proj.grandTotal : 0));
     // Authoritative Food(GST) vs Bar(VAT) split, computed by the tax engine and
     // snapshotted on the revision. The view only renders it - it never re-classifies.
     const fiscalSections = (activeRev && Array.isArray(activeRev.fiscalSections) && activeRev.fiscalSections.length)
@@ -578,14 +595,26 @@ export class CashierWorkspaceView {
           </div>
         ` : ''}
 
-        ${payment ? `
+        ${payments.length ? `
           <div class="card" style="background:#10b98115; border:1px solid #10b981; padding:12px 16px; border-radius:6px; font-size:0.85rem; color:#10b981; font-weight:700;">
-            🟢 Payment <strong>${payment.paymentId}</strong> of <strong>₹${payment.amount.toFixed(2)}</strong> settled via <strong>${payment.paymentMethod}</strong> (Invoice ${payment.invoiceNumber}) by ${payment.receivedByName} on ${new Date(payment.receivedAt).toLocaleTimeString()}.
+            🟢 ${payments.length > 1 ? 'Split payment' : 'Payment'} of <strong>₹${paidTotal.toFixed(2)}</strong> settled via <strong>${paymentMethods}</strong> (Invoice ${payment.invoiceNumber}) by ${payment.receivedByName} on ${new Date(payment.receivedAt).toLocaleTimeString()}.
+            ${payments.length > 1 ? `<div style="margin-top:6px; font-weight:600;">${payments.map(p => `${p.paymentMethod}: ₹${Number(p.amount).toFixed(2)}${p.referenceNo ? ' · ' + p.referenceNo : ''}`).join(' | ')}</div>` : ''}
           </div>
         ` : ''}
 
+        ${!isIssued && !isPaid && !isRecalled ? `
+          <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:14px; padding:14px 16px; border:1px solid var(--accent-primary); background:var(--bg-surface-2); border-radius:8px;">
+            <div>
+              <div style="font-weight:800; font-size:0.95rem;">Service Charge (5%)</div>
+              <div style="font-size:0.78rem; color:var(--text-muted);">Included by default. Waive here if the customer requests it, before generating the invoice.</div>
+            </div>
+            <label style="display:flex; align-items:center; gap:8px; white-space:nowrap; font-size:0.85rem; font-weight:800; cursor:pointer;">
+              <input id="toggle-review-service-charge" type="checkbox" ${serviceChargeIncluded ? 'checked' : ''} style="width:18px; height:18px; accent-color:var(--accent-primary);" />
+              Include
+            </label>
+          </div>` : ''}
         <!-- ITEMIZED / FISCAL BREAKDOWN (engine-driven Food vs Bar split) -->
-        ${this._renderFiscalBillView({ items, fiscalSections, grossSales, discountsTotal, discountRecords, taxableAmount, taxLines, charges, cgst, sgst, serviceCharge, grandTotal })}
+        ${this._renderFiscalBillView({ items, fiscalSections: taxPreview && taxPreview.fiscalSections ? taxPreview.fiscalSections : fiscalSections, grossSales, discountsTotal, discountRecords, taxableAmount, taxLines, charges, cgst, sgst, serviceCharge, grandTotal })}
 
         <!-- STATE-AWARE ACTION BAR WITH STRICT RECALL GATE -->
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; border-top:1px solid var(--border-subtle); padding-top:16px;">
@@ -619,10 +648,10 @@ export class CashierWorkspaceView {
             </button>
             <div style="display:flex; gap:10px;">
               <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 16px; font-weight:700;">
-                🖨️ Print Draft
+                🖨️ Print Customer Copy
               </button>
               <button id="btn-cashier-issue-inv" class="btn-primary" style="padding:10px 16px; font-weight:800; background:var(--accent-primary); color:#fff;">
-                📜 Finalize & Issue Tax Invoice
+                📜 Generate Invoice
               </button>
             </div>
           `))}
@@ -1054,24 +1083,57 @@ export class CashierWorkspaceView {
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier Desk') : 'Cashier Desk';
+        const selectedInvoice = invoiceModel.getInvoiceForSession(this.selectedSessionId);
         const modal = new TaxInvoicePrintModal({
           sessionId: this.selectedSessionId,
           revisionIndex: this.selectedRevisionIndex,
-          onClose: () => {},
-          // Persist the Food/Bar split pair only when the cashier actually prints
-          // in split mode. Idempotent, so re-prints reuse the same numbers.
-          onIssueSplit: () => invoiceModel.issueSplitInvoices({
-            sessionId: this.selectedSessionId,
-            cashierId,
-            cashierName
-          })
+          // Before payment this is a provisional customer settlement copy.
+          // It must never consume an invoice number or issue fiscal documents.
+          provisional: !selectedInvoice,
+          onClose: () => {}
         });
         const mount = this.container.querySelector('#cashier-modal-mount');
         if (mount) mount.appendChild(modal.render());
       });
     }
 
-    // 3. Finalize & Issue Tax Invoice Action (via invoiceModel.js)
+    // Keep the service-charge decision on the bill-review screen.
+    const reviewServiceChargeToggle = this.container.querySelector('#toggle-review-service-charge');
+    if (reviewServiceChargeToggle) {
+      reviewServiceChargeToggle.addEventListener('change', () => {
+        const sessionId = this.selectedSessionId;
+        const latest = billRevisionModel.getLatestRevisionForSession(sessionId);
+        if (!latest) {
+          alert('Bill revision not found. Please refresh the bill and try again.');
+          return;
+        }
+        const includeServiceCharge = reviewServiceChargeToggle.checked;
+        try {
+          // Snapshot the customer's approved bill version immediately so the
+          // provisional print copy and later invoice use exactly the same totals.
+          billRevisionModel.createRevision({
+            sessionId,
+            tableNumber: latest.tableNumber,
+            tableCode: latest.tableCode,
+            items: latest.items || [],
+            subtotal: latest.grossSales || latest.subtotal || 0,
+            discountRecords: latest.discountRecords || [],
+            waiterId: latest.waiterId,
+            waiterName: latest.waiterName,
+            tenantId: latest.tenantId || latest.tenant_id,
+            correlationId: `SC-REVIEW-${sessionId}-${Date.now()}`,
+            includeServiceCharge
+          });
+          this._serviceChargeChoices.set(sessionId, includeServiceCharge);
+          this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
+        } catch (error) {
+          alert(error.message || 'Unable to update the service charge. Please try again.');
+          this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
+        }
+      });
+    }
+
+    // Generate the official invoice only after customer approval of the reviewed bill.
     const issueInvBtn = this.container.querySelector('#btn-cashier-issue-inv');
     if (issueInvBtn) {
       issueInvBtn.addEventListener('click', () => {
@@ -1079,21 +1141,21 @@ export class CashierWorkspaceView {
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier') : 'Cashier Desk';
-
-        const invRecord = invoiceModel.issueInvoice({
-          sessionId: this.selectedSessionId,
-          cashierId,
-          cashierName
-        });
-
-        // Mixed Food+Bar bills now auto-issue the linked GST + VAT pair behind
-        // the one consolidated bill; show both numbers, one settlement.
-        if (invRecord && invRecord.split) {
-          alert(`📜 Mixed bill issued as two linked invoices:\nFood GST ${invRecord.invoiceNumber} + Bar VAT ${invRecord.barInvoiceNumber}\nCombined payable ₹${(invRecord.combinedGrandTotal || 0).toFixed(2)} on one settlement. Recall to Waiter is now locked.`);
-        } else {
-          alert(`📜 Official GST Tax Invoice ${invRecord.invoiceNumber} (FY ${invRecord.financialYear}) Finalized & Issued! Recall to Waiter is now locked.`);
+        const latest = billRevisionModel.getLatestRevisionForSession(this.selectedSessionId);
+        const includeServiceCharge = this._serviceChargeChoices.has(this.selectedSessionId)
+          ? this._serviceChargeChoices.get(this.selectedSessionId)
+          : !(latest && latest.serviceChargeApplied === false);
+        try {
+          if (!latest) throw new Error('Bill revision not found. Please refresh the bill before issuing.');
+          const issued = invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, cashierId, cashierName });
+          alert(issued && issued.split
+            ? `Official invoices generated: Food GST ${issued.invoiceNumber} + Bar VAT ${issued.barInvoiceNumber}. Combined payable ₹${Number(issued.combinedGrandTotal || 0).toFixed(2)}.`
+            : `Official tax invoice ${issued.invoiceNumber} generated. Payable ₹${Number(issued.grandTotal || 0).toFixed(2)}.`);
+          this._serviceChargeChoices.delete(this.selectedSessionId);
+          this.updateContent(sessionUser);
+        } catch (error) {
+          alert(error.message || 'Unable to generate invoice. Please try again.');
         }
-        this.updateContent(sessionUser);
       });
     }
 
@@ -1171,22 +1233,11 @@ export class CashierWorkspaceView {
     let amount = (invoice && invoice.combinedGrandTotal)
       ? invoice.combinedGrandTotal
       : (invoice ? invoice.grandTotal : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0)));
-    
-    // Ensure invoice is issued or retrieve existing invoice number
+
+    // Keep invoice issuance until confirmation so the cashier can waive the
+    // optional charge before an immutable fiscal document is created.
     let invoiceNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
     let barInvoiceNo = invoice ? (invoice.barInvoiceNumber || null) : null;
-    if (!invoiceNo) {
-      const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
-      const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
-      const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier') : 'Cashier Desk';
-      const issued = invoiceModel.issueInvoice({ sessionId, cashierId, cashierName });
-      invoiceNo = issued.invoiceNumber;
-      barInvoiceNo = issued.barInvoiceNumber || null;
-      if (issued && issued.combinedGrandTotal) {
-        // Auto-split issued the FOOD+BAR pair — settle the combined payable.
-        amount = issued.combinedGrandTotal;
-      }
-    }
 
     const tableNo = proj ? proj.tableNumber : (latestRev ? latestRev.tableNumber : 1);
 
@@ -1202,34 +1253,41 @@ export class CashierWorkspaceView {
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; border-bottom:1px solid var(--border-subtle); padding-bottom:12px;">
           <div>
             <div style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">RECORD PAYMENT SETTLEMENT</div>
-            <h3 style="font-size:1.3rem; margin:2px 0 0; font-weight:800;">Table ${tableNo} • Invoice ${invoiceNo}${barInvoiceNo ? ' + ' + barInvoiceNo : ''}</h3>
+            <h3 id="payment-modal-title" style="font-size:1.3rem; margin:2px 0 0; font-weight:800;">Table ${tableNo} • ${invoiceNo ? 'Invoice ' + invoiceNo + (barInvoiceNo ? ' + ' + barInvoiceNo : '') : 'Invoice pending'}</h3>
           </div>
           <button id="btn-close-pay-modal" class="btn-secondary" style="padding:4px 10px; cursor:pointer;">✕</button>
         </div>
 
-        <div style="margin-bottom:16px; background:var(--bg-surface-2); padding:12px; border-radius:6px; text-align:center;">
+        <div style="margin-bottom:12px; background:var(--bg-surface-2); padding:12px; border-radius:6px; text-align:center;">
           <div style="font-size:0.85rem; color:var(--text-muted);">Amount Due:</div>
-          <div style="font-size:2rem; font-weight:800; color:var(--accent-primary);">₹${amount.toFixed(2)}</div>
+          <div id="payment-amount-due" style="font-size:2rem; font-weight:800; color:var(--accent-primary);">₹${amount.toFixed(2)}</div>
         </div>
 
-        <div style="margin-bottom:16px;">
-          <label style="font-size:0.85rem; font-weight:700; display:block; margin-bottom:8px;">Select Payment Method:</label>
-          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
-            <button class="btn-pay-method active" data-method="UPI" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--accent-primary); background:var(--bg-surface-2); cursor:pointer;">
-              📱 UPI / QR
-            </button>
-            <button class="btn-pay-method" data-method="CASH" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--border-subtle); background:var(--bg-surface-2); cursor:pointer;">
-              💵 Cash
-            </button>
-            <button class="btn-pay-method" data-method="CARD" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--border-subtle); background:var(--bg-surface-2); cursor:pointer;">
-              💳 Card
-            </button>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; padding:10px 12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:8px;">
+          <div><div style="font-weight:800; font-size:0.9rem;">Split payment</div><div style="font-size:0.75rem; color:var(--text-muted);">Accept this bill through more than one method</div></div>
+          <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; font-weight:800; cursor:pointer;"><input id="toggle-split-payment" type="checkbox" style="width:18px; height:18px; accent-color:var(--accent-primary);" /> Enable</label>
+        </div>
+        <div id="single-payment-panel">
+          <div style="margin-bottom:16px;">
+            <label style="font-size:0.85rem; font-weight:700; display:block; margin-bottom:8px;">Select Payment Method:</label>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+              <button class="btn-pay-method active" data-method="UPI" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--accent-primary); background:var(--bg-surface-2); cursor:pointer;">📱 UPI / QR</button>
+              <button class="btn-pay-method" data-method="CASH" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--border-subtle); background:var(--bg-surface-2); cursor:pointer;">💵 Cash</button>
+              <button class="btn-pay-method" data-method="CARD" style="padding:12px 8px; font-weight:700; border-radius:8px; border:2px solid var(--border-subtle); background:var(--bg-surface-2); cursor:pointer;">💳 Card</button>
+            </div>
+          </div>
+          <div style="margin-bottom:20px;">
+            <label style="font-size:0.85rem; font-weight:700; display:block; margin-bottom:4px;">Reference No. / Notes (Optional):</label>
+            <input type="text" id="input-pay-ref" class="input-field w-full" placeholder="e.g. UPI Ref # 984729103" style="padding:10px; font-size:0.9rem;" />
           </div>
         </div>
-
-        <div style="margin-bottom:20px;">
-          <label style="font-size:0.85rem; font-weight:700; display:block; margin-bottom:4px;">Reference No. / Notes (Optional):</label>
-          <input type="text" id="input-pay-ref" class="input-field w-full" placeholder="e.g. UPI Ref # 984729103" style="padding:10px; font-size:0.9rem;" />
+        <div id="split-payment-panel" style="display:none; margin-bottom:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;"><label style="font-size:0.85rem; font-weight:800;">Payment breakdown</label><button type="button" id="btn-add-split-payment" class="btn-secondary" style="padding:6px 10px; font-size:0.78rem; font-weight:800;">＋ Add method</button></div>
+          <div id="split-payment-rows" style="display:flex; flex-direction:column; gap:10px;"></div>
+          <div style="margin-top:12px; padding:12px; border-radius:8px; background:var(--bg-surface-2); border:1px solid var(--border-subtle);">
+            <div style="display:flex; justify-content:space-between; font-size:0.85rem;"><span>Allocated</span><strong id="split-payment-allocated">₹0.00</strong></div>
+            <div style="display:flex; justify-content:space-between; font-size:0.85rem; margin-top:5px;"><span>Remaining</span><strong id="split-payment-remaining">₹${amount.toFixed(2)}</strong></div>
+          </div>
         </div>
 
         <button id="btn-confirm-payment-final" class="btn-primary w-full" style="padding:12px; font-weight:800; font-size:1.05rem; background:var(--status-success); color:#000; cursor:pointer;">
@@ -1239,17 +1297,77 @@ export class CashierWorkspaceView {
     `;
 
     let selectedMethod = 'UPI';
+    let splitMode = false;
+    let splitEntries = [{ paymentMethod: 'UPI', amount: Number(amount.toFixed(2)), referenceNo: '' }];
     const methodBtns = modalEl.querySelectorAll('.btn-pay-method');
     methodBtns.forEach(btn => {
       btn.addEventListener('click', () => {
-        methodBtns.forEach(b => {
-          b.style.borderColor = 'var(--border-subtle)';
-          b.classList.remove('active');
-        });
+        methodBtns.forEach(b => { b.style.borderColor = 'var(--border-subtle)'; b.classList.remove('active'); });
         btn.style.borderColor = 'var(--accent-primary)';
         btn.classList.add('active');
         selectedMethod = btn.dataset.method;
       });
+    });
+
+    const splitToggle = modalEl.querySelector('#toggle-split-payment');
+    const singlePanel = modalEl.querySelector('#single-payment-panel');
+    const splitPanel = modalEl.querySelector('#split-payment-panel');
+    const confirmPaymentBtn = modalEl.querySelector('#btn-confirm-payment-final');
+    const moneyText = value => '₹' + Number(value || 0).toFixed(2);
+    const renderSplitRows = () => {
+      const rows = modalEl.querySelector('#split-payment-rows');
+      rows.innerHTML = splitEntries.map((entry, index) => `
+        <div data-split-row="${index}" style="padding:10px; border:1px solid var(--border-subtle); border-radius:8px; background:var(--bg-surface-2);">
+          <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
+            <select class="input-field split-payment-method" data-index="${index}" style="flex:1; padding:8px; font-size:0.85rem;">
+              <option value="UPI" ${entry.paymentMethod === 'UPI' ? 'selected' : ''}>📱 UPI / QR</option>
+              <option value="CASH" ${entry.paymentMethod === 'CASH' ? 'selected' : ''}>💵 Cash</option>
+              <option value="CARD" ${entry.paymentMethod === 'CARD' ? 'selected' : ''}>💳 Card</option>
+            </select>
+            <button type="button" class="btn-remove-split-payment" data-index="${index}" ${splitEntries.length === 1 ? 'disabled' : ''} style="padding:6px 9px; border:1px solid var(--border-subtle); border-radius:6px; background:transparent; color:var(--text-secondary);">✕</button>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <input class="input-field split-payment-amount" data-index="${index}" type="number" min="0.01" step="0.01" value="${entry.amount}" placeholder="Amount" style="padding:9px; min-width:0;" />
+            <input class="input-field split-payment-reference" data-index="${index}" type="text" value="${entry.referenceNo || ''}" placeholder="Reference (optional)" style="padding:9px; min-width:0;" />
+          </div>
+        </div>`).join('');
+      rows.querySelectorAll('.split-payment-method').forEach(el => el.addEventListener('change', () => { splitEntries[Number(el.dataset.index)].paymentMethod = el.value; updateSplitSummary(); }));
+      rows.querySelectorAll('.split-payment-amount').forEach(el => el.addEventListener('input', () => { splitEntries[Number(el.dataset.index)].amount = Number(el.value); updateSplitSummary(); }));
+      rows.querySelectorAll('.split-payment-reference').forEach(el => el.addEventListener('input', () => { splitEntries[Number(el.dataset.index)].referenceNo = el.value; }));
+      rows.querySelectorAll('.btn-remove-split-payment').forEach(el => el.addEventListener('click', () => {
+        if (splitEntries.length <= 1) return;
+        splitEntries.splice(Number(el.dataset.index), 1); renderSplitRows(); updateSplitSummary();
+      }));
+    };
+    const updateSplitSummary = () => {
+      const allocated = splitEntries.reduce((sum, entry) => sum + (Number.isFinite(entry.amount) ? entry.amount : 0), 0);
+      const remaining = Math.round((amount - allocated) * 100) / 100;
+      modalEl.querySelector('#split-payment-allocated').textContent = moneyText(allocated);
+      const remainingEl = modalEl.querySelector('#split-payment-remaining');
+      remainingEl.textContent = moneyText(Math.abs(remaining) < 0.005 ? 0 : remaining);
+      remainingEl.style.color = Math.abs(remaining) < 0.005 ? 'var(--status-success)' : (remaining < 0 ? 'var(--status-danger)' : 'var(--status-warning)');
+      const valid = splitEntries.length > 0 && splitEntries.every(e => ['UPI', 'CASH', 'CARD'].includes(e.paymentMethod) && Number.isFinite(e.amount) && e.amount > 0) && Math.abs(remaining) <= 0.01;
+      confirmPaymentBtn.disabled = !valid;
+      confirmPaymentBtn.style.opacity = valid ? '1' : '0.55';
+      confirmPaymentBtn.textContent = valid ? `✅ Confirm Split Settlement (${moneyText(allocated)})` : `Allocation must match bill total (${moneyText(amount)})`;
+    };
+    modalEl.querySelector('#btn-add-split-payment').addEventListener('click', () => {
+      const allocated = splitEntries.reduce((sum, entry) => sum + (Number.isFinite(entry.amount) ? entry.amount : 0), 0);
+      splitEntries.push({ paymentMethod: 'CASH', amount: Math.max(0, Math.round((amount - allocated) * 100) / 100), referenceNo: '' });
+      renderSplitRows(); updateSplitSummary();
+    });
+    splitToggle.addEventListener('change', () => {
+      splitMode = splitToggle.checked;
+      singlePanel.style.display = splitMode ? 'none' : 'block';
+      splitPanel.style.display = splitMode ? 'block' : 'none';
+      if (splitMode) {
+        splitEntries = [{ paymentMethod: selectedMethod, amount: Number(amount.toFixed(2)), referenceNo: '' }];
+        renderSplitRows(); updateSplitSummary();
+      } else {
+        confirmPaymentBtn.disabled = false;
+        confirmPaymentBtn.style.opacity = '1';
+        confirmPaymentBtn.textContent = `✅ Confirm Payment Settlement (₹${amount.toFixed(2)})`;
+      }
     });
 
     const closeBtn = modalEl.querySelector('#btn-close-pay-modal');
@@ -1258,34 +1376,38 @@ export class CashierWorkspaceView {
     const confirmBtn = modalEl.querySelector('#btn-confirm-payment-final');
     if (confirmBtn) {
       confirmBtn.addEventListener('click', () => {
-        const refNo = modalEl.querySelector('#input-pay-ref').value;
+        const refNo = splitMode ? '' : modalEl.querySelector('#input-pay-ref').value;
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier') : 'Cashier Desk';
 
-        // 1. Record immutable payment record via paymentModel (linked to invoiceNo)
-        const paymentRecord = paymentModel.recordPayment({
-          sessionId,
-          invoiceNumber: invoiceNo,
-          amount,
-          paymentMethod: selectedMethod,
-          referenceNo: refNo,
-          receivedBy: cashierId,
-          receivedByName: cashierName
-        });
+        try {
+          if (!invoiceNo) {
+            throw new Error('Generate the invoice from bill review before recording payment.');
+          }
+        } catch (error) {
+          alert(error.message || 'Unable to prepare the invoice. Please try again.');
+          return;
+        }
 
-        // 2. Transition session milestone to PAYMENT_RECEIVED & table to PAID_CLEARING
+        let paymentRecords;
+        try {
+          paymentRecords = splitMode
+            ? paymentModel.recordPaymentBatch({ sessionId, invoiceNumber: invoiceNo, expectedAmount: amount, entries: splitEntries, receivedBy: cashierId, receivedByName: cashierName })
+            : [paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName })];
+        } catch (error) {
+          alert(error.message || 'Unable to record payment. Please verify the payment amounts.');
+          return;
+        }
+
+        // Preserve the existing one-time bill settlement lifecycle for both modes.
         sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
         sessionModel.updateSession(sessionId, { billStatus: 'PAID', paymentStatus: 'SETTLED' });
         tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
+        platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
 
-        platformEventBus.publish('table:state:changed', {
-          tableNumber: tableNo,
-          newState: PhysicalTableStates.PAID_CLEARING,
-          sessionId
-        });
-
-        alert(`✅ Payment ${paymentRecord.paymentId} of ₹${amount.toFixed(2)} via ${selectedMethod} SETTLED for Table ${tableNo}! Invoice: ${paymentRecord.invoiceNumber}. Table status set to PAID / CLEARING.`);
+        const paymentSummary = paymentRecords.map(p => `${p.paymentMethod} ₹${p.amount.toFixed(2)}`).join(' + ');
+        alert(`✅ Payment of ₹${amount.toFixed(2)} SETTLED for Table ${tableNo} via ${paymentSummary}. Invoice: ${invoiceNo}${barInvoiceNo ? ' + ' + barInvoiceNo : ''}. Table status set to PAID / CLEARING.`);
         modalEl.remove();
         this.updateContent(sessionUser);
       });
