@@ -130,3 +130,12 @@ A 330 ml pour consumes 330 ML from the aggregate stock balance. Tracking the ide
 A recipe requiring 45 ml consumes 45 ML through the recipe/BOM.
 
 All three operations reduce the same underlying stock balance.
+
+
+## Unit selection and standardisation
+
+Packaging setup uses the existing **Units of Measure (UOM)** master. The Purchase pack unit and Inner unit dropdowns use active Count & Packaging units; Content unit uses active compatible Weight, Volume, and non-container Count units. Users should not type unit codes into packaging setup.
+
+If a required unit is missing, an authorised Inventory Admin should add it through **Master Data → Units of Measure** first. Then reopen Packaging & Pack Sizes. Do not create a duplicate alias or invent a new unit code for a supplier's wording; map supplier terminology to an existing canonical unit wherever possible.
+
+The UOM master defines measurement units and compatible measurement ratios. Packaging definitions separately define supplier-specific relationships such as 1 CASE = 12 BOTTLES and 1 BOTTLE = 650 ML. A CASE or BOTTLE does not acquire a global conversion ratio from the UOM master.
