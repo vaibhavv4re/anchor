@@ -150,3 +150,16 @@ If the required supplier pack is not configured, use **+ Add pack** on the PO li
 PO catalogue and negotiated prices are expressed per selected purchase pack. If a supplier catalogue price is per LTR and the selected pack contains 7.8 LTR, Anchor calculates the equivalent catalogue reference price per CASE. The manager's PO price override is also per CASE. Confirm the supplier's actual pricing basis before submitting.
 
 The PO line stores the selected purchase UOM and a snapshot of its packaging definition. Goods Receipt should use the pack ordered on that PO line, even if the item packaging master is edited later. PO creation does not add stock; stock is added only when the GRN is posted.
+
+
+## Live Store Balances: packaging equivalents
+
+Live Store Balances keeps the canonical stock quantity as the authoritative balance and valuation basis. Where an item has active packaging definitions, the Qty On Hand cell can also show mathematical equivalents using the configured supplier pack hierarchy.
+
+Use the **Pack display** selector:
+- **Compact** shows the default/reference pack first and indicates when other pack definitions exist.
+- **Expanded** shows all active supplier pack references for the SKU.
+
+Each equivalent is labelled with its supplier and reference pack. When multiple suppliers use different pack sizes, the displayed equivalents are alternative calculations of the same canonical stock balance; they must never be added together.
+
+These figures do not prove how many sealed cases, loose bottles or partially opened bottles physically exist. Live Store Balances does not yet maintain individual package-instance state. The canonical quantity remains the source for valuation and stock availability.
