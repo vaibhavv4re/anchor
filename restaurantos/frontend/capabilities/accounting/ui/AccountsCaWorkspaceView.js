@@ -1107,18 +1107,23 @@ export class AccountsCaWorkspaceView {
   // 5. TAX / GST REPORTING MODULE
   // =========================================================================
   renderTaxTab() {
-    const gst = accountingProjectionService.getGstSummary({ dateFilter: this.dateFilter });
-    const apOverview = accountingProjectionService.getApOverview({ tenantId: null });
-    const inputGst = apOverview.totalDisbursed * 0.05; // Eligible ITC
-    const netGstPosition = gst.totalTaxLiability - inputGst;
+    const gst = accountingProjectionService.getGstSummary({ dateFilter: this.dateFilter }) || {};
+    const apOverview = accountingProjectionService.getApOverview({ tenantId: null }) || {};
+    // Use the canonical projection field names. Normalize absent values so an
+    // empty/new tenant renders zeroes instead of crashing the CA workspace.
+    const outputGst = Number(gst.totalGstLiability) || 0;
+    const outputCgst = Number(gst.outputCgst) || 0;
+    const outputSgst = Number(gst.outputSgst) || 0;
+    const inputGst = (Number(apOverview.totalDisbursed) || 0) * 0.05; // Eligible ITC
+    const netGstPosition = outputGst - inputGst;
 
     return `
       <div style="display:flex; flex-direction:column; gap:24px;">
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:16px;">
           <div class="card" style="padding:20px; background:var(--bg-surface-2); border-left:4px solid #8b5cf6;">
             <div style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">OUTPUT GST (SALES)</div>
-            <div style="font-size:1.8rem; font-weight:800; color:#8b5cf6; margin-top:4px;">₹${gst.totalTaxLiability.toFixed(2)}</div>
-            <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:4px;">CGST: ₹${gst.totalCgst.toFixed(2)} | SGST: ₹${gst.totalSgst.toFixed(2)}</div>
+            <div style="font-size:1.8rem; font-weight:800; color:#8b5cf6; margin-top:4px;">₹${outputGst.toFixed(2)}</div>
+            <div style="font-size:0.8rem; color:var(--text-secondary); margin-top:4px;">CGST: ₹${outputCgst.toFixed(2)} | SGST: ₹${outputSgst.toFixed(2)}</div>
           </div>
 
           <div class="card" style="padding:20px; background:var(--bg-surface-2); border-left:4px solid #10b981;">
