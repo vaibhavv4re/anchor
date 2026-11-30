@@ -429,6 +429,10 @@ class PurchasingModel {
         ) : null) ||
         (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
           (!d.supplierId || !grnSupplierCode || d.supplierId === grnSupplierCode) &&
+          String(d.levels?.[0]?.unitCode || '').toUpperCase() === String(receivingUom || '').toUpperCase()
+        ) : null) ||
+        (Array.isArray(configuredDefinitions) ? configuredDefinitions.find(d =>
+          (!d.supplierId || !grnSupplierCode || d.supplierId === grnSupplierCode) &&
           (d.isDefault === true || d.is_default === true)
         ) : null);
       let packagingReceipt = null;
