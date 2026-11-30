@@ -4177,6 +4177,10 @@ export class InventoryWorkspaceView {
       return getPackagingDefinitions(item).filter(d => {
         const owner = String(d.supplierId || d.supplierCode || '').toUpperCase().trim();
         return owner === supplierCode || !owner;
+      }).sort((a,b) => {
+        const ownerA=String(a.supplierId||a.supplierCode||'').toUpperCase().trim();
+        const ownerB=String(b.supplierId||b.supplierCode||'').toUpperCase().trim();
+        return Number(ownerB===supplierCode)-Number(ownerA===supplierCode);
       });
     };
     const getDefinitionPurchaseUom = d => d?.levels?.[0]?.unitCode || '';
