@@ -54,7 +54,9 @@ export class InventoryPackagingWorkspaceView {
     const updatePreview = () => {
       const count=Number($('pkg-count').value), content=Number($('pkg-content').value);
       $('pkg-preview').textContent = count>0 && content>0
-        ? '1 '+$('pkg-pack').value.toUpperCase()+' = '+count+' '+$('pkg-inner').value.toUpperCase()+' = '+(count*content).toLocaleString()+' '+$('pkg-uom').value.toUpperCase()
+        ? ($('pkg-inner').value.trim().toUpperCase() === $('pkg-uom').value.trim().toUpperCase()
+          ? '1 '+$('pkg-pack').value.toUpperCase()+' = '+(count*content).toLocaleString()+' '+$('pkg-uom').value.toUpperCase()
+          : '1 '+$('pkg-pack').value.toUpperCase()+' = '+count+' '+$('pkg-inner').value.toUpperCase()+' = '+(count*content).toLocaleString()+' '+$('pkg-uom').value.toUpperCase())
         : 'Enter valid positive quantities to preview.';
     };
     const refreshExisting = () => {
@@ -94,11 +96,16 @@ export class InventoryPackagingWorkspaceView {
         const next={
           id,itemCode,supplierId,isDefault:definitions.length===0,
           contentUom:uom,
-          levels:[
-            {id:id+'-l1',unitCode:pack,isPurchaseUnit:true,isStockUnit:true},
-            {id:id+'-l2',parentId:id+'-l1',unitCode:inner,childQuantity:count,isStockUnit:true,isSaleUnit:true},
-            {id:id+'-l3',parentId:id+'-l2',unitCode:uom,childQuantity:content,isConsumptionUnit:true}
-          ],
+          levels: inner === uom
+            ? [
+                {id:id+'-l1',unitCode:pack,isPurchaseUnit:true,isStockUnit:true},
+                {id:id+'-l2',parentId:id+'-l1',unitCode:uom,childQuantity:count*content,isConsumptionUnit:true,isStockUnit:true}
+              ]
+            : [
+                {id:id+'-l1',unitCode:pack,isPurchaseUnit:true,isStockUnit:true},
+                {id:id+'-l2',parentId:id+'-l1',unitCode:inner,childQuantity:count,isStockUnit:true,isSaleUnit:true},
+                {id:id+'-l3',parentId:id+'-l2',unitCode:uom,childQuantity:content,isConsumptionUnit:true}
+              ],
           createdAt:new Date().toISOString(),createdBy:(session&&session.userName)||'Inventory Manager'
         };
         const existingIndex=definitions.findIndex(d=>d.supplierId===supplierId && d.levels?.[0]?.unitCode===pack);
