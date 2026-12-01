@@ -1,0 +1,139 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { TaxConfigurationModel } from '../businessos/platform/accounting/taxConfigurationModel.js';
+import { offlineStore } from '../businessos/platform/offline_store/offlineStore.js';
+
+const model = new TaxConfigurationModel();
+
+test('Anchor liquor menu categories resolve to alcohol tax categories', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  const cases = [
+    ['SINGLE MALT', 'ALCOHOL_SPIRITS'],
+    ['BLENDED SCOTCH & IRISH WHISKY', 'ALCOHOL_SPIRITS'],
+    ['BOURBON', 'ALCOHOL_SPIRITS'],
+    ['WHISKY', 'ALCOHOL_SPIRITS'],
+    ['RUM', 'ALCOHOL_SPIRITS'],
+    ['BREEZERS', 'ALCOHOL_SPIRITS'],
+    ['COCKTAILS', 'ALCOHOL_SPIRITS'],
+    ['PREMIUM BEER', 'ALCOHOL_BEER'],
+    ['HOUSE WINES', 'ALCOHOL_WINE'],
+    ['MOCKTAILS', 'RESTAURANT_BEVERAGE'],
+    ['BEVERAGES', 'RESTAURANT_BEVERAGE']
+  ];
+
+  for (const [category, expected] of cases) {
+    assert.equal(
+      model.resolveCategoryCodeForItem({ category }, config),
+      expected,
+      category
+    );
+  }
+});
+
+test('category matching is case-insensitive and trims whitespace', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  assert.equal(
+    model.resolveCategoryCodeForItem({ category: '  blended scotch & irish whisky  ' }, config),
+    'ALCOHOL_SPIRITS'
+  );
+});
+
+test('explicit item tax category and fiscal classification take precedence over category defaults', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  assert.equal(
+    model.resolveCategoryCodeForItem({
+      itemCode: 'SKU-1',
+      category: 'MOCKTAILS',
+      fiscalClassification: 'ALCOHOL'
+    }, config),
+    'ALCOHOL_SPIRITS'
+  );
+  assert.equal(
+    model.resolveCategoryCodeForItem({
+      itemCode: 'SKU-2',
+      category: 'WHISKY',
+      taxCategoryCode: 'ALCOHOL_BEER'
+    }, config),
+    'ALCOHOL_BEER'
+  );
+  config.itemTaxMappings.itemOverrides['SKU-3'] = { taxCategoryCode: 'EXEMPT' };
+  assert.equal(
+    model.resolveCategoryCodeForItem({
+      itemCode: 'SKU-3',
+      category: 'WHISKY',
+      fiscalClassification: 'ALCOHOL'
+    }, config),
+    'EXEMPT'
+  );
+});
+
+test('saved partial tax mappings retain built-in Anchor category mappings', () => {
+  const previous = offlineStore.getCollection('tax_configurations');
+  try {
+    offlineStore.setCollection('tax_configurations', [{
+      id: 'taxcfg-tenant_h0qc7wf',
+      tenantId: 'tenant_h0qc7wf',
+      itemTaxMappings: {
+        categoryDefaults: { 'CUSTOM FOOD CATEGORY': 'RESTAURANT_FOOD' },
+        itemOverrides: {},
+        __default: 'RESTAURANT_FOOD'
+      }
+    }]);
+
+    const config = model.getTaxConfiguration('tenant_h0qc7wf');
+    assert.equal(
+      model.resolveCategoryCodeForItem({ category: 'SINGLE MALT' }, config),
+      'ALCOHOL_SPIRITS'
+    );
+    assert.equal(
+      model.resolveCategoryCodeForItem({ category: 'CUSTOM FOOD CATEGORY' }, config),
+      'RESTAURANT_FOOD'
+    );
+  } finally {
+    offlineStore.setCollection('tax_configurations', previous || []);
+  }
+});
+
+test('mixed food, mocktail and liquor bill separates fiscal sections and excludes liquor from service charge', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  const result = model.computeBillTax({
+    config,
+    includeServiceCharge: true,
+    items: [
+      { itemCode: 'FOOD-1', name: 'Food item', category: 'BREADS', price: 100, quantity: 1 },
+      { itemCode: 'MOCK-1', name: 'Mocktail', category: 'MOCKTAILS', price: 100, quantity: 1 },
+      { itemCode: 'LIQ-1', name: 'Single malt', category: 'SINGLE MALT', price: 100, quantity: 1 }
+    ]
+  });
+
+  assert.equal(result.fiscalSections.find(section => section.section === 'FOOD').subtotal, 200);
+  assert.equal(result.fiscalSections.find(section => section.section === 'BAR').subtotal, 100);
+  assert.equal(result.fiscalSections.find(section => section.section === 'BAR').vatAmount, 10);
+  assert.equal(result.serviceChargeAmount, 10);
+  assert.equal(result.lineTaxes[2].taxCategoryCode, 'ALCOHOL_SPIRITS');
+  assert.equal(result.lineTaxes[2].taxType, 'LIQUOR_VAT');
+});
+
+test('liquor VAT rule excludes a custom category from service charge even without ALCOHOL code prefix', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  config.taxCategories.push({
+    code: 'CUSTOM_SPIRIT',
+    name: 'Custom Spirit',
+    defaultTaxRuleCode: 'LIQUOR-VAT-10'
+  });
+  config.itemTaxMappings.categoryDefaults.CUSTOM_SPIRIT_MENU = 'CUSTOM_SPIRIT';
+
+  const result = model.computeBillTax({
+    config,
+    includeServiceCharge: true,
+    items: [
+      { itemCode: 'FOOD-1', category: 'BREADS', price: 100, quantity: 1 },
+      { itemCode: 'LIQ-2', category: 'CUSTOM_SPIRIT_MENU', price: 100, quantity: 1 }
+    ]
+  });
+
+  const bar = result.fiscalSections.find(section => section.section === 'BAR');
+  assert.equal(bar.subtotal, 100);
+  assert.equal(bar.serviceChargeAmount, 0);
+  assert.equal(result.serviceChargeAmount, 5);
+});
