@@ -211,17 +211,22 @@ Deno.serve(async (req: Request) => {
   // protected from lateral privilege takeover.
   const roleRank: Record<string, number> = {
     'role-waiter': 0,
+    'role-bartender': 0,
     'role-cashier': 0,
     'role-chef': 0,
+    'role-ca': 0,
+    'role-inventory': 0,
     'role-inventory-manager': 0,
     'role-manager': 1,
+    'role-retail-manager': 1,
     'role-admin': 2,
     'role-owner': 3,
     'role-superadmin': 4
   };
   const actorRank = roleRank[actorRole] ?? -1;
-  const targetRank = roleRank[targetEmployee.role_id] ?? 0;
-  if (!isSuperadmin && targetRank >= actorRank) {
+  // Unknown roles are denied rather than implicitly treated as junior staff.
+  const targetRank = roleRank[targetEmployee.role_id] ?? Number.POSITIVE_INFINITY;
+  if (!isSuperadmin && (actorRank < 0 || targetRank >= actorRank)) {
     return json({ error: 'FORBIDDEN', message: 'You can reset PINs only for staff below your role level.' }, 403);
   }
 
