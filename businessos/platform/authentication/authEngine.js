@@ -95,19 +95,14 @@ export class AuthEngine {
     // returned above). No hardcoded PIN->role map and no synthesized identities:
     // staff resolve from real identity/employee data so the local path can never
     // invent privileges.
-    if (sPin === '888888') {
-      // 1. System Superadmin PIN (offline-dev convenience; break-glass only)
-      employeeName = 'System Superadmin';
-      roleId = 'role-superadmin';
-      tenantId = 'system';
-    } else if (matchedTenant) {
-      // 2. Tenant Admin PIN - resolved strictly from a real tenants row (admin_pin),
-      //    never from a hardcoded literal. No Supabase data, no admin session.
+    if (matchedTenant) {
+      // Legacy offline tenant lookup is retained for explicitly local/dev mode.
+      // Production and Electron release builds must use AUTH_MODE=server.
       tenantId = matchedTenant.tenantId || matchedTenant.tenant_id || tenantId;
       employeeName = matchedTenant.adminName || matchedTenant.admin_name || 'General Manager';
       roleId = 'role-admin';
     } else {
-      // 3. Employee PIN / Identity lookup - data-driven only.
+      // Employee PIN / Identity lookup - data-driven only.
       let allEmps = [];
       if (this.dataGateway && typeof this.dataGateway.getCollection === 'function') {
         allEmps = (await this.dataGateway.getCollection('employees')) || [];
@@ -208,8 +203,8 @@ export class AuthEngine {
         body: JSON.stringify({ pin: sPin, deviceId })
       });
       if (!resp.ok) {
-        // Infrastructure unavailability (function undeployed / server error) is
-        // recoverable via the local fallback; auth rejections are NOT.
+        // Fail closed for infrastructure errors as well as invalid credentials.
+        // The caller must never synthesize a privileged local session here.
         if (resp.status === 404 || resp.status === 405 || resp.status >= 500) {
           return { success: false, infraUnavailable: true, error: 'Auth service unavailable' };
         }
@@ -259,10 +254,9 @@ export class AuthEngine {
       this._publishAuthenticated(session);
       return { success: true, session, workspace };
     } catch (e) {
-      // Network / runtime failure reaching the Edge Function: allow the local
-      // fallback so a transient outage never locks the whole venue out. Bad
-      // credentials still fail closed (they surface as a non-200, handled above).
-      console.warn('[AuthEngine] Server auth unreachable, falling back to local:', e.message);
+      // Network / runtime failure reaching the Edge Function. The caller treats
+      // this as unavailable and fails closed; never fall back to local PIN auth.
+      console.warn('[AuthEngine] Server auth unavailable; local authentication is disabled in server mode:', e.message);
       return { success: false, infraUnavailable: true, error: 'Sign-in service unreachable' };
     }
   }

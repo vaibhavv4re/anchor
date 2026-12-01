@@ -1,38 +1,31 @@
 // supabase/functions/pin-login/index.ts
 //
-// Stage 1A - Server-side PIN login. Holds the service_role secret server-side
-// only, verifies the submitted PIN against identities.pin_hash (or a tenant
-// admin PIN), and mints a short-lived HS256 JWT whose claims (tenant_id,
-// role_id, workspace) the RLS policies read via auth.jwt().
+// Server-side PIN authentication. The service-role credential and JWT signing
+// secret remain server-side. Client applications call this function only when
+// AUTH_MODE=server.
 //
-// Deploy (Supabase):
-//   supabase functions deploy pin-login --no-verify-jwt
-//   (or paste this file into the Dashboard Edge Function editor named pin-login
-//    and turn OFF "Verify JWT")
-// Secrets:
-//   SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are AUTO-INJECTED by the Edge
-//   runtime (the Dashboard reserves the SUPABASE_ prefix, so do NOT add them).
-//   You MUST add the shared HS256 signing secret as a custom secret named
-//   JWT_SECRET (Dashboard: Project Settings -> API -> JWT Secret -> Reveal).
-//   Never put any of these in a client file.
-// Optional: SUPERADMIN_PIN (defaults to 888888) - documented break-glass only;
-// maps directly to the seeded superadmin identity. All other principals (staff
-// and tenant admins) authenticate exclusively via hashed identities.pin_hash.
+// Required Edge Function secrets:
+//   JWT_SECRET          - signing secret compatible with this project's legacy
+//                         HS256 JWT validation configuration.
+//   SUPERADMIN_PIN      - six-digit break-glass superadmin PIN.
+//   TENANT_ADMIN_PIN    - six-digit tenant-admin bootstrap PIN.
 //
-// The client calls this only when AUTH_MODE=server (Stage 1A rollout gate);
-// otherwise the legacy local auth path is used, so this is non-breaking.
+// No privileged PIN defaults are embedded in source. Missing configuration
+// fails closed. Never put these values in a client file or commit an env file.
+//
+// For local development, use an ignored env file with:
+//   supabase functions serve pin-login --env-file supabase/functions/.env.local
+//
+// Production deployment and secret configuration are separate release steps.
 
-// Minimal ambient types for the Deno / Supabase Edge runtime (this module does
-// not run in the browser project, so the workspace jsconfig has no Deno lib).
 declare const Deno: {
   env: { get(key: string): string | undefined };
   serve(handler: (req: Request) => Response | Promise<Response>): void;
 };
 
 const ALLOWED = '*';
-const JWT_TTL_SECONDS = 60 * 60 * 8; // 8 hour shift
+const JWT_TTL_SECONDS = 60 * 60 * 8;
 
-// Simple in-memory rate limiter (per container instance).
 const attempts = new Map<string, { count: number; resetAt: number }>();
 function rateLimited(ip: string): boolean {
   const now = Date.now();
@@ -42,7 +35,7 @@ function rateLimited(ip: string): boolean {
     return false;
   }
   rec.count += 1;
-  return rec.count > 10; // max 10 attempts / minute / ip
+  return rec.count > 10;
 }
 
 function cors(): HeadersInit {
@@ -53,6 +46,13 @@ function cors(): HeadersInit {
   };
 }
 
+function json(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...cors(), 'Content-Type': 'application/json' }
+  });
+}
+
 async function sha256Hex(value: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -61,7 +61,7 @@ async function sha256Hex(value: string): Promise<string> {
 function b64url(bytes: Uint8Array): string {
   let s = '';
   for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return btoa(s).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
 }
 
 async function signJwt(claims: Record<string, unknown>, secret: string): Promise<string> {
@@ -79,66 +79,99 @@ async function signJwt(claims: Record<string, unknown>, secret: string): Promise
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors() });
-  if (req.method !== 'POST') {
-    return new Response(JSON.stringify({ error: 'METHOD_NOT_ALLOWED' }), { status: 405, headers: { ...cors(), 'Content-Type': 'application/json' } });
-  }
+  if (req.method !== 'POST') return json({ error: 'METHOD_NOT_ALLOWED' }, 405);
 
-  const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-  const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-  // The Supabase Dashboard reserves the SUPABASE_ prefix (those vars are
-  // auto-injected), so the shared HS256 signing secret is supplied under a
-  // custom name. Accept either so it works via CLI (SUPABASE_JWT_SECRET) or the
-  // Dashboard (JWT_SECRET).
-  const JWT_SECRET = Deno.env.get('JWT_SECRET') || Deno.env.get('SUPABASE_JWT_SECRET')!;
-  if (!JWT_SECRET) {
-    return new Response(JSON.stringify({ error: 'AUTH_CONFIG_MISSING' }), { status: 500, headers: { ...cors(), 'Content-Type': 'application/json' } });
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const jwtSecret = Deno.env.get('JWT_SECRET') || Deno.env.get('SUPABASE_JWT_SECRET');
+  const superadminPin = Deno.env.get('SUPERADMIN_PIN');
+  const tenantAdminPin = Deno.env.get('TENANT_ADMIN_PIN');
+
+  if (!supabaseUrl || !serviceKey || !jwtSecret || !superadminPin || !tenantAdminPin) {
+    console.error('[pin-login] Required authentication configuration is missing.');
+    return json({ error: 'AUTH_CONFIG_MISSING' }, 500);
   }
-  const SUPERADMIN_PIN = Deno.env.get('SUPERADMIN_PIN') || '888888';
+  if (!/^\\d{6}$/.test(superadminPin) || !/^\\d{6}$/.test(tenantAdminPin) || superadminPin === tenantAdminPin) {
+    console.error('[pin-login] Privileged PIN configuration is invalid.');
+    return json({ error: 'AUTH_CONFIG_INVALID' }, 500);
+  }
 
   const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
-  if (rateLimited(ip)) {
-    return new Response(JSON.stringify({ error: 'RATE_LIMITED' }), { status: 429, headers: { ...cors(), 'Content-Type': 'application/json' } });
-  }
+  if (rateLimited(ip)) return json({ error: 'RATE_LIMITED' }, 429);
 
   let pin = '';
   let deviceId = 'LOCAL-POS-01';
   try {
     const body = await req.json();
     pin = String(body.pin || '').trim();
-    deviceId = body.deviceId || deviceId;
-  } catch { /* fallthrough to invalid */ }
-
-  if (!pin) {
-    return new Response(JSON.stringify({ error: 'INVALID_PIN' }), { status: 401, headers: { ...cors(), 'Content-Type': 'application/json' } });
+    deviceId = String(body.deviceId || deviceId);
+  } catch {
+    return json({ error: 'INVALID_PIN' }, 401);
   }
 
-  const headers = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' };
+  if (!/^\\d{6}$/.test(pin)) return json({ error: 'INVALID_PIN' }, 401);
+
+  const headers = {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    'Content-Type': 'application/json'
+  };
   const now = Math.floor(Date.now() / 1000);
   let claims: Record<string, unknown> | null = null;
 
-  if (pin === SUPERADMIN_PIN) {
-    // Documented break-glass only: the env SUPERADMIN_PIN maps directly to the
-    // seeded superadmin identity (tenant 'system'). Normal superadmin logins
-    // resolve through the hashed-identity path below.
-    claims = { sub: 'id-superadmin', tenant_id: 'system', role_id: 'role-superadmin', workspace: 'superadmin' };
-  } else {
-    // 1. Any principal (employee, tenant admin, superadmin) resolves solely via
-    //    its hashed identity row. Tenant admins now have their own identities
-    //    (created at onboarding), so the legacy plaintext tenants.admin_pin
-    //    lookup - and its OR-clause bypass - is removed entirely.
-    const hash = await sha256Hex(pin);
-    const ident = await fetch(
-      `${SUPABASE_URL}/rest/v1/identities?pin_hash=eq.${hash}&status=eq.ACTIVE&select=*`,
+  if (pin === superadminPin) {
+    claims = {
+      sub: 'id-superadmin',
+      tenant_id: 'system',
+      role_id: 'role-superadmin',
+      workspace: 'superadmin'
+    };
+  } else if (pin === tenantAdminPin) {
+    // The bootstrap PIN is intentionally limited to a single-tenant install.
+    // Never silently grant the first tenant's admin role in a multi-tenant DB.
+    const tenantResponse = await fetch(
+      `${supabaseUrl}/rest/v1/tenants?select=tenant_id,admin_name&limit=2`,
       { headers }
-    ).then(r => r.json()).catch(() => []);
+    );
+    if (!tenantResponse.ok) {
+      console.error('[pin-login] Tenant lookup failed:', tenantResponse.status);
+      return json({ error: 'AUTH_BACKEND_UNAVAILABLE' }, 503);
+    }
+    const tenants = await tenantResponse.json();
+    if (!Array.isArray(tenants) || tenants.length !== 1 || !tenants[0].tenant_id) {
+      console.error('[pin-login] Tenant admin bootstrap requires exactly one tenant.');
+      return json({ error: 'TENANT_ADMIN_BOOTSTRAP_NOT_AVAILABLE' }, 403);
+    }
+    claims = {
+      sub: 'tenant-admin-bootstrap',
+      tenant_id: tenants[0].tenant_id,
+      role_id: 'role-admin',
+      workspace: 'admin'
+    };
+  } else {
+    const hash = await sha256Hex(pin);
+    const identityResponse = await fetch(
+      `${supabaseUrl}/rest/v1/identities?pin_hash=eq.${hash}&status=eq.ACTIVE&select=*`,
+      { headers }
+    );
+    if (!identityResponse.ok) {
+      console.error('[pin-login] Identity lookup failed:', identityResponse.status);
+      return json({ error: 'AUTH_BACKEND_UNAVAILABLE' }, 503);
+    }
+    const identities = await identityResponse.json();
 
-    if (Array.isArray(ident) && ident.length > 0) {
-      const identity = ident[0];
-      const emp = await fetch(
-        `${SUPABASE_URL}/rest/v1/employees?identity_id=eq.${identity.id}&status=eq.ACTIVE&select=*`,
+    if (Array.isArray(identities) && identities.length > 0) {
+      const identity = identities[0];
+      const employeeResponse = await fetch(
+        `${supabaseUrl}/rest/v1/employees?identity_id=eq.${encodeURIComponent(identity.id)}&status=eq.ACTIVE&select=*`,
         { headers }
-      ).then(r => r.json()).catch(() => []);
-      const employee = Array.isArray(emp) ? emp[0] : null;
+      );
+      if (!employeeResponse.ok) {
+        console.error('[pin-login] Employee lookup failed:', employeeResponse.status);
+        return json({ error: 'AUTH_BACKEND_UNAVAILABLE' }, 503);
+      }
+      const employees = await employeeResponse.json();
+      const employee = Array.isArray(employees) ? employees[0] : null;
 
       if (employee) {
         claims = {
@@ -148,23 +181,27 @@ Deno.serve(async (req: Request) => {
           workspace: employee.workspace_default || 'waiter'
         };
       } else if ((identity.tenant_id || '') === 'system') {
-        // Seeded superadmin identity has no employee row.
-        claims = { sub: identity.id, tenant_id: 'system', role_id: 'role-superadmin', workspace: 'superadmin' };
+        claims = {
+          sub: identity.id,
+          tenant_id: 'system',
+          role_id: 'role-superadmin',
+          workspace: 'superadmin'
+        };
       }
     }
   }
 
-  if (!claims) {
-    return new Response(JSON.stringify({ error: 'INVALID_PIN' }), { status: 401, headers: { ...cors(), 'Content-Type': 'application/json' } });
-  }
+  if (!claims) return json({ error: 'INVALID_PIN' }, 401);
 
   const token = await signJwt(
     { ...claims, role: 'authenticated', aud: 'authenticated', iss: 'supabase', iat: now, exp: now + JWT_TTL_SECONDS },
-    JWT_SECRET
+    jwtSecret
   );
 
-  return new Response(JSON.stringify({ token, claims, deviceId, expiresAt: new Date((now + JWT_TTL_SECONDS) * 1000).toISOString() }), {
-    status: 200,
-    headers: { ...cors(), 'Content-Type': 'application/json' }
+  return json({
+    token,
+    claims,
+    deviceId,
+    expiresAt: new Date((now + JWT_TTL_SECONDS) * 1000).toISOString()
   });
 });

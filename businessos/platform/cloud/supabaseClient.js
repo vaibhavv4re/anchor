@@ -128,6 +128,12 @@ export class SupabaseClient {
       
       const data = await resp.json();
       if (Array.isArray(data) && data.length === 0) {
+        // An UPDATE that matches no identity must never fall through to INSERT.
+        // In particular, identity credentials are security-sensitive and are
+        // mutated only by the staff-pin-reset Edge Function.
+        if (tableName === 'identities') {
+          return { success: false, error: 'No matching identity row was updated.' };
+        }
         if (tableName === 'inventory' && !patch.itemCode && !patch.item_code && !patch.itemName && !patch.item_name) {
           return { success: true, data: patch };
         }
