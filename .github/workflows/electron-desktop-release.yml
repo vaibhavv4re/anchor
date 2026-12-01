@@ -19,7 +19,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Set package version from release tag
         shell: pwsh
         run: |
@@ -43,9 +43,9 @@ jobs:
           $urlMatch = [regex]::Match($metadata, '(?m)^\s*-\s*url:\s*(.+?)\s*$')
           $pathMatch = [regex]::Match($metadata, '(?m)^path:\s*(.+?)\s*$')
           $sizeMatch = [regex]::Match($metadata, '(?m)^size:\s*(\d+)\s*$')
-          $shaMatch = [regex]::Match($metadata, '(?m)^sha512:\s*[''"]?([^''"\r\n]+)')
-          if (-not $urlMatch.Success -or -not $pathMatch.Success -or -not $sizeMatch.Success -or -not $shaMatch.Success) {
-            throw 'latest.yml is missing the expected url, path, size, or sha512 metadata'
+          $shaMatches = [regex]::Matches($metadata, '(?m)^\s*sha512:\s*[''"]?([^''"\r\n]+)')
+          if (-not $urlMatch.Success -or -not $pathMatch.Success -or -not $sizeMatch.Success -or $shaMatches.Count -lt 2) {
+            throw "latest.yml is missing expected fields. url=$($urlMatch.Success), path=$($pathMatch.Success), size=$($sizeMatch.Success), sha512Count=$($shaMatches.Count)"
           }
 
           $metadataName = [System.IO.Path]::GetFileName($pathMatch.Groups[1].Value.Trim())
@@ -76,6 +76,14 @@ jobs:
             throw "Installer size does not match latest.yml: actual=$($installer.Length), metadata=$($sizeMatch.Groups[1].Value)"
           }
 
+          # The first sha512 entry belongs to files[]; the second is the
+          # top-level artifact hash consumed by electron-updater.
+          $expectedSha512 = $shaMatches[0].Groups[1].Value.Trim()
+          $topLevelSha512 = $shaMatches[$shaMatches.Count - 1].Groups[1].Value.Trim()
+          if ($expectedSha512 -ne $topLevelSha512) {
+            throw 'The files[] SHA-512 and top-level SHA-512 values do not match'
+          }
+
           $sha512 = [System.Security.Cryptography.SHA512]::Create()
           $stream = [System.IO.File]::OpenRead($installer.FullName)
           try {
@@ -85,7 +93,7 @@ jobs:
             $stream.Dispose()
             $sha512.Dispose()
           }
-          if ($actualSha512 -ne $shaMatch.Groups[1].Value.Trim()) {
+          if ($actualSha512 -ne $topLevelSha512) {
             throw 'Installer SHA-512 does not match latest.yml'
           }
 
