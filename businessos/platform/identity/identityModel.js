@@ -1,3 +1,5 @@
+import { runtimeConfig } from '../cloud/runtimeConfig.js';
+
 /**
  * BusinessOS Platform - Decoupled Identity Model & Helper Utilities
  * Manages security credentials, SHA-256 PIN hashing, and identity lookup.
@@ -98,19 +100,67 @@ export class IdentityModel {
     return newIdentity;
   }
 
+  _getDataGateway() {
+    if (this.dataGateway) return this.dataGateway;
+    if (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway) {
+      return window.__APP__.platform.dataGateway;
+    }
+    return null;
+  }
+
   /**
    * Reset PIN for an existing identity.
+   *
+   * The database column is pin_hash. Require a confirmed cloud write when
+   * server authentication is enabled; an optimistic local/offline update must
+   * never be reported as a successful credential reset.
    */
   async resetPin(identityId, newPin) {
-    const pinHash = await hashPin(newPin);
-    if (this.dataGateway && typeof this.dataGateway.update === 'function') {
-      this.dataGateway.update('identities', identityId, { pinHash });
-    } else {
-      const store = this.offlineStore || (typeof offlineStore !== 'undefined' ? offlineStore : null);
-      const identities = store ? store.getCollection('identities') || [] : [];
-      const updated = identities.map(id => id.id === identityId ? { ...id, pinHash } : id);
-      if (store) store.setCollection('identities', updated);
+    const cleanPin = String(newPin || '').trim();
+    if (!identityId) throw new Error('This staff account has no linked identity record.');
+    if (!/^\d{6}$/.test(cleanPin)) throw new Error('PIN must be exactly six digits.');
+
+    // Credential mutations go through the trusted Edge Function. The browser
+    // must never PATCH identities directly or hold a service-role credential.
+    // The platform normally restores this during bootstrap. Re-hydrate here
+    // as a defensive boundary as well: the UI and capability modules can be
+    // initialized independently, and a fresh module instance must not mistake
+    // a persisted, valid login for an expired session.
+    const accessToken = runtimeConfig.getAccessToken() || runtimeConfig.hydrateAccessToken();
+    if (!accessToken) {
+      throw new Error('No authenticated server session is available. Sign out, sign in with your staff PIN, and retry. If this persists, this app build is not receiving the server login token.');
     }
+
+    const response = await fetch(`${runtimeConfig.getFunctionsUrl()}/staff-pin-reset`, {
+      method: 'POST',
+      headers: {
+        apikey: runtimeConfig.getAnonKey(),
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ identityId, newPin: cleanPin })
+    });
+
+    let payload = {};
+    try { payload = await response.json(); } catch (_) { /* handled below */ }
+    if (!response.ok || !payload.success) {
+      const messages = {
+        401: 'Your session is invalid or expired. Sign in again and retry.',
+        403: payload.message || 'You do not have permission to reset this staff PIN.',
+        404: 'The staff identity could not be found or is inactive.',
+        429: 'Too many PIN reset attempts. Please wait a minute and retry.'
+      };
+      throw new Error(payload.message || messages[response.status] || 'PIN reset failed. The existing PIN has not been changed.');
+    }
+
+    // Update the local mirror only after the server confirms the write. Never
+    // cache or return the plaintext PIN.
+    const gateway = this._getDataGateway();
+    if (gateway?.localAdapter && typeof gateway.localAdapter.update === 'function') {
+      const pinHash = await hashPin(cleanPin);
+      gateway.localAdapter.update('identities', identityId, { pin_hash: pinHash, pinHash });
+    }
+    return { success: true };
   }
 
   /**
