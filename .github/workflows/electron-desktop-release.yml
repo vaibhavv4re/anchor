@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  attestations: write
+  id-token: write
 
 jobs:
   publish-windows-release:
@@ -24,10 +26,37 @@ jobs:
           $version = $env:GITHUB_REF_NAME -replace '^desktop-v', ''
           npm version $version --no-git-tag-version
       - name: Install dependencies
-        run: npm install
+        run: npm ci
       - name: Verify source modules
         run: npm run check
       - name: Build and publish draft Windows release
         run: npm run desktop:publish:win
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem release -Filter '*.exe' | Select-Object -First 1
+          if (-not $installer) { throw 'Windows installer was not produced' }
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($installer.Name)" | Set-Content -Encoding ascii "$($installer.FullName).sha256"
+      - name: Attest installer build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'release/*.exe'
+      - name: Attach checksum to draft release
+        shell: pwsh
+        run: gh release upload $env:GITHUB_REF_NAME release/*.sha256 --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload installer and checksum as workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Anchor-Desktop-Windows-x64-Release
+          path: |
+            release/*.exe
+            release/*.sha256
+          if-no-files-found: error
+          retention-days: 30
