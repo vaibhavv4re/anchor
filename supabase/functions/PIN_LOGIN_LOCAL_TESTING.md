@@ -26,7 +26,27 @@ supabase functions serve pin-login --env-file supabase/functions/.env.local
 
 The function is available at `http://127.0.0.1:54321/functions/v1/pin-login`.
 
-## 4. Point the local app at local Supabase
+## 4. Test authenticated staff PIN reset
+
+In a second terminal, serve the reset function with the same local secrets:
+
+```powershell
+supabase functions serve staff-pin-reset --env-file supabase/functions/.env.local
+```
+
+The app sends the signed-in session JWT in `Authorization`. The function verifies the JWT, re-checks that the caller is still active, enforces tenant isolation and role hierarchy, hashes the PIN server-side, and updates only the matching `identities.pin_hash` row using the server-only service-role credential.
+
+Test with a Manager account:
+- Reset a PIN for an active non-management employee in the same tenant (allowed).
+- Try resetting another Manager, Admin, Owner, or Superadmin (denied).
+- Try resetting an identity from another tenant (denied).
+- Try with an expired, missing, or invalid session (denied).
+- Confirm the old PIN no longer logs in and the new PIN does.
+- Confirm no plaintext PIN is stored in either database table or local cache.
+
+Do not grant `anon` UPDATE privileges on `public.identities`. The browser must not write credential hashes directly.
+
+## 5. Point the local app at local Supabase
 
 In the local, uncommitted `restaurantos/frontend/config/runtime-env.js`, set the local Supabase URL and local anon key, and set:
 
@@ -36,7 +56,7 @@ AUTH_MODE: "server"
 
 Preserve any other local edits. Do not commit local credentials.
 
-## 5. Test both clients
+## 6. Test both clients
 
 In separate terminals, run:
 
