@@ -45,7 +45,7 @@ test('receipt formatter prints supplied customer and hotel copy lines', () => {
     ]
   }, 80);
   const output = data.toString('utf8');
-  assert.match(output, /ANCHOR BISTRO\\nCUSTOMER COPY\\nInvoice: INV-101/);
+  assert.match(output, /ANCHOR BISTRO\nCUSTOMER COPY\nInvoice: INV-101/);
   assert.match(output, /2 x Paneer Tikka/);
   assert.match(output, /GRAND TOTAL: Rs 850.00/);
 });
