@@ -40,6 +40,8 @@ jobs:
           node-version: '20'
       - name: Install dependencies
         run: npm install
+      - name: Run desktop printer transport tests
+        run: npm run test:desktop-printer
       - name: Verify source modules
         run: npm run check
       - name: Build Windows installer
