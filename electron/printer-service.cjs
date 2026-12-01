@@ -72,7 +72,11 @@ function buildEscPosTicket(ticket, paperWidth = 80) {
   const cols = paperWidth === 58 ? 32 : 48;
   const lines = [];
   const push = (value = '') => lines.push(cleanText(value, cols));
-  push(ticket.title || 'ANCHOR');
+  if (Array.isArray(ticket.contentLines)) {
+    if (ticket.contentLines.length > 400) throw new Error('Receipt contains too many lines');
+    for (const line of ticket.contentLines) push(line);
+  } else {
+    push(ticket.title || 'ANCHOR');
   push(ticket.orderNumber || 'ORDER');
   if (ticket.table) push('Table: ' + cleanText(ticket.table, 32));
   push('-'.repeat(cols));
@@ -85,6 +89,7 @@ function buildEscPosTicket(ticket, paperWidth = 80) {
   push('-'.repeat(cols));
   if (ticket.total !== undefined && ticket.total !== null) push('TOTAL: ' + cleanText(ticket.total, 24));
   if (ticket.footer) push(ticket.footer);
+  }
   const text = lines.join('\n') + '\n\n';
   return Buffer.concat([Buffer.from([0x1b, 0x40, 0x1b, 0x61, 0x00]), Buffer.from(text, 'utf8'), Buffer.from([0x1b, 0x64, 0x04, 0x1d, 0x56, 0x00])]);
 }
