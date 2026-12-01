@@ -150,13 +150,30 @@ export class UserManagementView {
     }
 
     this.container.querySelectorAll('.btn-reset-pin').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const empId = btn.dataset.empId;
-        const newPin = prompt('Enter New 6-Digit PIN for Employee:', '123456');
-        if (newPin && newPin.length === 6) {
-          identityModel.resetPin(btn.dataset.idId || empId, newPin);
-          alert(`✅ PIN reset successfully to ${newPin}`);
+        const identityId = btn.dataset.idId;
+        const newPin = prompt('Enter New 6-Digit PIN for Employee:');
+        if (newPin === null || newPin === '') return;
+        if (!/^\\d{6}$/.test(newPin.trim())) {
+          alert('PIN must be exactly six digits.');
+          return;
+        }
+        if (!identityId) {
+          alert('This staff account has no linked identity. Please repair the staff identity link before resetting its PIN.');
+          return;
+        }
+
+        btn.disabled = true;
+        try {
+          await identityModel.resetPin(identityId, newPin.trim());
+          alert('PIN updated successfully. The new PIN is now saved to the server.');
           this.updateContent();
+        } catch (error) {
+          console.error('[UserManagementView] PIN reset failed:', error);
+          alert(error.message || 'PIN reset failed. The existing PIN has not been changed.');
+        } finally {
+          btn.disabled = false;
         }
       });
     });
