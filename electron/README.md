@@ -4,7 +4,7 @@ Additive Windows desktop wrapper around the shared Anchor RestaurantOS static ES
 
 ## Development
 ```bash
-npm install
+npm ci
 npm run desktop:dev
 ```
 
@@ -15,16 +15,43 @@ npm run desktop:build:win
 ```
 The NSIS installer is written to `release/`.
 
+## Installer trust and verification
+
+The CI workflows now generate a SHA-256 checksum for each Windows installer and create a GitHub build-provenance attestation tied to the source revision and GitHub Actions workflow. The checksum detects file changes; the attestation helps verify where the artifact was built. Neither is an antivirus verdict, a code signature, or a guarantee that Chrome Safe Browsing will permit the download.
+
+Verify a downloaded installer against its accompanying `.sha256` file in PowerShell:
+
+```powershell
+$line = Get-Content .\Anchor-RestaurantOS-Setup-*.exe.sha256
+$expected = ($line -split '\s+')[0].ToLower()
+$actual = (Get-FileHash .\Anchor-RestaurantOS-Setup-*.exe -Algorithm SHA256).Hash.ToLower()
+if ($actual -ne $expected) { throw "Installer checksum mismatch — do not run it" }
+"Checksum matches: $actual"
+```
+
+GitHub Actions build provenance is published with the workflow run and can be inspected from the repository's attestations/security interface. Always confirm the repository, source branch/tag, workflow, and commit are the expected Anchor values before trusting an artifact.
+
+### Optional Authenticode signing
+
+The workflows accept two repository Actions secrets:
+- `WINDOWS_CSC_LINK`: secure link or base64-encoded PFX signing certificate supported by electron-builder.
+- `WINDOWS_CSC_KEY_PASSWORD`: PFX password.
+
+These secrets are not present by default. A maintainer must obtain a legitimate code-signing certificate or configure a trusted cloud signing provider, validate its identity, and add credentials through GitHub repository Settings → Secrets and variables → Actions. Never commit a PFX, private key, or password to the repository. When configured, electron-builder uses the certificate to sign the Windows app and installer. Signing identifies the publisher and protects integrity, but does not guarantee an immediate clean Chrome Safe Browsing or Microsoft SmartScreen reputation.
+
+Until a real signing identity is configured, builds remain unsigned. Do not tell users to bypass a Chrome "This file is dangerous" verdict.
+
 ## Desktop update channel
+
 Packaged Windows builds use `electron-updater` and GitHub Releases for update metadata and installer distribution.
 
 1. A maintainer creates and pushes a version tag in the form `desktop-vX.Y.Z`.
 2. The desktop release workflow builds the Windows installer and publishes a **draft** GitHub Release.
-3. A maintainer reviews the draft release and its installer/update metadata, then publishes it.
+3. A maintainer reviews the draft release, installer checksum, build provenance and update metadata, then publishes it.
 4. Installed Windows apps check for updates after startup, download available updates in the background, and prompt the operator to restart and install.
 5. Choosing Later leaves the current app running. Updates are not installed automatically on ordinary app exit.
 
-The workflow requires the repository's default `GITHUB_TOKEN` to have Contents: write permission. Do not publish a desktop release until its build has passed and the release has been reviewed. Windows code signing is not configured yet; add signing before broad production rollout to reduce SmartScreen warnings and strengthen update trust.
+The workflow requires the repository's default `GITHUB_TOKEN` to have Contents: write permission. Do not publish a desktop release until its build has passed and the release has been reviewed.
 
 ## Proof-of-concept scope
 - Loads the existing local `index.html` and its ES-module graph.
