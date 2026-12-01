@@ -61,7 +61,7 @@ async function sha256Hex(value: string): Promise<string> {
 function b64url(bytes: Uint8Array): string {
   let s = '';
   for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 async function signJwt(claims: Record<string, unknown>, secret: string): Promise<string> {
@@ -91,7 +91,7 @@ Deno.serve(async (req: Request) => {
     console.error('[pin-login] Required authentication configuration is missing.');
     return json({ error: 'AUTH_CONFIG_MISSING' }, 500);
   }
-  if (!/^\\d{6}$/.test(superadminPin) || !/^\\d{6}$/.test(tenantAdminPin) || superadminPin === tenantAdminPin) {
+  if (!/^\d{6}$/.test(superadminPin) || !/^\d{6}$/.test(tenantAdminPin) || superadminPin === tenantAdminPin) {
     console.error('[pin-login] Privileged PIN configuration is invalid.');
     return json({ error: 'AUTH_CONFIG_INVALID' }, 500);
   }
@@ -109,7 +109,7 @@ Deno.serve(async (req: Request) => {
     return json({ error: 'INVALID_PIN' }, 401);
   }
 
-  if (!/^\\d{6}$/.test(pin)) return json({ error: 'INVALID_PIN' }, 401);
+  if (!/^\d{6}$/.test(pin)) return json({ error: 'INVALID_PIN' }, 401);
 
   const headers = {
     apikey: serviceKey,
