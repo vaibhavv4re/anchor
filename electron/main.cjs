@@ -1,9 +1,11 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const APP_ENTRY = path.join(__dirname, '..', 'index.html');
 let mainWindow;
+let updatePromptOpen = false;
 
 function isTrustedAppFrame(frame) {
   try {
@@ -48,6 +50,68 @@ function registerIpc() {
   });
 }
 
+function configureAutoUpdates() {
+  // Updates are intentionally limited to packaged Windows builds. Development
+  // builds and the hosted web application never contact the desktop updater.
+  if (!app.isPackaged || process.platform !== 'win32') return;
+
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = false;
+  autoUpdater.allowDowngrade = false;
+
+  autoUpdater.on('checking-for-update', () => {
+    console.info('[Anchor updater] Checking for desktop updates');
+  });
+
+  autoUpdater.on('update-available', (info) => {
+    console.info('[Anchor updater] Update available:', info.version);
+  });
+
+  autoUpdater.on('update-not-available', (info) => {
+    console.info('[Anchor updater] Desktop app is current:', info.version);
+  });
+
+  autoUpdater.on('download-progress', (progress) => {
+    console.info('[Anchor updater] Download progress:', Math.round(progress.percent), '%');
+  });
+
+  autoUpdater.on('update-downloaded', async (info) => {
+    if (updatePromptOpen || !mainWindow || mainWindow.isDestroyed()) return;
+    updatePromptOpen = true;
+
+    try {
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Anchor update ready',
+        message: `Anchor RestaurantOS ${info.version} has been downloaded.`,
+        detail: 'Install the update and restart now? You can choose Later and continue working.',
+        buttons: ['Restart and install', 'Later'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true
+      });
+
+      if (choice.response === 0) {
+        autoUpdater.quitAndInstall(false, true);
+      }
+    } finally {
+      updatePromptOpen = false;
+    }
+  });
+
+  autoUpdater.on('error', (error) => {
+    // Update failures must never prevent the POS from opening or operating.
+    console.error('[Anchor updater] Update check/download failed:', error);
+  });
+
+  // Do not block startup or the POS UI while checking for an update.
+  setTimeout(() => {
+    if (!app.isQuitting) autoUpdater.checkForUpdates().catch((error) => {
+      console.error('[Anchor updater] Could not check for updates:', error);
+    });
+  }, 8000);
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440, height: 960, minWidth: 1024, minHeight: 700,
@@ -71,6 +135,7 @@ app.whenReady().then(() => {
   app.setAppUserModelId('com.anchor.restaurantos');
   registerIpc();
   createWindow();
+  configureAutoUpdates();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
