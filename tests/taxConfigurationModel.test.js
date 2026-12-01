@@ -94,7 +94,7 @@ test('saved partial tax mappings retain built-in Anchor category mappings', () =
   }
 });
 
-test('mixed food, mocktail and liquor bill separates fiscal sections and excludes liquor from service charge', () => {
+test('mixed food, mocktail and liquor bill separates fiscal sections and applies service charge to the entire bill', () => {
   const config = model.getDefaultConfiguration('tenant-test');
   const result = model.computeBillTax({
     config,
@@ -109,12 +109,16 @@ test('mixed food, mocktail and liquor bill separates fiscal sections and exclude
   assert.equal(result.fiscalSections.find(section => section.section === 'FOOD').subtotal, 200);
   assert.equal(result.fiscalSections.find(section => section.section === 'BAR').subtotal, 100);
   assert.equal(result.fiscalSections.find(section => section.section === 'BAR').vatAmount, 10);
-  assert.equal(result.serviceChargeAmount, 10);
+  assert.equal(result.serviceChargeAmount, 15);
+  assert.equal(result.charges.length, 1);
+  assert.equal(result.charges[0].amount, 15);
+  assert.equal(result.fiscalSections.find(section => section.section === 'FOOD').serviceChargeAmount, 0);
+  assert.equal(result.fiscalSections.find(section => section.section === 'BAR').serviceChargeAmount, 0);
   assert.equal(result.lineTaxes[2].taxCategoryCode, 'ALCOHOL_SPIRITS');
   assert.equal(result.lineTaxes[2].taxType, 'LIQUOR_VAT');
 });
 
-test('liquor VAT rule excludes a custom category from service charge even without ALCOHOL code prefix', () => {
+test('custom liquor VAT categories are included in the bill-level service charge', () => {
   const config = model.getDefaultConfiguration('tenant-test');
   config.taxCategories.push({
     code: 'CUSTOM_SPIRIT',
@@ -135,5 +139,7 @@ test('liquor VAT rule excludes a custom category from service charge even withou
   const bar = result.fiscalSections.find(section => section.section === 'BAR');
   assert.equal(bar.subtotal, 100);
   assert.equal(bar.serviceChargeAmount, 0);
-  assert.equal(result.serviceChargeAmount, 5);
+  assert.equal(result.serviceChargeAmount, 10);
+  assert.equal(result.charges.length, 1);
+  assert.equal(result.charges[0].amount, 10);
 });
