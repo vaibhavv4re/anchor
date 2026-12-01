@@ -943,7 +943,13 @@ export class CashierWorkspaceView {
           })
         });
         const mount = this.container.querySelector('#cashier-modal-mount');
-        if (mount) mount.appendChild(modal.render());
+        if (mount) {
+          mount.appendChild(modal.render());
+          // The cashier's Print action submits both Counter copies immediately;
+          // the modal remains available as a preview/status surface.
+          const printAction = modal.modalEl.querySelector('#btn-do-browser-print');
+          if (printAction) printAction.click();
+        }
       });
     });
 
