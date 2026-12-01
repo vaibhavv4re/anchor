@@ -120,7 +120,7 @@ export class TaxConfigurationModel {
       serviceCharge: {
         enabled: true,
         rate: 5.0,
-        calculationBasis: 'ELIGIBLE_FOOD_BEVERAGE',
+        calculationBasis: 'ENTIRE_BILL',
         isGstApplicableOnServiceCharge: true,
         accountCode: '2150'
       },
@@ -495,7 +495,7 @@ export class TaxConfigurationModel {
   /**
    * The single authoritative bill tax engine. Computes tax PER LINE (so food
    * and liquor can carry different rules), aggregates CGST/SGST/IGST/VAT, then
-   * applies the service charge on the eligible (non-alcohol) base. Returns a
+   * applies the service charge to the discounted value of all bill items. Returns a
    * shape that fills the existing revision/invoice fields (taxLines, charges,
    * cgstAmount, sgstAmount, grandTotal, ...) so every downstream consumer keeps
    * working unchanged. `isIntraState` defaults true (in-state restaurant dining).
@@ -558,10 +558,9 @@ export class TaxConfigurationModel {
       igstAmount = Math.round((igstAmount + tax.igstAmount) * 100) / 100;
       vatAmount = Math.round((vatAmount + tax.vatAmount) * 100) / 100;
 
-      // Use the resolved fiscal rule as the authority. A custom tax category
-      // mapped to LIQUOR_VAT must receive the same service-charge exclusion.
-      const isAlcohol = (rule && rule.taxType === 'LIQUOR_VAT') || String(categoryCode).indexOf('ALCOHOL') === 0;
-      if (!isAlcohol) serviceChargeEligibleBase = Math.round((serviceChargeEligibleBase + lineTaxable) * 100) / 100;
+      // Service charge is a bill-level charge: include every discounted line,
+      // including liquor, regardless of its FOOD/BAR tax classification.
+      serviceChargeEligibleBase = Math.round((serviceChargeEligibleBase + lineTaxable) * 100) / 100;
 
       const secKey = this._sectionForLine(categoryCode, rule);
       const sec = sections[secKey];
@@ -598,7 +597,7 @@ export class TaxConfigurationModel {
       lineTaxes.push({ itemCode: it.itemCode || it.itemId, name: it.name, taxCategoryCode: categoryCode, taxRuleCode: rule ? rule.code : 'TAX-EXEMPT', taxableAmount: lineTaxable, ...tax });
     }
 
-    // Service charge on the eligible (food + non-alcohol beverage) base only.
+    // Service charge on the entire discounted bill value (FOOD + BAR).
     const sc = cfg.serviceCharge || { enabled: false, rate: 0 };
     const scEnabled = sc.enabled !== false;
     const scRate = parseFloat(sc.rate) || 0;
@@ -613,14 +612,10 @@ export class TaxConfigurationModel {
       cgstAmount = Math.round((cgstAmount + t.cgstAmount) * 100) / 100;
       sgstAmount = Math.round((sgstAmount + t.sgstAmount) * 100) / 100;
       igstAmount = Math.round((igstAmount + t.igstAmount) * 100) / 100;
-      sections.FOOD.cgstAmount = Math.round((sections.FOOD.cgstAmount + t.cgstAmount) * 100) / 100;
-      sections.FOOD.sgstAmount = Math.round((sections.FOOD.sgstAmount + t.sgstAmount) * 100) / 100;
-      sections.FOOD.igstAmount = Math.round((sections.FOOD.igstAmount + t.igstAmount) * 100) / 100;
-      sections.FOOD.totalTax = Math.round((sections.FOOD.totalTax + t.totalTax) * 100) / 100;
+
     }
-    // Service charge is levied on the food/beverage (non-alcohol) base only, so
-    // it (and its GST) always belongs to the FOOD section.
-    if (serviceChargeAmount > 0) sections.FOOD.serviceChargeAmount = serviceChargeAmount;
+    // Service charge is a single bill-level charge, not a FOOD or BAR section item.
+    // It is returned once in `charges` and included once in `grandTotal`.
 
     // Use the actual configured rates from tax rules, not effective/blended %
     const taxLines = [];
