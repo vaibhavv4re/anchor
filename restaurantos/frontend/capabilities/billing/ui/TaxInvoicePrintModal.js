@@ -295,13 +295,13 @@ export class TaxInvoicePrintModal {
     const m = this._readModel();
     const label = ticketType === 'HOTEL_COPY' ? 'HOTEL COPY' : 'CUSTOMER COPY';
     const lines = [
-      m.restaurantName,
+      { text: m.restaurantName, align: 'center' },
       m.address,
       'TEL: ' + m.phone,
       'GSTIN: ' + m.gstin,
       'FSSAI: ' + m.fssai,
       '================================',
-      label,
+      { text: label, align: 'center' },
       this.provisional ? 'PROVISIONAL SETTLEMENT' : 'TAX INVOICE',
       'Invoice: ' + m.invoiceNo,
       m.barInvoiceNo ? 'Bar Invoice: ' + m.barInvoiceNo : '',
@@ -344,8 +344,8 @@ export class TaxInvoicePrintModal {
     }
     if (!(m.charges || []).length && m.serviceCharge > 0) lines.push('Service charge: ' + this._money(m.serviceCharge));
     lines.push('================================');
-    lines.push('GRAND TOTAL');
-    lines.push(this._money(m.grandTotal));
+    lines.push({ text: 'GRAND TOTAL', align: 'center' });
+    lines.push({ text: this._money(m.grandTotal), align: 'center' });
     lines.push('Status: ' + (this.provisional ? 'AWAITING APPROVAL' : (m.isPaid ? 'PAID / SETTLED' : 'UNPAID')));
     lines.push('--------------------------------');
     lines.push('Thank you for dining with us!');
