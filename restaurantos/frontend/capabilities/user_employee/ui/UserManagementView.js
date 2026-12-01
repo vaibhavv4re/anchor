@@ -151,15 +151,79 @@ export class UserManagementView {
 
     this.container.querySelectorAll('.btn-reset-pin').forEach(btn => {
       btn.addEventListener('click', () => {
-        const empId = btn.dataset.empId;
-        const newPin = prompt('Enter New 6-Digit PIN for Employee:', '123456');
-        if (newPin && newPin.length === 6) {
-          identityModel.resetPin(btn.dataset.idId || empId, newPin);
-          alert(`✅ PIN reset successfully to ${newPin}`);
-          this.updateContent();
+        const identityId = btn.dataset.idId;
+        if (!identityId) {
+          alert('This staff account has no linked identity. Please repair the staff identity link before resetting its PIN.');
+          return;
         }
+
+        const mount = this.container.querySelector('#onboard-modal-mount');
+        if (!mount) {
+          alert('Unable to open the PIN reset dialog. Please refresh and try again.');
+          return;
+        }
+
+        const modal = document.createElement('div');
+        modal.className = 'modal-backdrop animate-fade-in';
+        modal.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;z-index:10000;padding:16px;';
+        modal.innerHTML = `
+          <div class="card" style="width:100%;max-width:420px;background:var(--bg-surface-1);padding:24px;border-radius:12px;">
+            <h3 style="margin:0 0 8px;">Reset Staff PIN</h3>
+            <p style="color:var(--text-muted);font-size:0.85rem;margin:0 0 16px;">Enter and confirm a new six-digit PIN. The PIN is saved securely as a hash.</p>
+            <form id="form-reset-staff-pin" style="display:flex;flex-direction:column;gap:12px;">
+              <label style="font-size:0.85rem;">New PIN
+                <input id="reset-staff-pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" pattern="[0-9]{6}" required style="display:block;width:100%;margin-top:6px;padding:10px;border-radius:6px;background:var(--bg-surface-2);border:1px solid var(--border-subtle);color:var(--text-primary);font-family:monospace;">
+              </label>
+              <label style="font-size:0.85rem;">Confirm new PIN
+                <input id="confirm-reset-staff-pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" pattern="[0-9]{6}" required style="display:block;width:100%;margin-top:6px;padding:10px;border-radius:6px;background:var(--bg-surface-2);border:1px solid var(--border-subtle);color:var(--text-primary);font-family:monospace;">
+              </label>
+              <div id="reset-staff-pin-error" role="alert" style="min-height:18px;color:var(--status-danger);font-size:0.8rem;"></div>
+              <div style="display:flex;justify-content:flex-end;gap:10px;">
+                <button type="button" id="cancel-reset-staff-pin" class="btn-secondary">Cancel</button>
+                <button type="submit" id="submit-reset-staff-pin" class="btn-primary">Save PIN</button>
+              </div>
+            </form>
+          </div>
+        `;
+
+        mount.appendChild(modal);
+        const close = () => modal.remove();
+        modal.querySelector('#cancel-reset-staff-pin').addEventListener('click', close);
+        modal.addEventListener('click', event => { if (event.target === modal) close(); });
+
+        modal.querySelector('#form-reset-staff-pin').addEventListener('submit', async event => {
+          event.preventDefault();
+          const pin = modal.querySelector('#reset-staff-pin').value.trim();
+          const confirmPin = modal.querySelector('#confirm-reset-staff-pin').value.trim();
+          const errorEl = modal.querySelector('#reset-staff-pin-error');
+          const saveButton = modal.querySelector('#submit-reset-staff-pin');
+
+          if (!/^\d{6}$/.test(pin)) {
+            errorEl.textContent = 'PIN must contain exactly six digits.';
+            return;
+          }
+          if (pin !== confirmPin) {
+            errorEl.textContent = 'The PIN entries do not match.';
+            return;
+          }
+
+          saveButton.disabled = true;
+          saveButton.textContent = 'Saving…';
+          errorEl.textContent = '';
+          try {
+            await identityModel.resetPin(identityId, pin);
+            close();
+            alert('PIN updated successfully. The new PIN is saved to the server.');
+            this.updateContent();
+          } catch (error) {
+            console.error('[UserManagementView] PIN reset failed:', error);
+            errorEl.textContent = error.message || 'PIN reset failed. The existing PIN has not been changed.';
+            saveButton.disabled = false;
+            saveButton.textContent = 'Save PIN';
+          }
+        });
       });
-    });
+    });;
   }
 
   openOnboardModal() {
