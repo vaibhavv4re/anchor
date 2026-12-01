@@ -123,8 +123,7 @@ export class IdentityModel {
 
     if (gateway?.cloudAdapter && gateway.isOnline) {
       const result = await gateway.cloudAdapter.update('identities', identityId, {
-        pin_hash: pinHash,
-        pinHash
+        pin_hash: pinHash
       });
       if (!result) throw new Error('Cloud did not confirm the PIN update.');
 
