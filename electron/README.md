@@ -13,11 +13,11 @@ Run on Windows or in the Windows GitHub Actions workflow:
 ```bash
 npm run desktop:build:win
 ```
-The NSIS installer is written to `release/`.
+The NSIS installer is written to `release/`. The command explicitly disables automatic publishing; release creation is handled once by the tagged GitHub Actions workflow.
 
 ## Installer trust and verification
 
-The CI workflows now generate a SHA-256 checksum for each Windows installer and create a GitHub build-provenance attestation tied to the source revision and GitHub Actions workflow. The checksum detects file changes; the attestation helps verify where the artifact was built. Neither is an antivirus verdict, a code signature, or a guarantee that Chrome Safe Browsing will permit the download.
+The CI workflows generate a SHA-256 checksum for each Windows installer and create a GitHub build-provenance attestation tied to the source revision and GitHub Actions workflow. The checksum detects file changes; the attestation helps verify where the artifact was built. Neither is an antivirus verdict, a code signature, or a guarantee that Chrome Safe Browsing will permit the download.
 
 Verify a downloaded installer against its accompanying `.sha256` file in PowerShell:
 
@@ -45,13 +45,14 @@ Until a real signing identity is configured, builds remain unsigned. Do not tell
 
 Packaged Windows builds use `electron-updater` and GitHub Releases for update metadata and installer distribution.
 
-1. A maintainer creates and pushes a version tag in the form `desktop-vX.Y.Z`.
-2. The desktop release workflow builds the Windows installer and publishes a **draft** GitHub Release.
-3. A maintainer reviews the draft release, installer checksum, build provenance and update metadata, then publishes it.
-4. Installed Windows apps check for updates after startup, download available updates in the background, and prompt the operator to restart and install.
-5. Choosing Later leaves the current app running. Updates are not installed automatically on ordinary app exit.
+1. A maintainer creates and pushes a trigger tag in the form `desktop-vX.Y.Z`.
+2. The workflow sets the package version from that tag and builds the installer with publishing disabled, preventing electron-builder from creating partial or duplicate releases.
+3. The workflow validates that the installer, blockmap and `latest.yml` exist, generates a SHA-256 checksum, and creates exactly one draft GitHub Release named `vX.Y.Z` containing all four files.
+4. A maintainer reviews the draft release, installer checksum and build provenance, then publishes it.
+5. Installed Windows apps check for updates after startup, download available updates in the background, and prompt the operator to restart and install.
+6. Choosing Later leaves the current app running. Updates are not installed automatically on ordinary app exit.
 
-The workflow requires the repository's default `GITHUB_TOKEN` to have Contents: write permission. Do not publish a desktop release until its build has passed and the release has been reviewed.
+The release workflow requires the repository's default `GITHUB_TOKEN` to have Contents: write permission. Do not publish a desktop release until its build has passed and the release has been reviewed.
 
 ## Proof-of-concept scope
 - Loads the existing local `index.html` and its ES-module graph.
