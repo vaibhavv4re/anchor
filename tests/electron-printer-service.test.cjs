@@ -33,6 +33,23 @@ test('ticket formatter emits ESC/POS framing and actual newline characters', () 
 });
 
 
+test('receipt formatter prints supplied customer and hotel copy lines', () => {
+  const data = buildEscPosTicket({
+    ticketType: 'CUSTOMER_COPY',
+    contentLines: [
+      'ANCHOR BISTRO',
+      'CUSTOMER COPY',
+      'Invoice: INV-101',
+      '2 x Paneer Tikka',
+      'GRAND TOTAL: Rs 850.00'
+    ]
+  }, 80);
+  const output = data.toString('utf8');
+  assert.match(output, /ANCHOR BISTRO\\nCUSTOMER COPY\\nInvoice: INV-101/);
+  assert.match(output, /2 x Paneer Tikka/);
+  assert.match(output, /GRAND TOTAL: Rs 850.00/);
+});
+
 test('production ticket transport sends KOT payload to the configured kitchen endpoint', async () => {
   const server = net.createServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
