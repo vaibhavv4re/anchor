@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 
-// Sends realistic ESC/POS smoke-test tickets to the local Thermal Simulator
-// (or any trusted network ESC/POS printer). This is a test utility only;
-// it does not connect to or mutate Anchor production data.
+// Sends clearly labelled ESC/POS smoke-test tickets to virtual network printers.
+// This utility does not connect to or mutate Anchor production data.
 const net = require('node:net');
 
 const host = process.env.ANCHOR_PRINTER_HOST || process.argv[2] || '127.0.0.1';
@@ -29,31 +28,37 @@ const targets = [
 ];
 
 function escpos(lines) {
-  const chunks = [Buffer.from([0x1b, 0x40])]; // Initialize
-  chunks.push(Buffer.from([0x1b, 0x61, 0x01])); // Center
-  chunks.push(Buffer.from(lines[0] + '\n', 'utf8'));
-  chunks.push(Buffer.from([0x1b, 0x61, 0x00])); // Left
-  for (const line of lines.slice(1)) chunks.push(Buffer.from(line + '\n', 'utf8'));
-  chunks.push(Buffer.from('\n\n', 'ascii'));
-  chunks.push(Buffer.from([0x1d, 0x56, 0x00])); // Full cut
-  return Buffer.concat(chunks);
+  return Buffer.concat([
+    Buffer.from([0x1b, 0x40, 0x1b, 0x61, 0x01]),
+    Buffer.from(lines[0] + '\\n', 'utf8'),
+    Buffer.from([0x1b, 0x61, 0x00]),
+    ...lines.slice(1).map(line => Buffer.from(line + '\\n', 'utf8')),
+    Buffer.from('\\n\\n', 'ascii'),
+    Buffer.from([0x1d, 0x56, 0x00])
+  ]);
 }
 
 function send(target) {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection({ host, port: target.port });
+    let settled = false;
     const timeout = setTimeout(() => socket.destroy(new Error('Connection timed out')), 5000);
-    socket.once('connect', () => {
-      socket.end(escpos(target.ticket));
-    });
-    socket.once('close', () => {
-      clearTimeout(timeout);
-      console.log('PASS  ' + target.name + '  ' + host + ':' + target.port);
-      resolve();
-    });
-    socket.once('error', (error) => {
+    socket.once('connect', () => socket.end(escpos(target.ticket)));
+    socket.once('error', error => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timeout);
       reject(new Error(target.name + ' ' + host + ':' + target.port + ' - ' + error.message));
+    });
+    socket.once('close', hadError => {
+      clearTimeout(timeout);
+      if (settled) return;
+      settled = true;
+      if (hadError) reject(new Error(target.name + ' connection closed with an error'));
+      else {
+        console.log('PASS  ' + target.name + '  ' + host + ':' + target.port);
+        resolve();
+      }
     });
   });
 }
@@ -65,5 +70,5 @@ function send(target) {
     catch (error) { failed = true; console.error('FAIL  ' + error.message); }
   }
   if (failed) process.exitCode = 1;
-  else console.log('All virtual printer smoke tests submitted. Inspect the simulator preview for ticket layout.');
+  else console.log('All virtual printer tickets submitted. Inspect the simulator preview for layout.');
 })();
