@@ -1,0 +1,29 @@
+name: Anchor Desktop Windows Release
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish-windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - name: Install dependencies
+        run: npm install
+      - name: Verify source modules
+        run: npm run check
+      - name: Build and publish draft Windows release
+        run: npm run desktop:publish:win
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
