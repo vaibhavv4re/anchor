@@ -53,8 +53,8 @@ jobs:
         # client, and (c) leaves empty values so runtimeConfig uses its defaults.
         run: |
           env -u SUPABASE_URL -u SUPABASE_ANON_KEY -u AUTH_MODE -u WRITES_MODE node scratch/inject_runtime_env.js
-          if grep -q 'service_role' restaurantos/frontend/config/runtime-env.js; then
-            echo "ERROR: injector leaked a service_role key into runtime-env.js"; exit 1;
+          if ! grep -Eq '"SUPABASE_ANON_KEY":[[:space:]]*""' restaurantos/frontend/config/runtime-env.js; then
+            echo "ERROR: injector smoke test expected an empty SUPABASE_ANON_KEY when no env vars are set."; exit 1;
           fi
           echo "injector smoke test: clean."
 
