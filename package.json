@@ -13,11 +13,13 @@
     "test:staging": "node scratch/test-data-gateway.js",
     "test:uom": "node --test tests/inventoryPackagingService.test.js",
     "desktop:dev": "electron .",
-    "desktop:build:win": "electron-builder --win nsis --x64"
+    "desktop:build:win": "electron-builder --win nsis --x64",
+    "desktop:publish:win": "electron-builder --win nsis --x64 --publish always"
   },
   "devDependencies": {
     "electron": "^37.2.6",
-    "electron-builder": "^26.0.12"
+    "electron-builder": "^26.0.12",
+    "electron-updater": "^6.6.2"
   },
   "build": {
     "appId": "com.anchor.restaurantos",
@@ -52,6 +54,14 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "vaibhavv4re",
+        "repo": "anchor",
+        "releaseType": "draft"
+      }
+    ]
   }
 }
