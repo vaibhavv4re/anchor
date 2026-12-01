@@ -73,19 +73,30 @@ function registerIpc() {
 
   ipcMain.handle('anchor:printer:print-counter-copies', async (event, copies = []) => {
     assertTrustedSender(event);
-    if (!Array.isArray(copies) || copies.length !== 2) throw new Error('Counter printing requires exactly two bill copies');
-    const expected = ['CUSTOMER_COPY', 'HOTEL_COPY'];
+    if (!Array.isArray(copies) || copies.length < 1 || copies.length > 2) throw new Error('Counter printing accepts one retry copy or the customer/hotel pair');
+    const expected = copies.length === 2 ? ['CUSTOMER_COPY', 'HOTEL_COPY'] : ['CUSTOMER_COPY', 'HOTEL_COPY'];
     for (let i = 0; i < copies.length; i++) {
-      if (!copies[i] || typeof copies[i] !== 'object' || copies[i].ticketType !== expected[i] ||
+      if (!copies[i] || typeof copies[i] !== 'object' || !expected.includes(copies[i].ticketType) ||
+          (copies.length === 2 && copies[i].ticketType !== expected[i]) ||
           !Array.isArray(copies[i].contentLines) || copies[i].contentLines.length > 400) {
         throw new Error('Invalid counter bill copy payload');
       }
     }
     const results = [];
     for (const ticket of copies) {
-      results.push(await printNetworkTicket(printerConfig, 'counter', ticket));
+      try {
+        results.push(await printNetworkTicket(printerConfig, 'counter', ticket));
+      } catch (error) {
+        return {
+          accepted: false,
+          printedCopies: results.length,
+          failedCopy: ticket.ticketType,
+          error: error.message,
+          results
+        };
+      }
     }
-    return { accepted: true, copies: results.length, results };
+    return { accepted: true, printedCopies: results.length, results };
   });
 
   ipcMain.handle('anchor:print-current-page', async (event, options = {}) => {
