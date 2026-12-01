@@ -16,7 +16,7 @@ See [PRINTER_TEST_LAB.md](./PRINTER_TEST_LAB.md) for setup instructions. Start t
 npm run desktop:printer-smoke
 ```
 
-This submits clearly labelled Counter, Kitchen and Bar ESC/POS test tickets to ports 9100, 9101 and 9102. It tests the simulator endpoints only; it does not yet exercise Anchor's live order-printing pipeline.
+This submits clearly labelled Counter, Kitchen and Bar ESC/POS test tickets to ports 9100, 9101 and 9102. The Electron main process now also owns a validated, persisted station configuration and a network ESC/POS transport with test-print and ticket-print IPC methods. Live order routing and durable job handling are still separate follow-up work.
 
 ## Windows installer
 Run on Windows or in the Windows GitHub Actions workflow:
@@ -75,4 +75,6 @@ The release workflow requires the repository's default `GITHUB_TOKEN` to have Co
 - The Windows spooler path and the virtual network ESC/POS path are separate. The smoke-test script validates the virtual printer endpoints, not Anchor's live order-printing flow.
 - Silent printing currently prints the current rendered page; it is not yet a KOT/BOT/receipt template or routing implementation.
 - Printer discovery and print submission require validation on real Windows hardware. Electron's print callback confirms spooler submission, not physical paper output.
-- Station identity, secure per-station settings, network ESC/POS transport in the app, print templates, durable job handling, and production installer/update signing are not implemented yet.
+- A station configuration and network ESC/POS transport are implemented in the Electron main process. There is not yet an operator-facing configuration screen or automatic order-to-station routing.
+- Network writes are reported as accepted when Node completes the socket write; this is not proof that paper physically printed. Durable job persistence, retry/deduplication, paper-out status, and reconnect recovery are not implemented yet.
+- The Windows spooler transport remains available through the existing page-print API; unified station-to-Windows-printer ticket printing is a later step.
