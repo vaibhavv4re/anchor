@@ -206,12 +206,23 @@ Deno.serve(async (req: Request) => {
     targetEmployee.tenant_id !== claims.tenant_id
   )) return json({ error: 'FORBIDDEN' }, 403);
 
-  const privilegedTargetRoles = new Set(['role-manager', 'role-admin', 'role-owner', 'role-superadmin']);
-  if (actorRole === 'role-manager' && privilegedTargetRoles.has(targetEmployee.role_id)) {
-    return json({ error: 'FORBIDDEN', message: 'Managers can reset PINs only for non-management staff.' }, 403);
-  }
-  if (actorRole !== 'role-superadmin' && targetEmployee.role_id === 'role-superadmin') {
-    return json({ error: 'FORBIDDEN' }, 403);
+  // Enforce a strict role hierarchy: a caller may reset credentials only
+  // below their own privilege level. Equal-level peers and higher roles are
+  // protected from lateral privilege takeover.
+  const roleRank: Record<string, number> = {
+    'role-waiter': 0,
+    'role-cashier': 0,
+    'role-chef': 0,
+    'role-inventory-manager': 0,
+    'role-manager': 1,
+    'role-admin': 2,
+    'role-owner': 3,
+    'role-superadmin': 4
+  };
+  const actorRank = roleRank[actorRole] ?? -1;
+  const targetRank = roleRank[targetEmployee.role_id] ?? 0;
+  if (!isSuperadmin && targetRank >= actorRank) {
+    return json({ error: 'FORBIDDEN', message: 'You can reset PINs only for staff below your role level.' }, 403);
   }
 
   const pinHash = await sha256Hex(newPin);
