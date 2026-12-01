@@ -256,7 +256,7 @@ export class AuthEngine {
     } catch (e) {
       // Network / runtime failure reaching the Edge Function. The caller treats
       // this as unavailable and fails closed; never fall back to local PIN auth.
-      console.warn('[AuthEngine] Server auth unreachable, falling back to local:', e.message);
+      console.warn('[AuthEngine] Server auth unavailable; local authentication is disabled in server mode:', e.message);
       return { success: false, infraUnavailable: true, error: 'Sign-in service unreachable' };
     }
   }
