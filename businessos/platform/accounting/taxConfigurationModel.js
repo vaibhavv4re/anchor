@@ -149,7 +149,30 @@ export class TaxConfigurationModel {
           'BEVERAGES & BAR': 'RESTAURANT_BEVERAGE',
           'BEVERAGES': 'RESTAURANT_BEVERAGE',
           'BEVERAGE': 'RESTAURANT_BEVERAGE',
-          'BAR': 'RESTAURANT_BEVERAGE'
+          'BAR': 'RESTAURANT_BEVERAGE',
+          // Anchor's live menu categories. These are fiscal mappings, not
+          // POS routing/domain guesses; mocktails and packaged soft drinks
+          // remain non-alcoholic beverages.
+          'BLENDED SCOTCH & IRISH WHISKY': 'ALCOHOL_SPIRITS',
+          'BOURBON': 'ALCOHOL_SPIRITS',
+          'BREEZERS': 'ALCOHOL_SPIRITS',
+          'COCKTAILS': 'ALCOHOL_SPIRITS',
+          'GIN': 'ALCOHOL_SPIRITS',
+          'LIQUEUR': 'ALCOHOL_SPIRITS',
+          'MAHUA SPIRIT': 'ALCOHOL_SPIRITS',
+          'FENI': 'ALCOHOL_SPIRITS',
+          'LOCAL SPIRITS': 'ALCOHOL_SPIRITS',
+          'PREMIUM WHISKY': 'ALCOHOL_SPIRITS',
+          'SINGLE MALT': 'ALCOHOL_SPIRITS',
+          'TEQUILA': 'ALCOHOL_SPIRITS',
+          'VODKA': 'ALCOHOL_SPIRITS',
+          'WHISKY': 'ALCOHOL_SPIRITS',
+          'RUM': 'ALCOHOL_SPIRITS',
+          'MILD BEER': 'ALCOHOL_BEER',
+          'PREMIUM BEER': 'ALCOHOL_BEER',
+          'STRONG BEER': 'ALCOHOL_BEER',
+          'CRAFT BEER': 'ALCOHOL_BEER',
+          'HOUSE WINES': 'ALCOHOL_WINE'
         },
         itemOverrides: {},
         __default: 'RESTAURANT_FOOD'
@@ -188,7 +211,9 @@ export class TaxConfigurationModel {
       taxCategories: (Array.isArray(found.taxCategories) && found.taxCategories.length) ? found.taxCategories : d.taxCategories,
       taxRules: (Array.isArray(found.taxRules) && found.taxRules.length) ? found.taxRules : d.taxRules,
       itemTaxMappings: {
-        categoryDefaults: { ...(storedMappings.categoryDefaults || {}) },
+        // Preserve newly introduced built-in mappings when an older/partial
+        // tenant config is loaded, while allowing explicit tenant values to win.
+        categoryDefaults: { ...d.itemTaxMappings.categoryDefaults, ...(storedMappings.categoryDefaults || {}) },
         itemOverrides: { ...(storedMappings.itemOverrides || {}) },
         __default: storedMappings.__default || d.itemTaxMappings.__default
       }
@@ -380,27 +405,56 @@ export class TaxConfigurationModel {
    * Resolve the tax category code for a menu line from the config mapping:
    * per-item override > explicit liquor mark > per-category default > __default.
    */
-  resolveCategoryCodeForItem({ itemCode = null, category = null, isLiquor = false, fiscalClassification = null } = {}, config = null) {
+  resolveCategoryCodeForItem({ itemCode = null, category = null, taxCategoryCode = null, isLiquor = false, fiscalClassification = null } = {}, config = null) {
     const cfg = config || this.getTaxConfiguration();
     const mappings = cfg.itemTaxMappings || { categoryDefaults: {}, itemOverrides: {}, __default: 'RESTAURANT_FOOD' };
     const override = (itemCode && mappings.itemOverrides && mappings.itemOverrides[itemCode]) || null;
 
+    // Explicit item configuration always wins over classification/category rules.
     if (override && override.taxCategoryCode) return override.taxCategoryCode;
-    if (String(fiscalClassification || '').toUpperCase() === 'ALCOHOL' || isLiquor || (override && override.isLiquor)) {
+    if (taxCategoryCode && cfg.taxCategories.some(c => c.code === taxCategoryCode)) return taxCategoryCode;
+
+    const classification = String(fiscalClassification || '').trim().toUpperCase().replace(/[\\s-]+/g, '_');
+    const classificationCategories = {
+      ALCOHOL: 'ALCOHOL_SPIRITS',
+      LIQUOR: 'ALCOHOL_SPIRITS',
+      SPIRITS: 'ALCOHOL_SPIRITS',
+      BEER: 'ALCOHOL_BEER',
+      ALCOHOL_BEER: 'ALCOHOL_BEER',
+      WINE: 'ALCOHOL_WINE',
+      ALCOHOL_WINE: 'ALCOHOL_WINE',
+      ALCOHOL_SPIRITS: 'ALCOHOL_SPIRITS',
+      NON_ALCOHOLIC_BEVERAGE: 'RESTAURANT_BEVERAGE',
+      BEVERAGE: 'RESTAURANT_BEVERAGE',
+      FOOD: 'RESTAURANT_FOOD',
+      EXEMPT: 'EXEMPT'
+    };
+    const classifiedCode = classificationCategories[classification];
+    if (classifiedCode && cfg.taxCategories.some(c => c.code === classifiedCode)) return classifiedCode;
+    if (isLiquor || (override && override.isLiquor)) {
       const alcohol = cfg.taxCategories.find(c => c.code === 'ALCOHOL_SPIRITS')
         || cfg.taxCategories.find(c => String(c.code).indexOf('ALCOHOL') === 0);
       if (alcohol) return alcohol.code;
     }
-    if (category && mappings.categoryDefaults && mappings.categoryDefaults[category]) {
-      return mappings.categoryDefaults[category];
-    }
+
+    const normalizedCategory = String(category || '').trim().toUpperCase();
+    const mappedCategory = Object.keys(mappings.categoryDefaults || {}).find(
+      key => String(key).trim().toUpperCase() === normalizedCategory
+    );
+    if (mappedCategory) return mappings.categoryDefaults[mappedCategory];
     return mappings.__default || 'RESTAURANT_FOOD';
   }
 
   /** Resolve the {categoryCode, rule} for a single bill/order line. */
   _resolveForLine(line = {}, config) {
     const code = this.resolveCategoryCodeForItem(
-      { itemCode: line.itemCode || line.itemId, category: line.category || line.rawCategory, isLiquor: line.isLiquor, fiscalClassification: line.fiscalClassification },
+      {
+        itemCode: line.itemCode || line.itemId,
+        category: line.category || line.rawCategory,
+        taxCategoryCode: line.taxCategoryCode,
+        isLiquor: line.isLiquor,
+        fiscalClassification: line.fiscalClassification
+      },
       config
     );
     const category = config.taxCategories.find(c => c.code === code) || config.taxCategories[0];
@@ -433,7 +487,7 @@ export class TaxConfigurationModel {
       name: line.name,
       taxCategoryCode: categoryCode,
       taxRuleCode: rule ? rule.code : 'TAX-EXEMPT',
-      isLiquor: String(categoryCode).indexOf('ALCOHOL') === 0,
+      isLiquor: (rule && rule.taxType === 'LIQUOR_VAT') || String(categoryCode).indexOf('ALCOHOL') === 0,
       ...tax
     };
   }
@@ -504,7 +558,9 @@ export class TaxConfigurationModel {
       igstAmount = Math.round((igstAmount + tax.igstAmount) * 100) / 100;
       vatAmount = Math.round((vatAmount + tax.vatAmount) * 100) / 100;
 
-      const isAlcohol = String(categoryCode).indexOf('ALCOHOL') === 0;
+      // Use the resolved fiscal rule as the authority. A custom tax category
+      // mapped to LIQUOR_VAT must receive the same service-charge exclusion.
+      const isAlcohol = (rule && rule.taxType === 'LIQUOR_VAT') || String(categoryCode).indexOf('ALCOHOL') === 0;
       if (!isAlcohol) serviceChargeEligibleBase = Math.round((serviceChargeEligibleBase + lineTaxable) * 100) / 100;
 
       const secKey = this._sectionForLine(categoryCode, rule);
