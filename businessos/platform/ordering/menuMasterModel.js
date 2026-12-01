@@ -140,6 +140,15 @@ class MenuMasterModel {
         itemName: item.itemName || item.name || 'Untitled Dish',
         category: item.category || 'GENERAL',
         categoryId: item.category || 'GENERAL',
+        // Carry explicit fiscal metadata through menu normalization. Never
+        // derive it from BAR routing: food, mocktails and alcohol can share it.
+        fiscalClassification: item.fiscalClassification || item.fiscal_classification
+          || (item.data && (item.data.fiscalClassification || item.data.fiscal_classification)) || null,
+        taxCategoryCode: item.taxCategoryCode || item.tax_category_code
+          || (item.data && (item.data.taxCategoryCode || item.data.tax_category_code)) || null,
+        isLiquor: item.isLiquor === true || item.is_liquor === true
+          || !!(item.data && (item.data.isLiquor === true || item.data.is_liquor === true)),
+        taxProfile: item.taxProfile || item.tax_profile || null,
         price: parseFloat(item.sellingPrice || item.price) || 0,
         sellingPrice: parseFloat(item.sellingPrice || item.price) || 0,
         dietary: item.dietaryType || item.dietary || 'VEG',
