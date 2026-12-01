@@ -98,19 +98,46 @@ export class IdentityModel {
     return newIdentity;
   }
 
+  _getDataGateway() {
+    if (this.dataGateway) return this.dataGateway;
+    if (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway) {
+      return window.__APP__.platform.dataGateway;
+    }
+    return null;
+  }
+
   /**
    * Reset PIN for an existing identity.
+   *
+   * The database column is pin_hash. Require a confirmed cloud write when
+   * server authentication is enabled; an optimistic local/offline update must
+   * never be reported as a successful credential reset.
    */
   async resetPin(identityId, newPin) {
-    const pinHash = await hashPin(newPin);
-    if (this.dataGateway && typeof this.dataGateway.update === 'function') {
-      this.dataGateway.update('identities', identityId, { pinHash });
-    } else {
-      const store = this.offlineStore || (typeof offlineStore !== 'undefined' ? offlineStore : null);
-      const identities = store ? store.getCollection('identities') || [] : [];
-      const updated = identities.map(id => id.id === identityId ? { ...id, pinHash } : id);
-      if (store) store.setCollection('identities', updated);
+    const cleanPin = String(newPin || '').trim();
+    if (!identityId) throw new Error('This staff account has no linked identity record.');
+    if (!/^\\d{6}$/.test(cleanPin)) throw new Error('PIN must be exactly six digits.');
+
+    const pinHash = await hashPin(cleanPin);
+    const gateway = this._getDataGateway();
+
+    if (gateway?.cloudAdapter && gateway.isOnline) {
+      const result = await gateway.cloudAdapter.update('identities', identityId, {
+        pin_hash: pinHash,
+        pinHash
+      });
+      if (!result) throw new Error('Cloud did not confirm the PIN update.');
+
+      // Refresh the local mirror only after the server accepted the change.
+      if (gateway.localAdapter && typeof gateway.localAdapter.update === 'function') {
+        gateway.localAdapter.update('identities', identityId, { pin_hash: pinHash, pinHash });
+      }
+      return { success: true };
     }
+
+    // In offline mode, queueing a credential change would make the UI claim
+    // success while server-side PIN login still rejects it. Require connectivity.
+    throw new Error('PIN reset requires an online connection. Reconnect and try again.');
   }
 
   /**
