@@ -390,7 +390,9 @@ export class TaxInvoicePrintModal {
         } catch (error) {
           console.error('[Anchor Counter Printer] Bill printing failed:', error);
           alert('Unable to print both bill copies: ' + (error.message || 'Unknown printer error'));
-          printBtn.textContent = 'Retry Customer + Hotel Copies';
+          printBtn.textContent = printBtn.dataset.retryCopy === 'HOTEL_COPY'
+            ? 'Retry Hotel Copy Only'
+            : 'Retry Customer + Hotel Copies';
         }
       });
     }
