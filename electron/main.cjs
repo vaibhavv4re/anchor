@@ -23,36 +23,42 @@ function assertTrustedSender(event) {
   }
 }
 
+function assertPrinterRole(event, roleId) {
+  assertTrustedSender(event);
+  const canonical = String(roleId || '').toLowerCase();
+  if (!['role-admin', 'role-owner', 'role-manager'].includes(canonical)) throw new Error('Printer settings require Admin, Owner or Manager access');
+}
+
 function registerIpc() {
   ipcMain.handle('anchor:app-info', (event) => {
     assertTrustedSender(event);
     return { name: app.getName(), version: app.getVersion(), platform: process.platform, desktop: true };
   });
 
-  ipcMain.handle('anchor:list-printers', async (event) => {
-    assertTrustedSender(event);
+  ipcMain.handle('anchor:list-printers', async (event, roleId) => {
+    assertPrinterRole(event, roleId);
     return mainWindow.webContents.getPrintersAsync();
   });
 
-  ipcMain.handle('anchor:printer-config:get', (event) => {
-    assertTrustedSender(event);
+  ipcMain.handle('anchor:printer-config:get', (event, roleId) => {
+    assertPrinterRole(event, roleId);
     return printerConfig;
   });
 
-  ipcMain.handle('anchor:printer-config:save', (event, input) => {
-    assertTrustedSender(event);
+  ipcMain.handle('anchor:printer-config:save', (event, input, roleId) => {
+    assertPrinterRole(event, roleId);
     printerConfig = savePrinterConfig(app.getPath('userData'), input);
     return printerConfig;
   });
 
-  ipcMain.handle('anchor:printer:test', async (event, stationId) => {
-    assertTrustedSender(event);
+  ipcMain.handle('anchor:printer:test', async (event, stationId, roleId) => {
+    assertPrinterRole(event, roleId);
     if (typeof stationId !== 'string' || stationId.length > 32) throw new Error('Invalid printer station');
     return testNetworkPrinter(printerConfig, stationId);
   });
 
-  ipcMain.handle('anchor:printer:print-ticket', async (event, payload = {}) => {
-    assertTrustedSender(event);
+  ipcMain.handle('anchor:printer:print-ticket', async (event, payload = {}, roleId) => {
+    assertPrinterRole(event, roleId);
     if (!payload || typeof payload !== 'object' || typeof payload.stationId !== 'string') throw new Error('Invalid printer ticket request');
     return printNetworkTicket(printerConfig, payload.stationId, payload.ticket);
   });
