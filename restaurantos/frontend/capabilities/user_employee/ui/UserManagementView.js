@@ -198,7 +198,7 @@ export class UserManagementView {
           const errorEl = modal.querySelector('#reset-staff-pin-error');
           const saveButton = modal.querySelector('#submit-reset-staff-pin');
 
-          if (!/^\\d{6}$/.test(pin)) {
+          if (!/^\d{6}$/.test(pin)) {
             errorEl.textContent = 'PIN must contain exactly six digits.';
             return;
           }
