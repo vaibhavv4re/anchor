@@ -30,10 +30,10 @@ const targets = [
 function escpos(lines) {
   return Buffer.concat([
     Buffer.from([0x1b, 0x40, 0x1b, 0x61, 0x01]),
-    Buffer.from(lines[0] + '\\n', 'utf8'),
+    Buffer.from(lines[0] + '\n', 'utf8'),
     Buffer.from([0x1b, 0x61, 0x00]),
-    ...lines.slice(1).map(line => Buffer.from(line + '\\n', 'utf8')),
-    Buffer.from('\\n\\n', 'ascii'),
+    ...lines.slice(1).map(line => Buffer.from(line + '\n', 'utf8')),
+    Buffer.from('\n\n', 'ascii'),
     Buffer.from([0x1d, 0x56, 0x00])
   ]);
 }
