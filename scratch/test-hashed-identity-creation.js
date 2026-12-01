@@ -6,7 +6,7 @@
  * consistently with the SQL seed. Verifies:
  *   - hashPin matches an independent node:crypto SHA-256;
  *   - createIdentity writes pin_hash (hash) and NO plaintext pin;
- *   - resetPin re-hashes onto the identity (no plaintext);
+ *   *   - resetPin rejects unauthenticated requests without direct database writes;
  *   - the production_hardening superadmin seed equals hashPin('888888').
  */
 import { webcrypto, createHash } from 'node:crypto';
@@ -61,13 +61,26 @@ async function main() {
   check('createIdentity stores NO plaintext pin', !('pin' in identity) && !('pinDisplay' in identity) && !('adminPin' in identity));
   check('stored identity row has no plaintext PIN field', !('pin' in created[0].record) && !('pinDisplay' in created[0].record));
 
-  // 4. resetPin re-hashes the new PIN onto the identity (no plaintext write).
-  await model.resetPin(identity.id, '111111');
-  const resetPatch = updated.find((u) => u.id === identity.id);
-  check('resetPin issues an update', !!resetPatch);
-  check('resetPin patch carries a hashed pin_hash', resetPatch && SHA256_RE.test(resetPatch.patch.pinHash));
-  check('resetPin patch has NO plaintext pin', resetPatch && !('pin' in resetPatch.patch) && !('newPin' in resetPatch.patch));
-  check('resetPin hash equals hashPin of the new PIN', resetPatch && resetPatch.patch.pinHash === (await hashPin('111111')));
+    // 4. resetPin must reject unauthenticated requests.
+  // PIN resets are handled by the authenticated server Edge Function,
+  // never by directly updating the identities collection.
+  let resetError = null;
+
+  try {
+    await model.resetPin(identity.id, '111111');
+  } catch (error) {
+    resetError = error;
+  }
+
+  check('resetPin rejects without an authenticated server session', !!resetError);
+  check(
+    'resetPin reports missing authenticated session',
+    resetError?.message?.includes('No authenticated server session')
+  );
+  check(
+    'resetPin does not directly update the identities collection',
+    updated.length === 0
+  );
 
   console.log(failures === 0 ? '\nHASHED-IDENTITY CREATION: PASS' : `\nHASHED-IDENTITY CREATION: FAIL (${failures})`);
   process.exit(failures === 0 ? 0 : 1);

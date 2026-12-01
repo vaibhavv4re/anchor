@@ -30,6 +30,8 @@ jobs:
       - name: ES-module parse check (all businessos/ + restaurantos/ sources)
         run: node scratch/ci_check.js
 
+      - name: Fiscal classification regression tests
+        run: node --test tests/taxConfigurationModel.test.mjs
       - name: SQL migrations present (Stage 1 security files)
         run: |
           test -f supabase/rls_policies.sql   || { echo "missing rls_policies.sql"; exit 1; }

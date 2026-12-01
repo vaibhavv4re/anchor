@@ -1,3 +1,4 @@
+
 {
   "name": "anchor-restaurant-os",
   "version": "1.0.0",
@@ -12,6 +13,7 @@
     "test:pwa": "node scratch/test_pwa_shell.js",
     "test:staging": "node scratch/test-data-gateway.js",
     "test:uom": "node --test tests/inventoryPackagingService.test.js",
+    "test:tax": "node --test tests/taxConfigurationModel.test.mjs",
     "desktop:dev": "electron .",
     "desktop:build:win": "electron-builder --win nsis --x64 --publish never",
     "desktop:publish:win": "electron-builder --win nsis --x64 --publish always",
