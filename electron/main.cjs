@@ -57,9 +57,17 @@ function registerIpc() {
     return testNetworkPrinter(printerConfig, stationId);
   });
 
-  ipcMain.handle('anchor:printer:print-ticket', async (event, payload = {}, roleId) => {
-    assertPrinterRole(event, roleId);
-    if (!payload || typeof payload !== 'object' || typeof payload.stationId !== 'string') throw new Error('Invalid printer ticket request');
+  ipcMain.handle('anchor:printer:print-ticket', async (event, payload = {}) => {
+    // Printing is an operational action available to authenticated POS workflows,
+    // not a printer-configuration action restricted to managers.
+    assertTrustedSender(event);
+    if (!payload || typeof payload !== 'object' || !['kitchen', 'bar'].includes(payload.stationId)) {
+      throw new Error('Invalid production printer station');
+    }
+    const expectedType = payload.stationId === 'kitchen' ? 'KOT' : 'BOT';
+    if (!payload.ticket || typeof payload.ticket !== 'object' || payload.ticket.ticketType !== expectedType) {
+      throw new Error('Ticket type does not match the requested production station');
+    }
     return printNetworkTicket(printerConfig, payload.stationId, payload.ticket);
   });
 
