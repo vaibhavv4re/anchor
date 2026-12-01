@@ -50,6 +50,22 @@ test('receipt formatter prints supplied customer and hotel copy lines', () => {
   assert.match(output, /GRAND TOTAL: Rs 850.00/);
 });
 
+test('counter receipt wraps long lines to the configured paper width and centers marked headings', () => {
+  const data = buildEscPosTicket({
+    contentLines: [
+      { text: 'ANCHOR HARBOUR BAR & KITCHEN', align: 'center' },
+      'Shop 4 and 5, Ocean Heights, Carter Road, Bandra West, Mumbai 400050',
+      'GRAND TOTAL'
+    ]
+  }, 58);
+  const output = data.toString('utf8').split('\\n');
+  assert.equal(output[0].trim(), 'ANCHOR HARBOUR BAR & KITCHEN');
+  assert.ok(output[0].startsWith(' '), 'centered heading should have left padding');
+  assert.ok(output[1].length <= 32);
+  assert.ok(output[2].length <= 32);
+  assert.ok(output[3].length <= 32);
+});
+
 test('production ticket transport sends KOT payload to the configured kitchen endpoint', async () => {
   const server = net.createServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
