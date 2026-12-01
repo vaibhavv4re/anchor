@@ -116,7 +116,7 @@ export class IdentityModel {
   async resetPin(identityId, newPin) {
     const cleanPin = String(newPin || '').trim();
     if (!identityId) throw new Error('This staff account has no linked identity record.');
-    if (!/^\\d{6}$/.test(cleanPin)) throw new Error('PIN must be exactly six digits.');
+    if (!/^\d{6}$/.test(cleanPin)) throw new Error('PIN must be exactly six digits.');
 
     const pinHash = await hashPin(cleanPin);
     const gateway = this._getDataGateway();
