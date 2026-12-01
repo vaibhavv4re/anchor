@@ -120,7 +120,7 @@ export class TaxConfigurationModel {
       serviceCharge: {
         enabled: true,
         rate: 5.0,
-        calculationBasis: 'ELIGIBLE_FOOD_BEVERAGE',
+        calculationBasis: 'ENTIRE_BILL',
         isGstApplicableOnServiceCharge: true,
         accountCode: '2150'
       },
@@ -141,15 +141,38 @@ export class TaxConfigurationModel {
       },
       // Maps menu categories / individual items to tax categories. This is the
       // bridge that lets the CA Tax Setup screen drive per-line billing tax.
-      // Resolution order (in resolveCategoryCodeForItem): item override >
-      // category default > __default. Liquor is NEVER auto-guessed - an admin
-      // must explicitly mark an item/category as alcohol.
+      // Resolution order: item override > explicit line/menu fiscal metadata >
+      // normalized category default > __default. Known Anchor liquor categories
+      // are explicitly mapped here; BAR routing alone is never a tax signal.
       itemTaxMappings: {
         categoryDefaults: {
           'BEVERAGES & BAR': 'RESTAURANT_BEVERAGE',
           'BEVERAGES': 'RESTAURANT_BEVERAGE',
           'BEVERAGE': 'RESTAURANT_BEVERAGE',
-          'BAR': 'RESTAURANT_BEVERAGE'
+          'BAR': 'RESTAURANT_BEVERAGE',
+          // Anchor's live menu categories. These are fiscal mappings, not
+          // POS routing/domain guesses; mocktails and packaged soft drinks
+          // remain non-alcoholic beverages.
+          'BLENDED SCOTCH & IRISH WHISKY': 'ALCOHOL_SPIRITS',
+          'BOURBON': 'ALCOHOL_SPIRITS',
+          'BREEZERS': 'ALCOHOL_SPIRITS',
+          'COCKTAILS': 'ALCOHOL_SPIRITS',
+          'GIN': 'ALCOHOL_SPIRITS',
+          'LIQUEUR': 'ALCOHOL_SPIRITS',
+          'MAHUA SPIRIT': 'ALCOHOL_SPIRITS',
+          'FENI': 'ALCOHOL_SPIRITS',
+          'LOCAL SPIRITS': 'ALCOHOL_SPIRITS',
+          'PREMIUM WHISKY': 'ALCOHOL_SPIRITS',
+          'SINGLE MALT': 'ALCOHOL_SPIRITS',
+          'TEQUILA': 'ALCOHOL_SPIRITS',
+          'VODKA': 'ALCOHOL_SPIRITS',
+          'WHISKY': 'ALCOHOL_SPIRITS',
+          'RUM': 'ALCOHOL_SPIRITS',
+          'MILD BEER': 'ALCOHOL_BEER',
+          'PREMIUM BEER': 'ALCOHOL_BEER',
+          'STRONG BEER': 'ALCOHOL_BEER',
+          'CRAFT BEER': 'ALCOHOL_BEER',
+          'HOUSE WINES': 'ALCOHOL_WINE'
         },
         itemOverrides: {},
         __default: 'RESTAURANT_FOOD'
@@ -188,7 +211,9 @@ export class TaxConfigurationModel {
       taxCategories: (Array.isArray(found.taxCategories) && found.taxCategories.length) ? found.taxCategories : d.taxCategories,
       taxRules: (Array.isArray(found.taxRules) && found.taxRules.length) ? found.taxRules : d.taxRules,
       itemTaxMappings: {
-        categoryDefaults: { ...(storedMappings.categoryDefaults || {}) },
+        // Preserve newly introduced built-in mappings when an older/partial
+        // tenant config is loaded, while allowing explicit tenant values to win.
+        categoryDefaults: { ...d.itemTaxMappings.categoryDefaults, ...(storedMappings.categoryDefaults || {}) },
         itemOverrides: { ...(storedMappings.itemOverrides || {}) },
         __default: storedMappings.__default || d.itemTaxMappings.__default
       }
@@ -380,27 +405,56 @@ export class TaxConfigurationModel {
    * Resolve the tax category code for a menu line from the config mapping:
    * per-item override > explicit liquor mark > per-category default > __default.
    */
-  resolveCategoryCodeForItem({ itemCode = null, category = null, isLiquor = false, fiscalClassification = null } = {}, config = null) {
+  resolveCategoryCodeForItem({ itemCode = null, category = null, taxCategoryCode = null, isLiquor = false, fiscalClassification = null } = {}, config = null) {
     const cfg = config || this.getTaxConfiguration();
     const mappings = cfg.itemTaxMappings || { categoryDefaults: {}, itemOverrides: {}, __default: 'RESTAURANT_FOOD' };
     const override = (itemCode && mappings.itemOverrides && mappings.itemOverrides[itemCode]) || null;
 
+    // Explicit item configuration always wins over classification/category rules.
     if (override && override.taxCategoryCode) return override.taxCategoryCode;
-    if (String(fiscalClassification || '').toUpperCase() === 'ALCOHOL' || isLiquor || (override && override.isLiquor)) {
+    if (taxCategoryCode && cfg.taxCategories.some(c => c.code === taxCategoryCode)) return taxCategoryCode;
+
+    const classification = String(fiscalClassification || '').trim().toUpperCase().replace(/[\\s-]+/g, '_');
+    const classificationCategories = {
+      ALCOHOL: 'ALCOHOL_SPIRITS',
+      LIQUOR: 'ALCOHOL_SPIRITS',
+      SPIRITS: 'ALCOHOL_SPIRITS',
+      BEER: 'ALCOHOL_BEER',
+      ALCOHOL_BEER: 'ALCOHOL_BEER',
+      WINE: 'ALCOHOL_WINE',
+      ALCOHOL_WINE: 'ALCOHOL_WINE',
+      ALCOHOL_SPIRITS: 'ALCOHOL_SPIRITS',
+      NON_ALCOHOLIC_BEVERAGE: 'RESTAURANT_BEVERAGE',
+      BEVERAGE: 'RESTAURANT_BEVERAGE',
+      FOOD: 'RESTAURANT_FOOD',
+      EXEMPT: 'EXEMPT'
+    };
+    const classifiedCode = classificationCategories[classification];
+    if (classifiedCode && cfg.taxCategories.some(c => c.code === classifiedCode)) return classifiedCode;
+    if (isLiquor || (override && override.isLiquor)) {
       const alcohol = cfg.taxCategories.find(c => c.code === 'ALCOHOL_SPIRITS')
         || cfg.taxCategories.find(c => String(c.code).indexOf('ALCOHOL') === 0);
       if (alcohol) return alcohol.code;
     }
-    if (category && mappings.categoryDefaults && mappings.categoryDefaults[category]) {
-      return mappings.categoryDefaults[category];
-    }
+
+    const normalizedCategory = String(category || '').trim().toUpperCase();
+    const mappedCategory = Object.keys(mappings.categoryDefaults || {}).find(
+      key => String(key).trim().toUpperCase() === normalizedCategory
+    );
+    if (mappedCategory) return mappings.categoryDefaults[mappedCategory];
     return mappings.__default || 'RESTAURANT_FOOD';
   }
 
   /** Resolve the {categoryCode, rule} for a single bill/order line. */
   _resolveForLine(line = {}, config) {
     const code = this.resolveCategoryCodeForItem(
-      { itemCode: line.itemCode || line.itemId, category: line.category || line.rawCategory, isLiquor: line.isLiquor, fiscalClassification: line.fiscalClassification },
+      {
+        itemCode: line.itemCode || line.itemId,
+        category: line.category || line.rawCategory,
+        taxCategoryCode: line.taxCategoryCode,
+        isLiquor: line.isLiquor,
+        fiscalClassification: line.fiscalClassification
+      },
       config
     );
     const category = config.taxCategories.find(c => c.code === code) || config.taxCategories[0];
@@ -433,7 +487,7 @@ export class TaxConfigurationModel {
       name: line.name,
       taxCategoryCode: categoryCode,
       taxRuleCode: rule ? rule.code : 'TAX-EXEMPT',
-      isLiquor: String(categoryCode).indexOf('ALCOHOL') === 0,
+      isLiquor: (rule && rule.taxType === 'LIQUOR_VAT') || String(categoryCode).indexOf('ALCOHOL') === 0,
       ...tax
     };
   }
@@ -441,7 +495,7 @@ export class TaxConfigurationModel {
   /**
    * The single authoritative bill tax engine. Computes tax PER LINE (so food
    * and liquor can carry different rules), aggregates CGST/SGST/IGST/VAT, then
-   * applies the service charge on the eligible (non-alcohol) base. Returns a
+   * applies the service charge to the discounted value of all bill items. Returns a
    * shape that fills the existing revision/invoice fields (taxLines, charges,
    * cgstAmount, sgstAmount, grandTotal, ...) so every downstream consumer keeps
    * working unchanged. `isIntraState` defaults true (in-state restaurant dining).
@@ -504,8 +558,9 @@ export class TaxConfigurationModel {
       igstAmount = Math.round((igstAmount + tax.igstAmount) * 100) / 100;
       vatAmount = Math.round((vatAmount + tax.vatAmount) * 100) / 100;
 
-      const isAlcohol = String(categoryCode).indexOf('ALCOHOL') === 0;
-      if (!isAlcohol) serviceChargeEligibleBase = Math.round((serviceChargeEligibleBase + lineTaxable) * 100) / 100;
+      // Service charge is a bill-level charge: include every discounted line,
+      // including liquor, regardless of its FOOD/BAR tax classification.
+      serviceChargeEligibleBase = Math.round((serviceChargeEligibleBase + lineTaxable) * 100) / 100;
 
       const secKey = this._sectionForLine(categoryCode, rule);
       const sec = sections[secKey];
@@ -542,7 +597,7 @@ export class TaxConfigurationModel {
       lineTaxes.push({ itemCode: it.itemCode || it.itemId, name: it.name, taxCategoryCode: categoryCode, taxRuleCode: rule ? rule.code : 'TAX-EXEMPT', taxableAmount: lineTaxable, ...tax });
     }
 
-    // Service charge on the eligible (food + non-alcohol beverage) base only.
+    // Service charge on the entire discounted bill value (FOOD + BAR).
     const sc = cfg.serviceCharge || { enabled: false, rate: 0 };
     const scEnabled = sc.enabled !== false;
     const scRate = parseFloat(sc.rate) || 0;
@@ -557,14 +612,15 @@ export class TaxConfigurationModel {
       cgstAmount = Math.round((cgstAmount + t.cgstAmount) * 100) / 100;
       sgstAmount = Math.round((sgstAmount + t.sgstAmount) * 100) / 100;
       igstAmount = Math.round((igstAmount + t.igstAmount) * 100) / 100;
+      // Keep GST on the service-charge component in the FOOD tax summary;
+      // the service-charge principal itself remains a single bill-level charge.
       sections.FOOD.cgstAmount = Math.round((sections.FOOD.cgstAmount + t.cgstAmount) * 100) / 100;
       sections.FOOD.sgstAmount = Math.round((sections.FOOD.sgstAmount + t.sgstAmount) * 100) / 100;
       sections.FOOD.igstAmount = Math.round((sections.FOOD.igstAmount + t.igstAmount) * 100) / 100;
       sections.FOOD.totalTax = Math.round((sections.FOOD.totalTax + t.totalTax) * 100) / 100;
     }
-    // Service charge is levied on the food/beverage (non-alcohol) base only, so
-    // it (and its GST) always belongs to the FOOD section.
-    if (serviceChargeAmount > 0) sections.FOOD.serviceChargeAmount = serviceChargeAmount;
+    // Service charge is a single bill-level charge, not a FOOD or BAR section item.
+    // It is returned once in `charges` and included once in `grandTotal`.
 
     // Use the actual configured rates from tax rules, not effective/blended %
     const taxLines = [];
@@ -581,8 +637,9 @@ export class TaxConfigurationModel {
     const totalTax = Math.round((cgstAmount + sgstAmount + igstAmount + vatAmount) * 100) / 100;
     const grandTotal = Math.round((taxableAmount + totalTax + serviceChargeAmount) * 100) / 100;
 
-    // Finalize the fiscal sections. Their numbers sum exactly to the bill totals
-    // above, so the cashier renders two separated blocks under one grand total
+    // Finalize fiscal sections. Their item/tax totals plus the single bill-level
+    // service charge reconcile to the grand total, so the cashier renders two
+    // separated blocks under one grand total
     // (and one payment) without doing any tax classification of its own.
     for (const key of ['FOOD', 'BAR']) {
       const sec = sections[key];
