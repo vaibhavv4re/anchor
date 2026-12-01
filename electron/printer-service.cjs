@@ -74,7 +74,29 @@ function buildEscPosTicket(ticket, paperWidth = 80) {
   const push = (value = '') => lines.push(cleanText(value, cols));
   if (Array.isArray(ticket.contentLines)) {
     if (ticket.contentLines.length > 400) throw new Error('Receipt contains too many lines');
-    for (const line of ticket.contentLines) push(line);
+    for (const entry of ticket.contentLines) {
+      const isStructured = entry && typeof entry === 'object';
+      const value = isStructured ? entry.text : entry;
+      const align = isStructured && entry.align === 'center' ? 'center' : 'left';
+      const raw = cleanText(value, 2000).trimEnd();
+      if (!raw) { lines.push(''); continue; }
+      const words = raw.split(/\\s+/);
+      let current = '';
+      const wrapped = [];
+      for (const word of words) {
+        if (!current) current = word;
+        else if ((current + ' ' + word).length <= cols) current += ' ' + word;
+        else { wrapped.push(current); current = word; }
+        while (current.length > cols) {
+          wrapped.push(current.slice(0, cols));
+          current = current.slice(cols);
+        }
+      }
+      if (current) wrapped.push(current);
+      for (const row of wrapped) {
+        lines.push(align === 'center' ? row.padStart(Math.floor((cols + row.length) / 2)).padEnd(cols) : row);
+      }
+    }
   } else {
     push(ticket.title || 'ANCHOR');
   push(ticket.orderNumber || 'ORDER');
