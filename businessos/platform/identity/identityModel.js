@@ -122,9 +122,13 @@ export class IdentityModel {
 
     // Credential mutations go through the trusted Edge Function. The browser
     // must never PATCH identities directly or hold a service-role credential.
-    const accessToken = runtimeConfig.getAccessToken();
+    // The platform normally restores this during bootstrap. Re-hydrate here
+    // as a defensive boundary as well: the UI and capability modules can be
+    // initialized independently, and a fresh module instance must not mistake
+    // a persisted, valid login for an expired session.
+    const accessToken = runtimeConfig.getAccessToken() || runtimeConfig.hydrateAccessToken();
     if (!accessToken) {
-      throw new Error('Your session has expired. Sign in again before resetting a staff PIN.');
+      throw new Error('No authenticated server session is available. Sign out, sign in with your staff PIN, and retry. If this persists, this app build is not receiving the server login token.');
     }
 
     const response = await fetch(`${runtimeConfig.getFunctionsUrl()}/staff-pin-reset`, {
