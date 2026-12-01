@@ -8,6 +8,16 @@ npm ci
 npm run desktop:dev
 ```
 
+## Hardware-free printer test lab
+
+See [PRINTER_TEST_LAB.md](./PRINTER_TEST_LAB.md) for setup instructions. Start the local virtual thermal printers, then from the repository root run:
+
+```bash
+npm run desktop:printer-smoke
+```
+
+This submits clearly labelled Counter, Kitchen and Bar ESC/POS test tickets to ports 9100, 9101 and 9102. It tests the simulator endpoints only; it does not yet exercise Anchor's live order-printing pipeline.
+
 ## Windows installer
 Run on Windows or in the Windows GitHub Actions workflow:
 ```bash
@@ -22,9 +32,9 @@ The CI workflows generate a SHA-256 checksum for each Windows installer and crea
 Verify a downloaded installer against its accompanying `.sha256` file in PowerShell:
 
 ```powershell
-$line = Get-Content .\Anchor-RestaurantOS-Setup-*.exe.sha256
-$expected = ($line -split '\s+')[0].ToLower()
-$actual = (Get-FileHash .\Anchor-RestaurantOS-Setup-*.exe -Algorithm SHA256).Hash.ToLower()
+$line = Get-Content .\\Anchor-RestaurantOS-Setup-*.exe.sha256
+$expected = ($line -split '\\s+')[0].ToLower()
+$actual = (Get-FileHash .\\Anchor-RestaurantOS-Setup-*.exe -Algorithm SHA256).Hash.ToLower()
 if ($actual -ne $expected) { throw "Installer checksum mismatch — do not run it" }
 "Checksum matches: $actual"
 ```
@@ -62,7 +72,7 @@ The release workflow requires the repository's default `GITHUB_TOKEN` to have Co
 - Update downloads happen in the background. Installation requires an operator confirmation.
 
 ## Limitations
-- Auto-update has not yet been validated with a published release and a second installed Windows version.
+- The Windows spooler path and the virtual network ESC/POS path are separate. The smoke-test script validates the virtual printer endpoints, not Anchor's live order-printing flow.
 - Silent printing currently prints the current rendered page; it is not yet a KOT/BOT/receipt template or routing implementation.
 - Printer discovery and print submission require validation on real Windows hardware. Electron's print callback confirms spooler submission, not physical paper output.
-- Station identity, secure per-station settings, print templates, durable job handling, and production installer/update signing are not implemented yet.
+- Station identity, secure per-station settings, network ESC/POS transport in the app, print templates, durable job handling, and production installer/update signing are not implemented yet.
