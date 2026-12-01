@@ -612,7 +612,12 @@ export class TaxConfigurationModel {
       cgstAmount = Math.round((cgstAmount + t.cgstAmount) * 100) / 100;
       sgstAmount = Math.round((sgstAmount + t.sgstAmount) * 100) / 100;
       igstAmount = Math.round((igstAmount + t.igstAmount) * 100) / 100;
-
+      // Keep GST on the service-charge component in the FOOD tax summary;
+      // the service-charge principal itself remains a single bill-level charge.
+      sections.FOOD.cgstAmount = Math.round((sections.FOOD.cgstAmount + t.cgstAmount) * 100) / 100;
+      sections.FOOD.sgstAmount = Math.round((sections.FOOD.sgstAmount + t.sgstAmount) * 100) / 100;
+      sections.FOOD.igstAmount = Math.round((sections.FOOD.igstAmount + t.igstAmount) * 100) / 100;
+      sections.FOOD.totalTax = Math.round((sections.FOOD.totalTax + t.totalTax) * 100) / 100;
     }
     // Service charge is a single bill-level charge, not a FOOD or BAR section item.
     // It is returned once in `charges` and included once in `grandTotal`.
@@ -632,8 +637,9 @@ export class TaxConfigurationModel {
     const totalTax = Math.round((cgstAmount + sgstAmount + igstAmount + vatAmount) * 100) / 100;
     const grandTotal = Math.round((taxableAmount + totalTax + serviceChargeAmount) * 100) / 100;
 
-    // Finalize the fiscal sections. Their numbers sum exactly to the bill totals
-    // above, so the cashier renders two separated blocks under one grand total
+    // Finalize fiscal sections. Their item/tax totals plus the single bill-level
+    // service charge reconcile to the grand total, so the cashier renders two
+    // separated blocks under one grand total
     // (and one payment) without doing any tax classification of its own.
     for (const key of ['FOOD', 'BAR']) {
       const sec = sections[key];
