@@ -141,9 +141,9 @@ export class TaxConfigurationModel {
       },
       // Maps menu categories / individual items to tax categories. This is the
       // bridge that lets the CA Tax Setup screen drive per-line billing tax.
-      // Resolution order (in resolveCategoryCodeForItem): item override >
-      // category default > __default. Liquor is NEVER auto-guessed - an admin
-      // must explicitly mark an item/category as alcohol.
+      // Resolution order: item override > explicit line/menu fiscal metadata >
+      // normalized category default > __default. Known Anchor liquor categories
+      // are explicitly mapped here; BAR routing alone is never a tax signal.
       itemTaxMappings: {
         categoryDefaults: {
           'BEVERAGES & BAR': 'RESTAURANT_BEVERAGE',
