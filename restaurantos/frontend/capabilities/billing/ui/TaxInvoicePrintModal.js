@@ -345,17 +345,24 @@ export class TaxInvoicePrintModal {
     if (!window.anchorDesktop || typeof window.anchorDesktop.printCounterBillCopies !== 'function') {
       throw new Error('Counter silent printing is available only in the Anchor desktop app');
     }
-    const copies = [
-      this._buildCounterCopy('CUSTOMER_COPY'),
-      this._buildCounterCopy('HOTEL_COPY')
-    ];
+    const retryCopy = button.dataset.retryCopy || '';
+    const copies = retryCopy
+      ? [this._buildCounterCopy(retryCopy)]
+      : [this._buildCounterCopy('CUSTOMER_COPY'), this._buildCounterCopy('HOTEL_COPY')];
     button.disabled = true;
-    button.textContent = 'Printing both copies...';
+    button.textContent = retryCopy ? 'Retrying hotel copy...' : 'Printing both copies...';
     try {
       const result = await window.anchorDesktop.printCounterBillCopies(copies);
-      if (!result || result.accepted !== true || result.copies !== 2) {
-        throw new Error('The Counter printer did not accept both bill copies');
+      if (!result || result.accepted !== true) {
+        if (result && result.printedCopies === 1 && result.failedCopy === 'HOTEL_COPY') {
+          button.dataset.retryCopy = 'HOTEL_COPY';
+          button.textContent = 'Retry Hotel Copy Only';
+          alert('Customer copy was submitted successfully, but the hotel copy failed: ' + (result.error || 'Printer error') + '. Use the button to retry only the hotel copy.');
+          return result;
+        }
+        throw new Error((result && result.error) || 'The Counter printer did not accept the bill copy');
       }
+      delete button.dataset.retryCopy;
       button.textContent = 'Printed customer + hotel copies';
       return result;
     } finally {
