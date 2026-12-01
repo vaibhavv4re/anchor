@@ -7,5 +7,6 @@ contextBridge.exposeInMainWorld('anchorDesktop', Object.freeze({
   getPrinterConfig: (roleId) => ipcRenderer.invoke('anchor:printer-config:get', roleId),
   savePrinterConfig: (config, roleId) => ipcRenderer.invoke('anchor:printer-config:save', config, roleId),
   testPrinter: (stationId, roleId) => ipcRenderer.invoke('anchor:printer:test', stationId, roleId),
-  printNetworkTicket: (stationId, ticket) => ipcRenderer.invoke('anchor:printer:print-ticket', { stationId, ticket })
+  printNetworkTicket: (stationId, ticket) => ipcRenderer.invoke('anchor:printer:print-ticket', { stationId, ticket }),
+  printCounterBillCopies: (copies) => ipcRenderer.invoke('anchor:printer:print-counter-copies', copies)
 }));
