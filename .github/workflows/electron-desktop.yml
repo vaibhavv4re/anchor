@@ -1,0 +1,71 @@
+name: Anchor Desktop Windows Build
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ['architecture/realtime-modularization']
+    paths:
+      - 'electron/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'index.html'
+      - 'businessos/**'
+      - 'restaurantos/**'
+      - '.github/workflows/electron-desktop.yml'
+  push:
+    branches: ['feat/electron-desktop-printing']
+    paths:
+      - 'electron/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'index.html'
+      - 'businessos/**'
+      - 'restaurantos/**'
+      - '.github/workflows/electron-desktop.yml'
+
+permissions:
+  contents: read
+  attestations: write
+  id-token: write
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install dependencies
+        run: npm install
+      - name: Run desktop printer transport tests
+        run: npm run test:desktop-printer
+      - name: Verify source modules
+        run: npm run check
+      - name: Build Windows installer
+        run: npm run desktop:build:win
+        env:
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem release -Filter '*.exe' | Select-Object -First 1
+          if (-not $installer) { throw 'Windows installer was not produced' }
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($installer.Name)" | Set-Content -Encoding ascii "$($installer.FullName).sha256"
+      - name: Attest installer build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'release/*.exe'
+      - name: Upload verified installer and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: Anchor-Desktop-Windows-x64
+          path: |
+            release/*.exe
+            release/*.sha256
+          if-no-files-found: error
+          retention-days: 30

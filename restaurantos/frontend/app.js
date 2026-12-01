@@ -9,24 +9,11 @@ import { platformEventBus, PlatformEventTypes } from '../../businessos/platform/
 import { notificationEngine } from '../../businessos/platform/notifications/notificationEngine.js';
 import { rbacEngine } from '../../businessos/platform/authorization/rbacEngine.js';
 import { normalizeRoleId, catalogWorkspaceFor, canAccessObservatory } from '../../businessos/platform/authorization/roleCatalog.js';
-import { runCapabilityGroup1TestSuite } from '../../businessos/platform/tests/capability_group_1.test.js';
-import { runCapabilityGroup2TestSuite } from './capabilities/restaurant_layout/tests/capability_group_2.test.js';
-import { runCapabilityGroup3TestSuite } from './capabilities/guest_service/tests/capability_group_3.test.js';
-import { runCapabilityGroup4TestSuite } from './capabilities/order_management/tests/capability_group_4.test.js';
-import { runMilestone1TestSuite } from './capabilities/setup_wizard/tests/milestone_1_setup.test.js';
-
-if (typeof window !== 'undefined') {
-  window.runTestSuite = runCapabilityGroup1TestSuite;
-  window.runGroup2Tests = runCapabilityGroup2TestSuite;
-  window.runGroup3Tests = runCapabilityGroup3TestSuite;
-  window.runGroup4Tests = runCapabilityGroup4TestSuite;
-  window.runMilestone1Tests = runMilestone1TestSuite;
-}
-
 import { PinPadView } from './capabilities/identity/ui/PinPadView.js';
 import { LockScreenView } from './capabilities/identity/ui/LockScreenView.js';
 import { UserManagementView } from './capabilities/user_employee/ui/UserManagementView.js';
 import { DeviceConfigView } from './capabilities/device_management/ui/DeviceConfigView.js';
+import { PrinterSettingsView } from './capabilities/device_management/ui/PrinterSettingsView.js';
 import { ModularConfigView } from './capabilities/configuration/ui/ModularConfigView.js';
 import { AttendanceView } from './capabilities/attendance/ui/AttendanceView.js';
 import { FloorViewerView } from './capabilities/restaurant_layout/ui/FloorViewerView.js';
@@ -200,6 +187,8 @@ export class ApplicationShell {
             ${this._canViewSubView(session, 'ca') && this.activeSubView !== 'ca' && this.activeSubView !== 'accounts' ? `<button class="btn-secondary" id="btn-accounts-compliance" title="Accounts & Compliance" style="padding:8px 12px;">📚 Accounts & Compliance</button>` : ''}
             ${this.activeSubView === 'ca' || this.activeSubView === 'accounts' ? `<button class="btn-secondary" id="btn-back-workspace" title="Return to your workspace" style="padding:8px 12px;">← Back to Workspace</button>` : ''}
             ${this._isObservatoryAllowed(canonicalRoleId) ? `<button class="btn-secondary" id="btn-observatory" title="Observability Control Center" style="padding:8px 12px;">🛰️ Observatory</button>` : ''}
+            ${typeof window !== 'undefined' && window.anchorDesktop && this._canViewSubView(session, 'printer_settings') ? `<button class="btn-secondary" id="btn-printer-settings" title="Printer Settings" style="padding:8px 12px;">🖨️ Printers</button>` : ''}
+            ${this.activeSubView === 'printer_settings' ? `<button class="btn-secondary" id="btn-back-printer-settings" style="padding:8px 12px;">← Back</button>` : ''}
             <button class="btn-secondary" id="btn-logout" title="Clock Out & Logout" style="padding:8px 12px; color:var(--status-danger);">🚪 Logout</button>
           </div>
         </header>
@@ -233,6 +222,17 @@ export class ApplicationShell {
       try { this._activeWorkspaceInstance.destroy(); } catch (_) {}
     }
     this._activeWorkspaceInstance = null;
+
+    if (this.activeSubView === 'printer_settings') {
+      if (!window.anchorDesktop || !this._canViewSubView(session, 'printer_settings')) {
+        rootMount.innerHTML = '<div class="card" style="padding:24px;">Printer settings are available to Admin, Owner and Manager in the desktop app only.</div>';
+        return;
+      }
+      const printerView = new PrinterSettingsView({ session });
+      this._activeWorkspaceInstance = printerView;
+      await printerView.render(rootMount);
+      return;
+    }
 
     // Observatory Control Center takes precedence over normal workspace routing
     // when on its hash route AND the role is allowlisted (superadmin/owner). All
@@ -343,7 +343,8 @@ export class ApplicationShell {
       'attendance': 'attendance.view',
       'users': 'user.create',
       'devices': 'user.create',
-      'config': 'config.manage'
+      'config': 'config.manage',
+      'printer_settings': 'printer.manage'
     }[view] || null;
   }
 
@@ -545,6 +546,17 @@ export class ApplicationShell {
         this.render();
       });
     }
+
+    const printerBtn = this.appEl.querySelector('#btn-printer-settings');
+    if (printerBtn) printerBtn.addEventListener('click', () => {
+      this.activeSubView = 'printer_settings';
+      this.render();
+    });
+    const backPrinterBtn = this.appEl.querySelector('#btn-back-printer-settings');
+    if (backPrinterBtn) backPrinterBtn.addEventListener('click', () => {
+      this.activeSubView = 'auto';
+      this.render();
+    });
 
     const accountsBtn = this.appEl.querySelector('#btn-accounts-compliance');
     if (accountsBtn) {

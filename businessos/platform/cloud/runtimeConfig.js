@@ -58,7 +58,13 @@ export const runtimeConfig = {
    * AUTH_MODE=server) only after live PINs are verified against staging.
    */
   isServerAuthEnabled() {
-    return readEnv('AUTH_MODE') === 'server';
+    // Authentication is fail-closed by default. A packaged desktop build may
+    // not receive deploy-time env injection (file:// has no host environment),
+    // and silently falling back to local PIN auth would create an untrusted
+    // session without a Supabase JWT. Local/offline auth must be an explicit
+    // opt-in via AUTH_MODE=local in a development-only runtime environment.
+    const mode = String(readEnv('AUTH_MODE') || 'server').trim().toLowerCase();
+    return mode !== 'local' && mode !== 'offline' && mode !== 'disabled';
   },
 
   /**

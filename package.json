@@ -1,8 +1,10 @@
+
 {
   "name": "anchor-restaurant-os",
   "version": "1.0.0",
   "private": true,
   "description": "Anchor RestaurantOS - Modular Realtime Operating System",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "npx serve .",
     "start": "npx serve .",
@@ -11,6 +13,61 @@
     "test:pwa": "node scratch/test_pwa_shell.js",
     "test:staging": "node scratch/test-data-gateway.js",
     "test:uom": "node --test tests/inventoryPackagingService.test.js",
-    "test:tax": "node --experimental-default-type=module --test tests/taxConfigurationModel.test.js"
+    "test:tax": "node --test tests/taxConfigurationModel.test.mjs",
+    "desktop:dev": "electron .",
+    "desktop:build:win": "electron-builder --win nsis --x64 --publish never",
+    "desktop:publish:win": "electron-builder --win nsis --x64 --publish always",
+    "desktop:printer-smoke": "node scripts/desktop-printer-smoke.cjs",
+    "test:desktop-printer": "node --test tests/electron-printer-service.test.cjs"
+  },
+  "devDependencies": {
+    "electron": "^37.2.6",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.anchor.restaurantos",
+    "productName": "Anchor RestaurantOS",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "index.html",
+      "app.webmanifest",
+      "businessos/**/*",
+      "restaurantos/**/*",
+      "electron/**/*",
+      "!**/*.map",
+      "!**/tests/**",
+      "!**/test*.js",
+      "!**/scratch/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "vaibhavv4re",
+        "repo": "anchor",
+        "releaseType": "draft"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
   }
 }

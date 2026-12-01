@@ -621,7 +621,7 @@ export class CashierWorkspaceView {
           ${isPaid ? `
             <div style="display:flex; justify-content:space-between; width:100%; align-items:center;">
               <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 18px; font-weight:700;">
-                🖨️ Print Tax Invoice Again
+                🖨️ Reprint Customer + Hotel Copies
               </button>
               <button disabled class="btn-secondary" style="padding:10px 20px; font-weight:800; opacity:0.9; background:#10b98122; color:#10b981; border:1px solid #10b981;">
                 ✅ PAYMENT SETTLED
@@ -630,7 +630,7 @@ export class CashierWorkspaceView {
           ` : (isIssued ? `
             <div style="display:flex; justify-content:space-between; width:100%; align-items:center;">
               <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 18px; font-weight:700;">
-                🖨️ Print Tax Invoice (${invoiceNo})
+                🖨️ Print Customer + Hotel Copies
               </button>
               <button id="btn-cashier-mark-paid" class="btn-primary" style="padding:10px 20px; font-weight:800; background:var(--status-success); color:#000;">
                 💳 Record Payment →
@@ -648,7 +648,7 @@ export class CashierWorkspaceView {
             </button>
             <div style="display:flex; gap:10px;">
               <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 16px; font-weight:700;">
-                🖨️ Print Customer Copy
+                🖨️ Print Customer + Hotel Copies
               </button>
               <button id="btn-cashier-issue-inv" class="btn-primary" style="padding:10px 16px; font-weight:800; background:var(--accent-primary); color:#fff;">
                 📜 Generate Invoice
@@ -943,7 +943,13 @@ export class CashierWorkspaceView {
           })
         });
         const mount = this.container.querySelector('#cashier-modal-mount');
-        if (mount) mount.appendChild(modal.render());
+        if (mount) {
+          mount.appendChild(modal.render());
+          // The cashier's Print action submits both Counter copies immediately;
+          // the modal remains available as a preview/status surface.
+          const printAction = modal.modalEl.querySelector('#btn-do-browser-print');
+          if (printAction) printAction.click();
+        }
       });
     });
 

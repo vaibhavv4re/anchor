@@ -1,0 +1,131 @@
+name: Anchor Desktop Windows Release
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+
+permissions:
+  contents: write
+  attestations: write
+  id-token: write
+
+jobs:
+  publish-windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Set package version from release tag
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^desktop-v', ''
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+          npm version $version --no-git-tag-version
+      - name: Install dependencies
+        run: npm install
+      - name: Verify source modules
+        run: npm run check
+      - name: Build Windows installer without publishing intermediate releases
+        run: npm run desktop:build:win
+      - name: Align installer assets with electron-updater metadata
+        shell: pwsh
+        run: |
+          $releaseDir = (Resolve-Path release).Path
+          $latest = Join-Path $releaseDir 'latest.yml'
+          if (-not (Test-Path $latest)) { throw 'electron-updater latest.yml metadata was not produced' }
+
+          $metadata = Get-Content $latest -Raw
+          $urlMatch = [regex]::Match($metadata, '(?m)^[ \t]*-[ \t]*url:[ \t]*(.+?)[ \t]*$')
+          $pathMatch = [regex]::Match($metadata, '(?m)^path:[ \t]*(.+?)[ \t]*$')
+          $sizeMatch = [regex]::Match($metadata, '(?m)^[ \t]*size:[ \t]*(\d+)[ \t]*$')
+          $shaMatches = [regex]::Matches($metadata, '(?m)^[ \t]*sha512:[ \t]*[''"]?([^''"\r\n]+)')
+
+          if (-not $urlMatch.Success -or -not $pathMatch.Success -or -not $sizeMatch.Success -or $shaMatches.Count -lt 2) {
+            throw "latest.yml is missing expected fields. url=$($urlMatch.Success), path=$($pathMatch.Success), size=$($sizeMatch.Success), sha512Count=$($shaMatches.Count)"
+          }
+
+          $metadataName = [System.IO.Path]::GetFileName($pathMatch.Groups[1].Value.Trim())
+          $urlName = [System.IO.Path]::GetFileName($urlMatch.Groups[1].Value.Trim())
+          if ([string]::IsNullOrWhiteSpace($metadataName) -or $metadataName -ne $urlName) {
+            throw "latest.yml url/path filename mismatch: url='$urlName', path='$metadataName'"
+          }
+
+          $installers = @(Get-ChildItem $releaseDir -Filter '*.exe' -File)
+          $blockmaps = @(Get-ChildItem $releaseDir -Filter '*.blockmap' -File)
+          if ($installers.Count -ne 1) { throw "Expected exactly one Windows installer; found $($installers.Count)" }
+          if ($blockmaps.Count -ne 1) { throw "Expected exactly one installer blockmap; found $($blockmaps.Count)" }
+
+          $installer = $installers[0]
+          $blockmap = $blockmaps[0]
+          $expectedInstaller = Join-Path $releaseDir $metadataName
+          $expectedBlockmap = "$expectedInstaller.blockmap"
+
+          if ($installer.FullName -ne $expectedInstaller) {
+            Move-Item -LiteralPath $installer.FullName -Destination $expectedInstaller
+          }
+          if ($blockmap.FullName -ne $expectedBlockmap) {
+            Move-Item -LiteralPath $blockmap.FullName -Destination $expectedBlockmap
+          }
+
+          $installer = Get-Item $expectedInstaller
+          if ($installer.Length -ne [long]$sizeMatch.Groups[1].Value) {
+            throw "Installer size does not match latest.yml: actual=$($installer.Length), metadata=$($sizeMatch.Groups[1].Value)"
+          }
+
+          # The first sha512 entry belongs to files[]; the second is the
+          # top-level artifact hash consumed by electron-updater.
+          $expectedSha512 = $shaMatches[0].Groups[1].Value.Trim().Trim('"')
+          $topLevelSha512 = $shaMatches[$shaMatches.Count - 1].Groups[1].Value.Trim().Trim('"')
+          if ($expectedSha512 -ne $topLevelSha512) {
+            throw 'The files[] SHA-512 and top-level SHA-512 values do not match'
+          }
+
+          $sha512 = [System.Security.Cryptography.SHA512]::Create()
+          $stream = [System.IO.File]::OpenRead($installer.FullName)
+          try {
+            $actualSha512 = [Convert]::ToBase64String($sha512.ComputeHash($stream))
+          }
+          finally {
+            $stream.Dispose()
+            $sha512.Dispose()
+          }
+          if ($actualSha512 -ne $topLevelSha512) {
+            throw 'Installer SHA-512 does not match latest.yml'
+          }
+
+          $sha256 = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
+          $checksum = "$($installer.FullName).sha256"
+          "$sha256  $($installer.Name)" | Set-Content -Encoding ascii $checksum
+
+          if (-not (Test-Path $expectedBlockmap)) { throw "Expected blockmap not found: $expectedBlockmap" }
+          Write-Host "Validated updater metadata against installer: $($installer.Name)"
+          Write-Host "Validated blockmap: $([System.IO.Path]::GetFileName($expectedBlockmap))"
+      - name: Attest installer build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'release/*.exe'
+      - name: Create one draft release with all updater assets
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem release -Filter '*.exe' | Select-Object -First 1
+          $blockmap = Get-ChildItem release -Filter '*.blockmap' | Select-Object -First 1
+          $checksum = Get-Item "$($installer.FullName).sha256"
+          gh release create "v$env:VERSION" $installer.FullName $blockmap.FullName (Join-Path (Resolve-Path release) 'latest.yml') $checksum.FullName --draft --title "Anchor Desktop $env:VERSION" --notes "Windows desktop release $env:VERSION. Review the installer checksum and build provenance before publishing." --target $env:GITHUB_SHA
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload installer and updater metadata as workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Anchor-Desktop-Windows-x64-Release
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest.yml
+            release/*.sha256
+          if-no-files-found: error
+          retention-days: 30

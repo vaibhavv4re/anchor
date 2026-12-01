@@ -149,6 +149,7 @@ export class TaxConfigurationModel {
           'BEVERAGES & BAR': 'RESTAURANT_BEVERAGE',
           'BEVERAGES': 'RESTAURANT_BEVERAGE',
           'BEVERAGE': 'RESTAURANT_BEVERAGE',
+          'MOCKTAILS': 'RESTAURANT_BEVERAGE',
           'BAR': 'RESTAURANT_BEVERAGE',
           // Anchor's live menu categories. These are fiscal mappings, not
           // POS routing/domain guesses; mocktails and packaged soft drinks

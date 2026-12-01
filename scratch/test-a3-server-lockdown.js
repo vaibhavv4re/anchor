@@ -68,7 +68,7 @@ async function main() {
   check('server-reachable unknown PIN rejected', bad && bad.success === false);
 
   // ---- Offline-dev mode (server auth disabled): data-driven local path only ----
-  delete process.env.AUTH_MODE;
+  process.env.AUTH_MODE = 'local';
   const localEngine = new AuthEngine({ dataGateway: stubDg });
   const localEmp = await localEngine.authenticate('222222', 'TEST-SCREEN-C');
   check('offline-dev real employee PIN authenticates from data', localEmp && localEmp.success === true);

@@ -60,7 +60,9 @@
        works; only offline shell caching is lost). -->
   <script>
     window.addEventListener('load', () => {
-      if ('serviceWorker' in navigator) {
+      // Service workers require an HTTP(S) secure context. Electron loads the
+      // packaged app from file://, so skip PWA registration in desktop mode.
+      if (['http:', 'https:'].includes(window.location.protocol) && 'serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch((err) => {
           console.warn('[PWA] Service worker registration failed (app still runs):', err);
         });
