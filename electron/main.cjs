@@ -2,10 +2,12 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { loadPrinterConfig, savePrinterConfig, testNetworkPrinter, printNetworkTicket } = require('./printer-service.cjs');
 
 const APP_ENTRY = path.join(__dirname, '..', 'index.html');
 let mainWindow;
 let updatePromptOpen = false;
+let printerConfig;
 
 function isTrustedAppFrame(frame) {
   try {
@@ -30,6 +32,29 @@ function registerIpc() {
   ipcMain.handle('anchor:list-printers', async (event) => {
     assertTrustedSender(event);
     return mainWindow.webContents.getPrintersAsync();
+  });
+
+  ipcMain.handle('anchor:printer-config:get', (event) => {
+    assertTrustedSender(event);
+    return printerConfig;
+  });
+
+  ipcMain.handle('anchor:printer-config:save', (event, input) => {
+    assertTrustedSender(event);
+    printerConfig = savePrinterConfig(app.getPath('userData'), input);
+    return printerConfig;
+  });
+
+  ipcMain.handle('anchor:printer:test', async (event, stationId) => {
+    assertTrustedSender(event);
+    if (typeof stationId !== 'string' || stationId.length > 32) throw new Error('Invalid printer station');
+    return testNetworkPrinter(printerConfig, stationId);
+  });
+
+  ipcMain.handle('anchor:printer:print-ticket', async (event, payload = {}) => {
+    assertTrustedSender(event);
+    if (!payload || typeof payload !== 'object' || typeof payload.stationId !== 'string') throw new Error('Invalid printer ticket request');
+    return printNetworkTicket(printerConfig, payload.stationId, payload.ticket);
   });
 
   ipcMain.handle('anchor:print-current-page', async (event, options = {}) => {
@@ -133,6 +158,7 @@ function createWindow() {
 
 app.whenReady().then(() => {
   app.setAppUserModelId('com.anchor.restaurantos');
+  printerConfig = loadPrinterConfig(app.getPath('userData'));
   registerIpc();
   createWindow();
   configureAutoUpdates();
