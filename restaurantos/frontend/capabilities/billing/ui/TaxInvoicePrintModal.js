@@ -85,7 +85,20 @@ export class TaxInvoicePrintModal {
     const restaurantName = tenant.name || 'Anchor Bistro & Cafe';
     const gstin = tenant.gstin || '27AAAAA0000A1Z5';
     const fssai = tenant.fssaiLicenseNo || '12421008000123';
-    const address = tenant.address || 'Shop 4 & 5, Ocean Heights, Carter Road, Bandra West, Mumbai 400050';
+    const addressValue = tenant.address;
+    const address = typeof addressValue === 'string'
+      ? addressValue
+      : (addressValue && typeof addressValue === 'object'
+        ? [
+            addressValue.line1 || addressValue.addressLine1 || addressValue.building,
+            addressValue.line2 || addressValue.addressLine2 || addressValue.street,
+            addressValue.area || addressValue.locality || addressValue.landmark,
+            addressValue.city || addressValue.district,
+            addressValue.state,
+            addressValue.pincode || addressValue.postalCode || addressValue.zip,
+            addressValue.country
+          ].filter(Boolean).join(', ')
+        : '') || 'Address not configured';
     const phone = tenant.phone || '+91 98200 12345';
 
     const tableNo = proj ? proj.tableNumber : (activeRev ? activeRev.tableNumber : 1);
@@ -309,7 +322,8 @@ export class TaxInvoicePrintModal {
         const rate = Number(item.price) || 0;
         const amount = Number(item.lineTotal) || (rate * qty);
         lines.push(qty + ' x ' + name);
-        lines.push('  ' + this._money(rate) + ' each  ' + this._money(amount));
+        lines.push('  Rate: ' + this._money(rate));
+        lines.push('  Amount: ' + this._money(amount));
       }
       if (section.subtotal !== undefined) lines.push('Section subtotal: ' + this._money(section.subtotal));
     }
@@ -330,15 +344,13 @@ export class TaxInvoicePrintModal {
     }
     if (!(m.charges || []).length && m.serviceCharge > 0) lines.push('Service charge: ' + this._money(m.serviceCharge));
     lines.push('================================');
-    lines.push('GRAND TOTAL: ' + this._money(m.grandTotal));
+    lines.push('GRAND TOTAL');
+    lines.push(this._money(m.grandTotal));
     lines.push('Status: ' + (this.provisional ? 'AWAITING APPROVAL' : (m.isPaid ? 'PAID / SETTLED' : 'UNPAID')));
     lines.push('--------------------------------');
     lines.push('Thank you for dining with us!');
     lines.push('Powered by Anchor RestaurantOS');
-    return {
-      ticketType,
-      contentLines: lines
-    };
+    return { ticketType, contentLines: lines };
   }
 
   async _printCounterCopies(button) {
