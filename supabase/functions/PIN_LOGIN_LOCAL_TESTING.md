@@ -46,8 +46,8 @@ npm run desktop:dev
 ```
 
 Test:
-- Superadmin bootstrap PIN: `212121`
-- Tenant-admin bootstrap PIN: `181818`
+- Superadmin bootstrap PIN: the local value configured in `SUPERADMIN_PIN`
+- Tenant-admin bootstrap PIN: the local value configured in `TENANT_ADMIN_PIN`
 - A valid employee PIN from the local test database
 - An invalid PIN
 - Missing or malformed function secrets (must fail closed)
