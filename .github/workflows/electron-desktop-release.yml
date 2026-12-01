@@ -24,39 +24,47 @@ jobs:
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME -replace '^desktop-v', ''
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
           npm version $version --no-git-tag-version
       - name: Install dependencies
         run: npm install
       - name: Verify source modules
         run: npm run check
-      - name: Build and publish draft Windows release
-        run: npm run desktop:publish:win
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
-      - name: Generate SHA-256 checksum
+      - name: Build Windows installer without publishing intermediate releases
+        run: npm run desktop:build:win
+      - name: Generate SHA-256 checksum and validate update metadata
         shell: pwsh
         run: |
           $installer = Get-ChildItem release -Filter '*.exe' | Select-Object -First 1
+          $blockmap = Get-ChildItem release -Filter '*.blockmap' | Select-Object -First 1
+          $latest = Join-Path (Resolve-Path release) 'latest.yml'
           if (-not $installer) { throw 'Windows installer was not produced' }
+          if (-not $blockmap) { throw 'Windows installer blockmap was not produced' }
+          if (-not (Test-Path $latest)) { throw 'electron-updater latest.yml metadata was not produced' }
           $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
-          "$hash  $($installer.Name)" | Set-Content -Encoding ascii "$($installer.FullName).sha256"
+          $checksum = "$($installer.FullName).sha256"
+          "$hash  $($installer.Name)" | Set-Content -Encoding ascii $checksum
       - name: Attest installer build provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: 'release/*.exe'
-      - name: Attach checksum to draft release
+      - name: Create one draft release with all updater assets
         shell: pwsh
-        run: gh release upload $env:GITHUB_REF_NAME release/*.sha256 --clobber
+        run: |
+          $installer = Get-ChildItem release -Filter '*.exe' | Select-Object -First 1
+          $blockmap = Get-ChildItem release -Filter '*.blockmap' | Select-Object -First 1
+          $checksum = Get-Item "$($installer.FullName).sha256"
+          gh release create "v$env:VERSION" $installer.FullName $blockmap.FullName (Join-Path (Resolve-Path release) 'latest.yml') $checksum.FullName --draft --title "Anchor Desktop $env:VERSION" --notes "Windows desktop release $env:VERSION. Review the installer checksum and build provenance before publishing." --target $env:GITHUB_SHA
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Upload installer and checksum as workflow artifacts
+      - name: Upload installer and updater metadata as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Anchor-Desktop-Windows-x64-Release
           path: |
             release/*.exe
+            release/*.blockmap
+            release/latest.yml
             release/*.sha256
           if-no-files-found: error
           retention-days: 30
