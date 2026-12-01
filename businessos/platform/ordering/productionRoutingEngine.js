@@ -25,6 +25,62 @@ class ProductionRoutingEngine {
     return null;
   }
 
+  _printProductionTicket(ticket) {
+    if (typeof window === 'undefined' || !window.anchorDesktop ||
+        typeof window.anchorDesktop.printNetworkTicket !== 'function') {
+      return;
+    }
+
+    const isBar = ticket.ticketType === 'BOT';
+    const stationId = isBar ? 'bar' : 'kitchen';
+    const items = (ticket.items || []).map((item) => {
+      const modifiers = Array.isArray(item.selectedModifiers)
+        ? item.selectedModifiers.join(', ')
+        : (typeof item.selectedModifiers === 'string' ? item.selectedModifiers : '');
+      const notes = [
+        item.notes,
+        item.specialInstructions,
+        item.instructions,
+        modifiers
+      ].filter(Boolean).join(' | ');
+
+      return {
+        quantity: item.quantity,
+        name: item.name || item.itemName || item.itemCode || 'Item',
+        ...(notes ? { notes } : {})
+      };
+    });
+
+    const printPayload = {
+      ticketType: ticket.ticketType,
+      title: isBar ? 'ANCHOR BAR ORDER' : 'ANCHOR KITCHEN ORDER',
+      orderNumber: ticket.orderNumber || ticket.id,
+      table: ticket.tableCode || `T-${ticket.tableNumber || 1}`,
+      items,
+      footer: `WAITER: ${ticket.waiterId || 'Staff'}`
+    };
+
+    window.anchorDesktop.printNetworkTicket(stationId, printPayload)
+      .then((result) => {
+        console.info(`[productionRoutingEngine] ${ticket.ticketType} submitted to ${stationId} printer`, result);
+        platformEventBus.publish('printer:job_submitted', {
+          ticketId: ticket.ticketId || ticket.id,
+          ticketType: ticket.ticketType,
+          stationId,
+          result
+        });
+      })
+      .catch((error) => {
+        console.error(`[productionRoutingEngine] ${ticket.ticketType} print failed for ${stationId}:`, error);
+        platformEventBus.publish('printer:job_failed', {
+          ticketId: ticket.ticketId || ticket.id,
+          ticketType: ticket.ticketType,
+          stationId,
+          message: error && error.message ? error.message : String(error)
+        });
+      });
+  }
+
   _initSubscriber() {
     // Intercept confirmed orders for automatic ticket splitting & routing
     platformEventBus.subscribe('order:confirmed', (envelope) => {
@@ -175,6 +231,10 @@ class ProductionRoutingEngine {
       // 4. Model B Architecture: Stock deduction does NOT occur on order:confirmed.
       // Items remain QUEUED. Consumption is triggered when Chef marks KOT items READY in KDS.
     }
+
+    // Submit only newly-created production tickets. Existing tickets returned by
+    // the idempotency guards above are deliberately not reprinted on refresh/replay.
+    createdTickets.forEach((ticket) => this._printProductionTicket(ticket));
 
     return createdTickets;
   }
