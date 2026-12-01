@@ -18,11 +18,11 @@
  * Prefer local/staging. Do not use employee or privileged production PINs for
  * routine verification.
  */
-const supabaseUrl = String(process.env.SUPABASE_URL || '').trim().replace(/\\/+$/, '');
+const supabaseUrl = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const anonKey = String(process.env.SUPABASE_ANON_KEY || '').trim();
 const pin = String(process.env.PIN_LOGIN_TEST_PIN || '').trim();
 
-if (!supabaseUrl || !anonKey || !/^\\d{6}$/.test(pin)) {
+if (!supabaseUrl || !anonKey || !/^\d{6}$/.test(pin)) {
   console.error('Refusing to run: set SUPABASE_URL, SUPABASE_ANON_KEY, and PIN_LOGIN_TEST_PIN (six digits).');
   process.exit(2);
 }
