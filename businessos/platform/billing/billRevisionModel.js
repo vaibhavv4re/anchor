@@ -39,15 +39,25 @@ class BillRevisionModel {
   _enrichItemsForTax(items = [], tenantId = null) {
     return (items || []).map(it => {
       const itemCode = it.itemCode || it.itemId || it.id || null;
-      let category = it.category || it.rawCategory || null;
-      if (!category && itemCode) {
+      let menuItem = null;
+      if (itemCode) {
         try {
-          const mi = menuMasterModel.getItem(itemCode)
+          menuItem = menuMasterModel.getItem(itemCode)
             || menuMasterModel.getAllMenuItems().find(m => m.itemCode === itemCode || m.id === itemCode);
-          if (mi) category = mi.category;
         } catch (_) {}
       }
-      return { ...it, itemCode, category };
+
+      // Preserve line-level values, but always enrich from the authoritative
+      // menu master so fiscal metadata is not lost when a line already has a category.
+      const category = it.category || it.rawCategory || (menuItem && menuItem.category) || null;
+      return {
+        ...it,
+        itemCode,
+        category,
+        taxCategoryCode: it.taxCategoryCode || (menuItem && menuItem.taxCategoryCode) || null,
+        fiscalClassification: it.fiscalClassification || (menuItem && menuItem.fiscalClassification) || null,
+        isLiquor: it.isLiquor !== undefined ? it.isLiquor : (menuItem ? menuItem.isLiquor : undefined)
+      };
     });
   }
 
@@ -203,7 +213,9 @@ class BillRevisionModel {
           price: parseFloat(it.price || it.unitPrice || 0),
           lineTotal: parseFloat(it.lineTotal || (parseFloat(it.price || 0) * (it.quantity || 1))),
           category: it.category || it.rawCategory || null,
-          taxCategoryCode: lineTax.taxCategoryCode || null,
+          fiscalClassification: it.fiscalClassification || null,
+          isLiquor: it.isLiquor === true,
+          taxCategoryCode: lineTax.taxCategoryCode || it.taxCategoryCode || null,
           taxRuleCode: lineTax.taxRuleCode || null
         };
       }),
