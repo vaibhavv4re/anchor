@@ -118,7 +118,7 @@ export class IdentityModel {
   async resetPin(identityId, newPin) {
     const cleanPin = String(newPin || '').trim();
     if (!identityId) throw new Error('This staff account has no linked identity record.');
-    if (!/^\\d{6}$/.test(cleanPin)) throw new Error('PIN must be exactly six digits.');
+    if (!/^\d{6}$/.test(cleanPin)) throw new Error('PIN must be exactly six digits.');
 
     // Credential mutations go through the trusted Edge Function. The browser
     // must never PATCH identities directly or hold a service-role credential.
