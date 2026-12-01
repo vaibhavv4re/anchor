@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { defaultPrinterConfig, validatePrinterConfig, buildEscPosTicket } = require('../electron/printer-service.cjs');
+const net = require('node:net');
+const { defaultPrinterConfig, validatePrinterConfig, buildEscPosTicket, printNetworkTicket } = require('../electron/printer-service.cjs');
 
 test('default configuration provides separate network endpoints for all stations', () => {
   const config = defaultPrinterConfig();
@@ -29,4 +30,81 @@ test('ticket formatter emits ESC/POS framing and actual newline characters', () 
   assert.match(output, /ANCHOR KITCHEN\nKOT-101\nTable: T-04/);
   assert.match(output, /2 x Paneer Tikka\n  - Medium spice/);
   assert.equal(data[data.length - 1], 0x00);
+});
+
+
+test('production ticket transport sends KOT payload to the configured kitchen endpoint', async () => {
+  const server = net.createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const received = new Promise((resolve, reject) => {
+    server.once('connection', (socket) => {
+      const chunks = [];
+      socket.on('data', (chunk) => chunks.push(chunk));
+      socket.on('end', () => resolve(Buffer.concat(chunks)));
+      socket.on('error', reject);
+    });
+  });
+
+  try {
+    const config = defaultPrinterConfig();
+    config.stations.kitchen.host = '127.0.0.1';
+    config.stations.kitchen.port = port;
+    const result = await printNetworkTicket(config, 'kitchen', {
+      ticketType: 'KOT',
+      title: 'ANCHOR KITCHEN ORDER',
+      orderNumber: 'TEST-KOT-1',
+      table: 'T-04',
+      items: [{ quantity: 2, name: 'Paneer Tikka', notes: 'No onion | Extra spicy' }]
+    });
+    const output = await received;
+    const text = output.toString('utf8');
+
+    assert.equal(result.accepted, true);
+    assert.match(text, /ANCHOR KITCHEN ORDER/);
+    assert.match(text, /TEST-KOT-1/);
+    assert.match(text, /Table: T-04/);
+    assert.match(text, /2 x Paneer Tikka/);
+    assert.match(text, /No onion \| Extra spicy/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('production ticket transport sends BOT payload to the configured bar endpoint', async () => {
+  const server = net.createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const received = new Promise((resolve, reject) => {
+    server.once('connection', (socket) => {
+      const chunks = [];
+      socket.on('data', (chunk) => chunks.push(chunk));
+      socket.on('end', () => resolve(Buffer.concat(chunks)));
+      socket.on('error', reject);
+    });
+  });
+
+  try {
+    const config = defaultPrinterConfig();
+    config.stations.bar.host = '127.0.0.1';
+    config.stations.bar.port = port;
+    const result = await printNetworkTicket(config, 'bar', {
+      ticketType: 'BOT',
+      title: 'ANCHOR BAR ORDER',
+      orderNumber: 'TEST-BOT-1',
+      table: 'T-05',
+      items: [{ quantity: 1, name: 'Fresh Lime Soda', notes: 'Sweet and salted' }]
+    });
+    const output = await received;
+    const text = output.toString('utf8');
+
+    assert.equal(result.accepted, true);
+    assert.match(text, /ANCHOR BAR ORDER/);
+    assert.match(text, /TEST-BOT-1/);
+    assert.match(text, /Table: T-05/);
+    assert.match(text, /1 x Fresh Lime Soda/);
+    assert.match(text, /Sweet and salted/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
