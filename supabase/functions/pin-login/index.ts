@@ -160,8 +160,20 @@ Deno.serve(async (req: Request) => {
     }
     const identities = await identityResponse.json();
 
-    if (Array.isArray(identities) && identities.length > 0) {
+    if (Array.isArray(identities) && identities.length > 1) {
+      // A PIN must resolve to exactly one active identity. Selecting the first
+      // row makes duplicate hashes an account-takeover / tenant-confusion risk.
+      console.error('[pin-login] Ambiguous PIN: multiple active identities matched.');
+      return json({ error: 'AUTH_IDENTITY_AMBIGUOUS' }, 403);
+    }
+
+    if (Array.isArray(identities) && identities.length === 1) {
       const identity = identities[0];
+      if (!identity.id || !identity.tenant_id) {
+        console.error('[pin-login] Identity is missing its id or tenant scope.');
+        return json({ error: 'AUTH_IDENTITY_INVALID' }, 403);
+      }
+
       const employeeResponse = await fetch(
         `${supabaseUrl}/rest/v1/employees?identity_id=eq.${encodeURIComponent(identity.id)}&status=eq.ACTIVE&select=*`,
         { headers }
@@ -171,16 +183,30 @@ Deno.serve(async (req: Request) => {
         return json({ error: 'AUTH_BACKEND_UNAVAILABLE' }, 503);
       }
       const employees = await employeeResponse.json();
-      const employee = Array.isArray(employees) ? employees[0] : null;
+
+      if (!Array.isArray(employees) || employees.length > 1) {
+        console.error('[pin-login] Ambiguous identity-to-employee relationship.');
+        return json({ error: 'AUTH_EMPLOYEE_AMBIGUOUS' }, 403);
+      }
+
+      const employee = employees[0] || null;
+      if (employee && employee.tenant_id !== identity.tenant_id) {
+        console.error('[pin-login] Identity and employee tenant scopes do not match.');
+        return json({ error: 'AUTH_TENANT_MISMATCH' }, 403);
+      }
 
       if (employee) {
+        if (!employee.id || !employee.role_id || !employee.workspace_default) {
+          console.error('[pin-login] Employee is missing required authorization attributes.');
+          return json({ error: 'AUTH_EMPLOYEE_INVALID' }, 403);
+        }
         claims = {
           sub: employee.id,
-          tenant_id: employee.tenant_id || identity.tenant_id || 'tenant_h0qc7wf',
-          role_id: employee.role_id || 'role-waiter',
-          workspace: employee.workspace_default || 'waiter'
+          tenant_id: employee.tenant_id,
+          role_id: employee.role_id,
+          workspace: employee.workspace_default
         };
-      } else if ((identity.tenant_id || '') === 'system') {
+      } else if (identity.tenant_id === 'system' && identity.id === 'id-superadmin') {
         claims = {
           sub: identity.id,
           tenant_id: 'system',
