@@ -166,11 +166,27 @@ Deno.serve(async (req: Request) => {
   const base = supabaseUrl.replace(/\/+$/, '');
   const actorRole = claims.role_id || '';
   const isSuperadmin = actorRole === 'role-superadmin' && claims.tenant_id === 'system';
+  // The currently deployed pin-login issues the tenant bootstrap/admin token
+  // with sub equal to tenant_id (not the newer branch's
+  // "tenant-admin-bootstrap" marker). Treat that exact signed claim shape as
+  // a tenant-admin principal, but confirm the tenant still exists.
+  const isTenantAdminPrincipal = actorRole === 'role-admin' &&
+    claims.tenant_id !== 'system' && claims.sub === claims.tenant_id;
+
+  if (isTenantAdminPrincipal) {
+    const tenantLookup = await rest<Array<{ tenant_id: string }>>(
+      `${base}/rest/v1/tenants?tenant_id=eq.${encodeURIComponent(claims.tenant_id || '')}&select=tenant_id&limit=1`,
+      serviceKey
+    );
+    if (!tenantLookup.ok || !tenantLookup.data?.length) {
+      return json({ error: 'FORBIDDEN', message: 'Tenant administrator access is no longer active.' }, 403);
+    }
+  }
 
   // Re-check employee status and role on every sensitive operation. This
   // prevents a stale eight-hour JWT from retaining reset privileges after the
   // caller has been disabled or demoted.
-  if (!isSuperadmin && claims.sub !== 'tenant-admin-bootstrap') {
+  if (!isSuperadmin && !isTenantAdminPrincipal && claims.sub !== 'tenant-admin-bootstrap') {
     const actorLookup = await rest<Array<{ id: string; tenant_id: string; role_id: string; status: string }>>(
       `${base}/rest/v1/employees?id=eq.${encodeURIComponent(claims.sub || '')}&tenant_id=eq.${encodeURIComponent(claims.tenant_id || '')}&select=id,tenant_id,role_id,status&limit=1`,
       serviceKey
