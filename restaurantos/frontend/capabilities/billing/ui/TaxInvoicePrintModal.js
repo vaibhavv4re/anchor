@@ -274,6 +274,95 @@ export class TaxInvoicePrintModal {
     });
   }
 
+  _money(value) {
+    return 'Rs ' + (Number(value) || 0).toFixed(2);
+  }
+
+  _buildCounterCopy(ticketType) {
+    const m = this._readModel();
+    const label = ticketType === 'HOTEL_COPY' ? 'HOTEL COPY' : 'CUSTOMER COPY';
+    const lines = [
+      m.restaurantName,
+      m.address,
+      'TEL: ' + m.phone,
+      'GSTIN: ' + m.gstin,
+      'FSSAI: ' + m.fssai,
+      '================================',
+      label,
+      this.provisional ? 'PROVISIONAL SETTLEMENT' : 'TAX INVOICE',
+      'Invoice: ' + m.invoiceNo,
+      m.barInvoiceNo ? 'Bar Invoice: ' + m.barInvoiceNo : '',
+      m.settlementId ? 'Settlement: ' + m.settlementId : '',
+      'Table: ' + m.tableNo + ' (' + m.tableCode + ')',
+      'Waiter: ' + m.waiterName,
+      'Date: ' + new Date().toLocaleString('en-IN'),
+      '--------------------------------'
+    ].filter(Boolean);
+
+    const sections = (m.fiscalSections || []).filter(s => s && Array.isArray(s.items) && s.items.length);
+    const itemGroups = sections.length ? sections : [{ label: 'ITEMS', items: m.items || [] }];
+    for (const section of itemGroups) {
+      lines.push(String(section.label || section.section || 'ITEMS').toUpperCase());
+      for (const item of section.items) {
+        const name = item.name || item.itemName || 'Item';
+        const qty = Number(item.quantity) || 1;
+        const rate = Number(item.price) || 0;
+        const amount = Number(item.lineTotal) || (rate * qty);
+        lines.push(qty + ' x ' + name);
+        lines.push('  ' + this._money(rate) + ' each  ' + this._money(amount));
+      }
+      if (section.subtotal !== undefined) lines.push('Section subtotal: ' + this._money(section.subtotal));
+    }
+    lines.push('--------------------------------');
+    lines.push('Gross subtotal: ' + this._money(m.grossSales));
+    if (m.discountsTotal > 0) {
+      lines.push('Discounts: -' + this._money(m.discountsTotal));
+      for (const discount of (m.discountRecords || [])) {
+        lines.push((discount.reason || discount.discountType || 'Discount') + ': -' + this._money(discount.discountAmount));
+      }
+    }
+    lines.push('Taxable value: ' + this._money(m.taxableAmount));
+    for (const tax of (m.taxLines || [])) {
+      lines.push((tax.type === 'LIQUOR_VAT' ? 'VAT' : (tax.type || 'Tax')) + ' (' + (Number(tax.rate) || 0) + '%): ' + this._money(tax.amount));
+    }
+    for (const charge of (m.charges || [])) {
+      lines.push(String(charge.type || 'Charge').replace(/_/g, ' ') + ': ' + this._money(charge.amount));
+    }
+    if (!(m.charges || []).length && m.serviceCharge > 0) lines.push('Service charge: ' + this._money(m.serviceCharge));
+    lines.push('================================');
+    lines.push('GRAND TOTAL: ' + this._money(m.grandTotal));
+    lines.push('Status: ' + (this.provisional ? 'AWAITING APPROVAL' : (m.isPaid ? 'PAID / SETTLED' : 'UNPAID')));
+    lines.push('--------------------------------');
+    lines.push('Thank you for dining with us!');
+    lines.push('Powered by Anchor RestaurantOS');
+    return {
+      ticketType,
+      contentLines: lines
+    };
+  }
+
+  async _printCounterCopies(button) {
+    if (!window.anchorDesktop || typeof window.anchorDesktop.printCounterBillCopies !== 'function') {
+      throw new Error('Counter silent printing is available only in the Anchor desktop app');
+    }
+    const copies = [
+      this._buildCounterCopy('CUSTOMER_COPY'),
+      this._buildCounterCopy('HOTEL_COPY')
+    ];
+    button.disabled = true;
+    button.textContent = 'Printing both copies...';
+    try {
+      const result = await window.anchorDesktop.printCounterBillCopies(copies);
+      if (!result || result.accepted !== true || result.copies !== 2) {
+        throw new Error('The Counter printer did not accept both bill copies');
+      }
+      button.textContent = 'Printed customer + hotel copies';
+      return result;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   bindEvents() {
     const closeBtn = this.modalEl.querySelector('#btn-close-print-modal');
     if (closeBtn) {
@@ -285,23 +374,17 @@ export class TaxInvoicePrintModal {
 
     const printBtn = this.modalEl.querySelector('#btn-do-browser-print');
     if (printBtn) {
-      printBtn.addEventListener('click', () => {
-        // Provisional customer copies are non-fiscal previews: printing them
-        // must not issue either invoice in a mixed Food/Bar settlement.
-        if (this.provisional) {
-          this._openPrintWindow();
-          return;
+      printBtn.textContent = 'Print Customer + Hotel Copies';
+      printBtn.addEventListener('click', async () => {
+        try {
+          // Printing provisional copies never creates or consumes invoice numbers.
+          // Official invoice data is read from the already-issued invoice model.
+          await this._printCounterCopies(printBtn);
+        } catch (error) {
+          console.error('[Anchor Counter Printer] Bill printing failed:', error);
+          alert('Unable to print both bill copies: ' + (error.message || 'Unknown printer error'));
+          printBtn.textContent = 'Retry Customer + Hotel Copies';
         }
-        // First print of a mixed bill commits the linked FOOD/BAR invoice pair
-        // (idempotent), so the printed slip carries real GST + VAT numbers.
-        if (this._mixedPending && typeof this.onIssueSplit === 'function' && !this._splitResult) {
-          try {
-            const res = this.onIssueSplit();
-            if (res && res.foodInvoice) this._splitResult = res;
-          } catch (err) { console.warn('[TaxInvoicePrintModal] split issue error:', err && err.message); }
-          this.paintDocuments();
-        }
-        this._openPrintWindow();
       });
     }
   }
