@@ -58,7 +58,7 @@ test('counter receipt wraps long lines to the configured paper width and centers
       'GRAND TOTAL'
     ]
   }, 58);
-  const output = data.toString('utf8').split('\\n');
+  const output = data.toString('utf8').slice(5).split('\n');
   assert.equal(output[0].trim(), 'ANCHOR HARBOUR BAR & KITCHEN');
   assert.ok(output[0].startsWith(' '), 'centered heading should have left padding');
   assert.ok(output[1].length <= 32);
