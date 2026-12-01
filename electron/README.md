@@ -75,6 +75,7 @@ The release workflow requires the repository's default `GITHUB_TOKEN` to have Co
 - The Windows spooler path and the virtual network ESC/POS path are separate. The smoke-test script validates the virtual printer endpoints, not Anchor's live order-printing flow.
 - Silent printing currently prints the current rendered page; it is not yet a KOT/BOT/receipt template or routing implementation.
 - Printer discovery and print submission require validation on real Windows hardware. Electron's print callback confirms spooler submission, not physical paper output.
-- A station configuration and network ESC/POS transport are implemented in the Electron main process. There is not yet an operator-facing configuration screen or automatic order-to-station routing.
+- The Electron-only Printer Settings screen is available to Admin, Owner and Manager roles. It discovers installed Windows printers and configures Counter, Kitchen and Bar independently. Settings are saved locally in the desktop app's userData folder, not synced to other terminals.
+- Network ESC/POS test printing is supported from the settings screen. Windows printer selection can be saved, but station ticket printing and test printing through the Windows spooler are not yet connected.
 - Network writes are reported as accepted when Node completes the socket write; this is not proof that paper physically printed. Durable job persistence, retry/deduplication, paper-out status, and reconnect recovery are not implemented yet.
 - The Windows spooler transport remains available through the existing page-print API; unified station-to-Windows-printer ticket printing is a later step.
