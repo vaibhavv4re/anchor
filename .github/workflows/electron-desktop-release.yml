@@ -32,18 +32,70 @@ jobs:
         run: npm run check
       - name: Build Windows installer without publishing intermediate releases
         run: npm run desktop:build:win
-      - name: Generate SHA-256 checksum and validate update metadata
+      - name: Align installer assets with electron-updater metadata
         shell: pwsh
         run: |
-          $installer = Get-ChildItem release -Filter '*.exe' | Select-Object -First 1
-          $blockmap = Get-ChildItem release -Filter '*.blockmap' | Select-Object -First 1
-          $latest = Join-Path (Resolve-Path release) 'latest.yml'
-          if (-not $installer) { throw 'Windows installer was not produced' }
-          if (-not $blockmap) { throw 'Windows installer blockmap was not produced' }
+          $releaseDir = (Resolve-Path release).Path
+          $latest = Join-Path $releaseDir 'latest.yml'
           if (-not (Test-Path $latest)) { throw 'electron-updater latest.yml metadata was not produced' }
-          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
+
+          $metadata = Get-Content $latest -Raw
+          $urlMatch = [regex]::Match($metadata, '(?m)^\s*-\s*url:\s*(.+?)\s*$')
+          $pathMatch = [regex]::Match($metadata, '(?m)^path:\s*(.+?)\s*$')
+          $sizeMatch = [regex]::Match($metadata, '(?m)^size:\s*(\d+)\s*$')
+          $shaMatch = [regex]::Match($metadata, '(?m)^sha512:\s*[''"]?([^''"\r\n]+)')
+          if (-not $urlMatch.Success -or -not $pathMatch.Success -or -not $sizeMatch.Success -or -not $shaMatch.Success) {
+            throw 'latest.yml is missing the expected url, path, size, or sha512 metadata'
+          }
+
+          $metadataName = [System.IO.Path]::GetFileName($pathMatch.Groups[1].Value.Trim())
+          $urlName = [System.IO.Path]::GetFileName($urlMatch.Groups[1].Value.Trim())
+          if ([string]::IsNullOrWhiteSpace($metadataName) -or $metadataName -ne $urlName) {
+            throw "latest.yml url/path filename mismatch: url='$urlName', path='$metadataName'"
+          }
+
+          $installers = @(Get-ChildItem $releaseDir -Filter '*.exe' -File)
+          $blockmaps = @(Get-ChildItem $releaseDir -Filter '*.blockmap' -File)
+          if ($installers.Count -ne 1) { throw "Expected exactly one Windows installer; found $($installers.Count)" }
+          if ($blockmaps.Count -ne 1) { throw "Expected exactly one installer blockmap; found $($blockmaps.Count)" }
+
+          $installer = $installers[0]
+          $blockmap = $blockmaps[0]
+          $expectedInstaller = Join-Path $releaseDir $metadataName
+          $expectedBlockmap = "$expectedInstaller.blockmap"
+
+          if ($installer.FullName -ne $expectedInstaller) {
+            Move-Item -LiteralPath $installer.FullName -Destination $expectedInstaller
+          }
+          if ($blockmap.FullName -ne $expectedBlockmap) {
+            Move-Item -LiteralPath $blockmap.FullName -Destination $expectedBlockmap
+          }
+
+          $installer = Get-Item $expectedInstaller
+          if ($installer.Length -ne [long]$sizeMatch.Groups[1].Value) {
+            throw "Installer size does not match latest.yml: actual=$($installer.Length), metadata=$($sizeMatch.Groups[1].Value)"
+          }
+
+          $sha512 = [System.Security.Cryptography.SHA512]::Create()
+          $stream = [System.IO.File]::OpenRead($installer.FullName)
+          try {
+            $actualSha512 = [Convert]::ToBase64String($sha512.ComputeHash($stream))
+          }
+          finally {
+            $stream.Dispose()
+            $sha512.Dispose()
+          }
+          if ($actualSha512 -ne $shaMatch.Groups[1].Value.Trim()) {
+            throw 'Installer SHA-512 does not match latest.yml'
+          }
+
+          $sha256 = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
           $checksum = "$($installer.FullName).sha256"
-          "$hash  $($installer.Name)" | Set-Content -Encoding ascii $checksum
+          "$sha256  $($installer.Name)" | Set-Content -Encoding ascii $checksum
+
+          if (-not (Test-Path $expectedBlockmap)) { throw "Expected blockmap not found: $expectedBlockmap" }
+          Write-Host "Validated updater metadata against installer: $($installer.Name)"
+          Write-Host "Validated blockmap: $([System.IO.Path]::GetFileName($expectedBlockmap))"
       - name: Attest installer build provenance
         uses: actions/attest-build-provenance@v2
         with:
