@@ -101,7 +101,7 @@ function sendRaw(host, port, payload, timeoutMs = 5000) {
       else resolve({ accepted: true, host, port, bytes: payload.length });
     };
     socket.setTimeout(timeoutMs);
-    socket.once('connect', () => socket.write(payload, (error) => finish(error || null)));
+    socket.once('connect', () => socket.end(payload, () => finish(null)));
     socket.once('timeout', () => finish(new Error('Printer connection timed out after ' + timeoutMs + ' ms')));
     socket.once('error', (error) => finish(new Error('Printer connection failed: ' + error.message)));
     socket.connect({ host, port });
