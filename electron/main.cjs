@@ -71,6 +71,23 @@ function registerIpc() {
     return printNetworkTicket(printerConfig, payload.stationId, payload.ticket);
   });
 
+  ipcMain.handle('anchor:printer:print-counter-copies', async (event, copies = []) => {
+    assertTrustedSender(event);
+    if (!Array.isArray(copies) || copies.length !== 2) throw new Error('Counter printing requires exactly two bill copies');
+    const expected = ['CUSTOMER_COPY', 'HOTEL_COPY'];
+    for (let i = 0; i < copies.length; i++) {
+      if (!copies[i] || typeof copies[i] !== 'object' || copies[i].ticketType !== expected[i] ||
+          !Array.isArray(copies[i].contentLines) || copies[i].contentLines.length > 400) {
+        throw new Error('Invalid counter bill copy payload');
+      }
+    }
+    const results = [];
+    for (const ticket of copies) {
+      results.push(await printNetworkTicket(printerConfig, 'counter', ticket));
+    }
+    return { accepted: true, copies: results.length, results };
+  });
+
   ipcMain.handle('anchor:print-current-page', async (event, options = {}) => {
     assertTrustedSender(event);
     const printerName = typeof options.printerName === 'string' ? options.printerName.trim() : '';
