@@ -12,6 +12,12 @@
 import { kitchenMenuModel } from '../../../../../businessos/platform/kitchen/kitchenMenuModel.js';
 import { masterMenuWorkbookService } from '../../../../../businessos/platform/kitchen/masterMenuWorkbookService.js';
 
+function escapeMenuHtml(value) {
+  return String(value ?? '').replace(/[&<>\"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
 export class KitchenMenuView {
   constructor(deps = {}) {
     this.container = null;
@@ -231,8 +237,9 @@ export class KitchenMenuView {
       return `
         <tr>
           <td>
-            <div style="font-weight:600;">${item.itemName}</div>
-            <div style="font-size:0.75rem; color:var(--text-muted);">${item.itemCode}</div>
+            <div style="font-weight:600;">${escapeMenuHtml(item.itemName)}</div>
+            ${item.description ? `<div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">${escapeMenuHtml(item.description)}</div>` : ''}
+            <div style="font-size:0.75rem; color:var(--text-muted);">${escapeMenuHtml(item.itemCode)}</div>
           </td>
           <td><span class="badge badge-info">${item.category}</span></td>
           <td><span class="badge ${dietBadge}">${item.dietaryType}</span></td>
@@ -543,33 +550,60 @@ export class KitchenMenuView {
       const updatedLabel = updatedAt && !Number.isNaN(new Date(updatedAt).getTime())
         ? new Date(updatedAt).toLocaleString('en-IN')
         : 'Not updated yet';
+      const isFreshCatch = String(item.itemCode || '').toUpperCase() === 'MENU-IRC-006';
 
       return `
         <tr>
           <td>
-            <div style="font-weight:700;">${item.itemName}</div>
-            <div style="font-size:0.75rem; color:var(--text-muted);">${item.itemCode}</div>
+            <div style="font-weight:700;">${escapeMenuHtml(item.itemName)}</div>
+            <div style="font-size:0.75rem; color:var(--text-muted);">${escapeMenuHtml(item.itemCode)}</div>
+            ${isFreshCatch ? '<span class="badge badge-info" style="margin-top:6px;">Editable daily catch</span>' : ''}
           </td>
           <td style="font-weight:700;">${currentPrice}</td>
-          <td style="font-size:0.8rem; color:var(--text-muted);">${updatedLabel}</td>
+          <td style="font-size:0.8rem; color:var(--text-muted);">${escapeMenuHtml(updatedLabel)}</td>
           <td>
-            <div style="display:flex; gap:8px; align-items:center;">
-              <span>₹</span>
-              <input
-                type="number"
-                class="inp-catch-price"
-                data-id="${item.id}"
-                value="${Number(item.sellingPrice) > 0 ? Number(item.sellingPrice) : ''}"
-                min="1"
-                step="1"
-                inputmode="numeric"
-                placeholder="Enter price"
-                aria-label="New selling price for ${item.itemName}"
-                style="width:140px; padding:8px;"
-              >
-              <button class="btn-primary btn-save-catch-price" data-id="${item.id}" style="padding:8px 14px;">
-                Save Price
-              </button>
+            <div style="display:flex; flex-direction:column; gap:8px; min-width:240px;">
+              ${isFreshCatch ? `
+                <label style="font-size:0.75rem; font-weight:700;">Today's Catch / Dish Name</label>
+                <input
+                  type="text"
+                  class="inp-catch-name"
+                  data-id="${escapeMenuHtml(item.id)}"
+                  value="${escapeMenuHtml(item.itemName)}"
+                  maxlength="120"
+                  placeholder="e.g. Tandoori Surmai"
+                  aria-label="Today's catch dish name"
+                  style="width:100%; padding:8px;"
+                >
+                <label style="font-size:0.75rem; font-weight:700;">Menu Description</label>
+                <textarea
+                  class="inp-catch-description"
+                  data-id="${escapeMenuHtml(item.id)}"
+                  maxlength="500"
+                  rows="2"
+                  placeholder="Describe today's fresh catch..."
+                  aria-label="Today's catch menu description"
+                  style="width:100%; padding:8px; resize:vertical;"
+                >${escapeMenuHtml(item.description || '')}</textarea>
+              ` : ''}
+              <div style="display:flex; gap:8px; align-items:center;">
+                <span>₹</span>
+                <input
+                  type="number"
+                  class="inp-catch-price"
+                  data-id="${escapeMenuHtml(item.id)}"
+                  value="${Number(item.sellingPrice) > 0 ? Number(item.sellingPrice) : ''}"
+                  min="1"
+                  step="1"
+                  inputmode="numeric"
+                  placeholder="Enter price"
+                  aria-label="New selling price for ${escapeMenuHtml(item.itemName)}"
+                  style="width:140px; padding:8px;"
+                >
+                <button class="btn-primary btn-save-catch-price" data-id="${escapeMenuHtml(item.id)}" style="padding:8px 14px;">
+                  Save
+                </button>
+              </div>
             </div>
           </td>
         </tr>
@@ -582,6 +616,7 @@ export class KitchenMenuView {
           <h3 style="font-size:1.15rem; margin:0 0 6px;">₹ Catch Pricing</h3>
           <p style="font-size:0.875rem; color:var(--text-muted);">
             Set the customer selling price for catch-priced dishes. The latest price stays active until someone changes it.
+            For Fresh Catch of the Day, enter the actual dish name and menu description as well.
           </p>
         </div>
 
@@ -592,7 +627,7 @@ export class KitchenMenuView {
                 <th>Menu Item</th>
                 <th>Current Selling Price</th>
                 <th>Last Updated</th>
-                <th>Set New Price (per serving)</th>
+                <th>Dish Details & New Price</th>
               </tr>
             </thead>
             <tbody>
@@ -601,7 +636,7 @@ export class KitchenMenuView {
           </table>
         </div>
         <div style="font-size:0.8rem; color:var(--text-muted);">
-          Changes apply to new order items. Existing order lines keep their saved price.
+          Changes apply to new order items. Existing order lines keep their saved price and description.
         </div>
       </div>
     `;
@@ -666,25 +701,44 @@ export class KitchenMenuView {
 
   // 6. EVENT BINDINGS
   bindEvents(tenantId) {
-    // Save manual selling prices for catch-priced menu items.
+    // Persist catch pricing and (for Fresh Catch) the daily dish identity.
     this.container.querySelectorAll('.btn-save-catch-price').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const itemId = btn.dataset.id;
         const priceInput = this.container.querySelector(`.inp-catch-price[data-id="${itemId}"]`);
         const price = priceInput ? Number(priceInput.value) : NaN;
+        const nameInput = this.container.querySelector(`.inp-catch-name[data-id="${itemId}"]`);
+        const descriptionInput = this.container.querySelector(`.inp-catch-description[data-id="${itemId}"]`);
 
         if (!Number.isFinite(price) || price <= 0) {
           alert('Enter a selling price greater than zero.');
           if (priceInput) priceInput.focus();
           return;
         }
+        if (nameInput && !nameInput.value.trim()) {
+          alert("Enter today's catch dish name.");
+          nameInput.focus();
+          return;
+        }
 
+        btn.disabled = true;
+        const originalLabel = btn.textContent;
+        btn.textContent = 'Saving...';
         try {
-          kitchenMenuModel.updateMarketPrice(itemId, price);
-          alert('Catch selling price updated successfully.');
+          await kitchenMenuModel.updateMarketPrice(itemId, price, {
+            ...(nameInput ? { itemName: nameInput.value } : {}),
+            ...(descriptionInput ? { description: descriptionInput.value } : {})
+          });
+          const gateway = this.dataGateway || (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway);
+          const cloudConfirmed = gateway && gateway.isOnline && gateway.cloudAdapter;
+          alert(cloudConfirmed
+            ? 'Catch price and menu details saved to the shared menu.'
+            : 'Catch price and menu details saved on this device and queued for sync when online.');
           this.updateContent();
         } catch (error) {
-          alert(error.message || 'Unable to update catch selling price.');
+          btn.disabled = false;
+          btn.textContent = originalLabel;
+          alert(error.message || 'Unable to save catch price and menu details. No success was reported.');
         }
       });
     });
