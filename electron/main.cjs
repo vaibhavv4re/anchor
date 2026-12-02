@@ -99,6 +99,33 @@ function registerIpc() {
     return { accepted: true, printedCopies: results.length, results };
   });
 
+  // Separate operator-controlled standard printing. This intentionally does not
+  // alter or reuse the silent printer endpoint above.
+  ipcMain.handle('anchor:print-standard-dialog', async (event) => {
+    assertTrustedSender(event);
+
+    return new Promise((resolve, reject) => {
+      mainWindow.webContents.print({
+        silent: false,
+        printBackground: true
+      }, (success, failureReason) => {
+        if (success) {
+          resolve({ accepted: true, mode: 'windows-dialog' });
+          return;
+        }
+
+        // Cancelling the Windows dialog is a normal operator choice, not a
+        // printer failure and must not trigger a misleading error alert.
+        if (/cancel/i.test(String(failureReason || ''))) {
+          resolve({ accepted: false, cancelled: true, mode: 'windows-dialog' });
+          return;
+        }
+
+        reject(new Error(failureReason || 'Windows standard print dialog failed'));
+      });
+    });
+  });
+
   ipcMain.handle('anchor:print-current-page', async (event, options = {}) => {
     assertTrustedSender(event);
     const printerName = typeof options.printerName === 'string' ? options.printerName.trim() : '';
