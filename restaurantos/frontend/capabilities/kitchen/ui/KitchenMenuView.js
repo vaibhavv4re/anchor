@@ -600,7 +600,7 @@ export class KitchenMenuView {
                   aria-label="New selling price for ${escapeMenuHtml(item.itemName)}"
                   style="width:140px; padding:8px;"
                 >
-                <button class="btn-primary btn-save-catch-price" data-id="${escapeMenuHtml(item.id)}" style="padding:8px 14px;">
+                <button type="button" class="btn-primary btn-save-catch-price" data-id="${escapeMenuHtml(item.id)}" style="padding:8px 14px;">
                   Save
                 </button>
               </div>
@@ -703,12 +703,19 @@ export class KitchenMenuView {
   bindEvents(tenantId) {
     // Persist catch pricing and (for Fresh Catch) the daily dish identity.
     this.container.querySelectorAll('.btn-save-catch-price').forEach(btn => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', async (event) => {
+        // This workspace can be mounted inside a parent form. Explicitly prevent
+        // native form submission so the browser does not navigate/reload before
+        // the asynchronous catch-price save completes.
+        event.preventDefault();
+        event.stopPropagation();
+
         const itemId = btn.dataset.id;
-        const priceInput = this.container.querySelector(`.inp-catch-price[data-id="${itemId}"]`);
+        const row = btn.closest('tr') || this.container;
+        const priceInput = row.querySelector('.inp-catch-price');
         const price = priceInput ? Number(priceInput.value) : NaN;
-        const nameInput = this.container.querySelector(`.inp-catch-name[data-id="${itemId}"]`);
-        const descriptionInput = this.container.querySelector(`.inp-catch-description[data-id="${itemId}"]`);
+        const nameInput = row.querySelector('.inp-catch-name');
+        const descriptionInput = row.querySelector('.inp-catch-description');
 
         if (!Number.isFinite(price) || price <= 0) {
           alert('Enter a selling price greater than zero.');
