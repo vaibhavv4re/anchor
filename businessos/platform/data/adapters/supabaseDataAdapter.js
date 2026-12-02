@@ -60,9 +60,12 @@ export class SupabaseDataAdapter {
         if (item.location_code && !item.locationCode) item.locationCode = item.location_code;
         if (item.unit_cost && !item.unitCost) item.unitCost = parseFloat(item.unit_cost);
 
-        // Kitchen domain: kitchen_menu_items
-        if (item.item_name && !item.itemName) item.itemName = item.item_name;
-        if (item.selling_price !== undefined && item.sellingPrice === undefined) item.sellingPrice = parseFloat(item.selling_price);
+        // Kitchen domain: kitchen_menu_items. The normalized SQL columns are
+        // authoritative; always overwrite camelCase values from the JSONB mirror
+        // so an older data snapshot cannot mask a successful price/name edit.
+        if (item.item_name !== undefined && item.item_name !== null) item.itemName = item.item_name;
+        if (item.description !== undefined && item.description !== null) item.description = item.description;
+        if (item.selling_price !== undefined && item.selling_price !== null) item.sellingPrice = parseFloat(item.selling_price);
         if (item.tax_profile && !item.taxProfile) item.taxProfile = item.tax_profile;
         if (item.dietary_type && !item.dietaryType) item.dietaryType = item.dietary_type;
         if (item.portion_size && !item.portionSize) item.portionSize = item.portion_size;

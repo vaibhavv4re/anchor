@@ -128,9 +128,17 @@ export class SupabaseClient {
       
       const data = await resp.json();
       if (Array.isArray(data) && data.length === 0) {
+        // Menu edits are updates to canonical rows, never creates. A zero-row
+        // response can mean the item_code did not match or tenant RLS rejected
+        // the write; report that explicitly rather than attempting a duplicate.
+        if (tableName === 'kitchen_menu_items') {
+          return {
+            success: false,
+            status: resp.status,
+            error: `No kitchen menu item was updated using ${filterKey}. Check item_code and the authenticated tenant session.`
+          };
+        }
         // An UPDATE that matches no identity must never fall through to INSERT.
-        // In particular, identity credentials are security-sensitive and are
-        // mutated only by the staff-pin-reset Edge Function.
         if (tableName === 'identities') {
           return { success: false, error: 'No matching identity row was updated.' };
         }
