@@ -143,7 +143,7 @@ class KitchenMenuModel {
    * Update the manually maintained selling price for a catch-priced dish.
    * Prices must be positive; a zero price is never a valid active selling price.
    */
-  updateMarketPrice(id, price) {
+  async updateMarketPrice(id, price, fields = {}) {
     const normalizedPrice = Number(price);
     if (!Number.isFinite(normalizedPrice) || normalizedPrice <= 0) {
       throw new Error('Enter a selling price greater than zero.');
@@ -154,7 +154,43 @@ class KitchenMenuModel {
       throw new Error('Catch-priced menu item not found.');
     }
 
-    return this.saveItem({ ...item, sellingPrice: normalizedPrice });
+    const isFreshCatch = String(item.itemCode || '').toUpperCase() === 'MENU-IRC-006';
+    const nextName = isFreshCatch && fields.itemName !== undefined
+      ? String(fields.itemName).trim()
+      : item.itemName;
+    const nextDescription = isFreshCatch && fields.description !== undefined
+      ? String(fields.description).trim()
+      : (item.description || '');
+
+    if (isFreshCatch && !nextName) {
+      throw new Error("Enter today's catch dish name.");
+    }
+
+    const nextItem = {
+      ...item,
+      itemName: nextName,
+      description: nextDescription,
+      sellingPrice: normalizedPrice,
+      updatedAt: new Date().toISOString()
+    };
+    const dg = this._getDataGateway();
+
+    // IMPORTANT: kitchen_menu_items is filtered by item_code in Supabase.
+    // Passing the local id (e.g. menu-irc-006) makes getFilterKey target
+    // item_code=eq.menu-irc-006, which matches no row and can create a duplicate.
+    // Use the stable business itemCode for the cloud update.
+    if (dg && dg.isOnline && dg.cloudAdapter && typeof dg.cloudAdapter.update === 'function') {
+      await dg.cloudAdapter.update('kitchen_menu_items', item.itemCode, nextItem);
+      return this.saveItem(nextItem, { sync: false });
+    }
+
+    const savedItem = this.saveItem(nextItem, { sync: false });
+    if (dg && typeof dg.update === 'function') {
+      // Offline path: update the local cache and enqueue the same itemCode-keyed
+      // mutation for replay when connectivity returns.
+      await dg.update('kitchen_menu_items', item.itemCode, savedItem);
+    }
+    return savedItem;
   }
 
   /**
@@ -242,7 +278,7 @@ class KitchenMenuModel {
    * @param {Object} itemData 
    * @returns {Object}
    */
-  saveItem(itemData) {
+  saveItem(itemData, options = {}) {
     const list = offlineStore.getCollection('kitchen_menu_items') || [];
     const now = new Date().toISOString();
 
@@ -304,10 +340,10 @@ class KitchenMenuModel {
 
     if (existingIndex >= 0) {
       list[existingIndex] = { ...list[existingIndex], ...cleanedItem };
-      this._syncToCloud('update', cleanedItem);
+      if (options.sync !== false) this._syncToCloud('update', cleanedItem);
     } else {
       list.push(cleanedItem);
-      this._syncToCloud('create', cleanedItem);
+      if (options.sync !== false) this._syncToCloud('create', cleanedItem);
     }
 
     offlineStore.setCollection('kitchen_menu_items', list);
