@@ -14,6 +14,7 @@
     "test:tax": "node --experimental-default-type=module --test tests/taxConfigurationModel.test.js",
     "test:auth-security": "node --test tests/pinLoginSecurity.contract.test.js",
     "test:printing": "node --experimental-default-type=module --test tests/standardPrinting.test.js",
-    "test:waiter-session": "node --experimental-default-type=module --test tests/waiterSessionRetention.test.js"
+    "test:waiter-session": "node --experimental-default-type=module --test tests/waiterSessionRetention.test.js",
+    "test:catch-pricing": "node --experimental-default-type=module --test tests/catchPricing.test.js"
   }
 }
