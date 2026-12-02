@@ -12,6 +12,12 @@
 import { kitchenMenuModel } from '../../../../../businessos/platform/kitchen/kitchenMenuModel.js';
 import { masterMenuWorkbookService } from '../../../../../businessos/platform/kitchen/masterMenuWorkbookService.js';
 
+function escapeMenuHtml(value) {
+  return String(value ?? '').replace(/[&<>\"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
 export class KitchenMenuView {
   constructor(deps = {}) {
     this.container = null;
@@ -20,6 +26,7 @@ export class KitchenMenuView {
     this.dataGateway = deps.dataGateway || (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway) || null;
     this.onNavigate = deps.onNavigate || (() => {});
     this._session = null; // set at render time
+    this._catchPricingListenerContainer = null;
 
     // Filters for Catalog tab (strictly Kitchen Food domain)
     this.filters = {
@@ -115,6 +122,9 @@ export class KitchenMenuView {
             <button class="btn-secondary btn-tab-trigger ${this.activeTab === 'import' ? 'active' : ''}" data-tab="import" style="padding:6px 14px; font-size:0.875rem;">
               📥 Import Menu
             </button>
+            <button class="btn-secondary btn-tab-trigger ${this.activeTab === 'catch-pricing' ? 'active' : ''}" data-tab="catch-pricing" style="padding:6px 14px; font-size:0.875rem;">
+              ₹ Catch Pricing (5)
+            </button>
             <button class="btn-secondary btn-tab-trigger ${this.activeTab === 'recipe-status' ? 'active' : ''}" data-tab="recipe-status" style="padding:6px 14px; font-size:0.875rem;">
               🔗 Recipe Status (${linkageStats.missingCount} Unlinked)
             </button>
@@ -142,6 +152,8 @@ export class KitchenMenuView {
         return this.renderAvailabilityTab(tenantId);
       case 'import':
         return this.renderImportTab(tenantId);
+      case 'catch-pricing':
+        return this.renderCatchPricingTab(tenantId);
       case 'recipe-status':
         return this.renderRecipeStatusTab(linkageStats, tenantId);
       case 'edit_dish':
@@ -226,8 +238,9 @@ export class KitchenMenuView {
       return `
         <tr>
           <td>
-            <div style="font-weight:600;">${item.itemName}</div>
-            <div style="font-size:0.75rem; color:var(--text-muted);">${item.itemCode}</div>
+            <div style="font-weight:600;">${escapeMenuHtml(item.itemName)}</div>
+            ${item.description ? `<div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">${escapeMenuHtml(item.description)}</div>` : ''}
+            <div style="font-size:0.75rem; color:var(--text-muted);">${escapeMenuHtml(item.itemCode)}</div>
           </td>
           <td><span class="badge badge-info">${item.category}</span></td>
           <td><span class="badge ${dietBadge}">${item.dietaryType}</span></td>
@@ -527,7 +540,110 @@ export class KitchenMenuView {
     `;
   }
 
-  // 5. 🔗 RECIPE STATUS TAB (K-03 Preparation)
+  // 5. ₹ CATCH PRICING — manual selling-price maintenance for market-priced dishes
+  renderCatchPricingTab(tenantId) {
+    const items = kitchenMenuModel.getMarketPricedItems(tenantId);
+    const rows = items.map(item => {
+      const currentPrice = Number(item.sellingPrice) > 0
+        ? `₹${Number(item.sellingPrice).toLocaleString('en-IN')}`
+        : '<span class="badge badge-warning">Price not set</span>';
+      const updatedAt = item.updatedAt || item.updated_at;
+      const updatedLabel = updatedAt && !Number.isNaN(new Date(updatedAt).getTime())
+        ? new Date(updatedAt).toLocaleString('en-IN')
+        : 'Not updated yet';
+      const isFreshCatch = String(item.itemCode || '').toUpperCase() === 'MENU-IRC-006';
+
+      return `
+        <tr>
+          <td>
+            <div style="font-weight:700;">${escapeMenuHtml(item.itemName)}</div>
+            <div style="font-size:0.75rem; color:var(--text-muted);">${escapeMenuHtml(item.itemCode)}</div>
+            ${isFreshCatch ? '<span class="badge badge-info" style="margin-top:6px;">Editable daily catch</span>' : ''}
+          </td>
+          <td style="font-weight:700;">${currentPrice}</td>
+          <td style="font-size:0.8rem; color:var(--text-muted);">${escapeMenuHtml(updatedLabel)}</td>
+          <td>
+            <div style="display:flex; flex-direction:column; gap:8px; min-width:240px;">
+              ${isFreshCatch ? `
+                <label style="font-size:0.75rem; font-weight:700;">Today's Catch / Dish Name</label>
+                <input
+                  type="text"
+                  class="inp-catch-name"
+                  data-id="${escapeMenuHtml(item.id)}"
+                  value="${escapeMenuHtml(item.itemName)}"
+                  maxlength="120"
+                  placeholder="e.g. Tandoori Surmai"
+                  aria-label="Today's catch dish name"
+                  style="width:100%; padding:8px;"
+                >
+                <label style="font-size:0.75rem; font-weight:700;">Menu Description</label>
+                <textarea
+                  class="inp-catch-description"
+                  data-id="${escapeMenuHtml(item.id)}"
+                  maxlength="500"
+                  rows="2"
+                  placeholder="Describe today's fresh catch..."
+                  aria-label="Today's catch menu description"
+                  style="width:100%; padding:8px; resize:vertical;"
+                >${escapeMenuHtml(item.description || '')}</textarea>
+              ` : ''}
+              <div style="display:flex; gap:8px; align-items:center;">
+                <span>₹</span>
+                <input
+                  type="number"
+                  class="inp-catch-price"
+                  data-id="${escapeMenuHtml(item.id)}"
+                  value="${Number(item.sellingPrice) > 0 ? Number(item.sellingPrice) : ''}"
+                  min="1"
+                  step="1"
+                  inputmode="numeric"
+                  placeholder="Enter price"
+                  aria-label="New selling price for ${escapeMenuHtml(item.itemName)}"
+                  style="width:140px; padding:8px;"
+                >
+                <button type="button" class="btn-primary btn-save-catch-price" data-id="${escapeMenuHtml(item.id)}" style="padding:8px 14px;">
+                  Save
+                </button>
+              </div>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    return `
+      <div style="display:flex; flex-direction:column; gap:var(--space-lg);">
+        <div class="card" style="background:var(--bg-surface-1); padding:var(--space-lg);">
+          <h3 style="font-size:1.15rem; margin:0 0 6px;">₹ Catch Pricing</h3>
+          <p style="font-size:0.875rem; color:var(--text-muted);">
+            Set the customer selling price for catch-priced dishes. The latest price stays active until someone changes it.
+            For Fresh Catch of the Day, enter the actual dish name and menu description as well.
+          </p>
+        </div>
+
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Menu Item</th>
+                <th>Current Selling Price</th>
+                <th>Last Updated</th>
+                <th>Dish Details & New Price</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows || '<tr><td colspan="4" style="text-align:center; padding:32px; color:var(--text-muted);">No catch-priced menu items found.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div style="font-size:0.8rem; color:var(--text-muted);">
+          Changes apply to new order items. Existing order lines keep their saved price and description.
+        </div>
+      </div>
+    `;
+  }
+
+  // 6. 🔗 RECIPE STATUS TAB (K-03 Preparation)
   renderRecipeStatusTab(linkageStats, tenantId) {
     const items = kitchenMenuModel.getAll(tenantId, { showArchived: false, domain: 'KITCHEN' });
 
@@ -584,223 +700,6 @@ export class KitchenMenuView {
     `;
   }
 
-  // 6. EVENT BINDINGS
-  bindEvents(tenantId) {
-    // Sub-tab switching buttons
-    this.container.querySelectorAll('.btn-tab-trigger').forEach(btn => {
-      btn.addEventListener('click', () => {
-        this.activeTab = btn.dataset.tab;
-        this.updateContent();
-      });
-    });
-
-    // Open Full-Page Add Dish View
-    const addBtn = this.container.querySelector('.btn-open-add-modal');
-    if (addBtn) {
-      addBtn.addEventListener('click', () => {
-        this.editingItem = null;
-        this.activeTab = 'edit_dish';
-        this.updateContent();
-      });
-    }
-
-    // Catalog Search & Filters
-    const searchInp = this.container.querySelector('#inp-catalog-search');
-    if (searchInp) {
-      searchInp.addEventListener('input', (e) => {
-        this.filters.searchQuery = e.target.value;
-        const tabContent = this.container.querySelector('#menu-tab-content');
-        if (tabContent && this.activeTab === 'catalog') {
-          tabContent.innerHTML = this.renderCatalogTab(tenantId, kitchenMenuModel.getStats(tenantId));
-          this.bindEvents(tenantId);
-        }
-      });
-    }
-
-    const catSel = this.container.querySelector('#sel-catalog-category');
-    if (catSel) {
-      catSel.addEventListener('change', (e) => {
-        this.filters.category = e.target.value;
-        this.updateContent();
-      });
-    }
-
-    const dietSel = this.container.querySelector('#sel-catalog-dietary');
-    if (dietSel) {
-      dietSel.addEventListener('change', (e) => {
-        this.filters.dietaryType = e.target.value;
-        this.updateContent();
-      });
-    }
-
-    const availSel = this.container.querySelector('#sel-catalog-availability');
-    if (availSel) {
-      availSel.addEventListener('change', (e) => {
-        this.filters.availabilityStatus = e.target.value;
-        this.updateContent();
-      });
-    }
-
-    // Inline Catalog Status Dropdowns
-    this.container.querySelectorAll('.sel-item-status').forEach(sel => {
-      sel.addEventListener('change', (e) => {
-        kitchenMenuModel.toggleAvailability(e.target.dataset.id, e.target.value);
-        this.updateContent();
-      });
-    });
-
-    // Quick Availability Toggles in Availability Tab
-    this.container.querySelectorAll('.btn-quick-avail').forEach(btn => {
-      btn.addEventListener('click', () => {
-        kitchenMenuModel.toggleAvailability(btn.dataset.id, btn.dataset.status);
-        this.updateContent();
-      });
-    });
-
-    // Edit Dish Buttons -> Open Full-Page Editor View
-    this.container.querySelectorAll('.btn-edit-dish').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const item = kitchenMenuModel.getById(btn.dataset.id);
-        if (item) {
-          this.editingItem = item;
-          this.activeTab = 'edit_dish';
-          this.updateContent();
-        }
-      });
-    });
-
-    // Archive Dish Buttons (Controlled Lifecycle)
-    this.container.querySelectorAll('.btn-archive-dish').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (confirm('Archive this dish? It will be moved to ARCHIVED status and hidden from active sales.')) {
-          kitchenMenuModel.archiveItem(btn.dataset.id);
-          this.updateContent();
-        }
-      });
-    });
-
-    // 1-Click Load Actual Menu Dataset Button
-    const loadActualBtn = this.container.querySelector('.btn-load-actual-menu');
-    if (loadActualBtn) {
-      loadActualBtn.addEventListener('click', () => {
-        const res = kitchenMenuModel.importActualMenu(tenantId);
-        alert(`✨ Successfully imported ${res.importedCount} actual Anchor coastal menu items!`);
-        this.activeTab = 'catalog';
-        this.updateContent();
-      });
-    }
-
-    // Export Master Workbook (.xlsx)
-    this.container.querySelectorAll('.btn-export-master-excel').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        try {
-          btn.disabled = true;
-          const origText = btn.innerHTML;
-          btn.innerHTML = '⏳ Exporting...';
-          await masterMenuWorkbookService.exportMasterWorkbook(tenantId);
-          btn.disabled = false;
-          btn.innerHTML = origText;
-        } catch (err) {
-          alert(`Export failed: ${err.message}`);
-          btn.disabled = false;
-        }
-      });
-    });
-
-    // Download Master Template (.xlsx)
-    const dlTemplateBtn = this.container.querySelector('.btn-download-master-template');
-    if (dlTemplateBtn) {
-      dlTemplateBtn.addEventListener('click', async () => {
-        try {
-          dlTemplateBtn.disabled = true;
-          await masterMenuWorkbookService.exportMasterWorkbook(tenantId, { fileName: 'Anchor_Menu_Master_Template.xlsx' });
-          dlTemplateBtn.disabled = false;
-        } catch (err) {
-          alert(`Download failed: ${err.message}`);
-          dlTemplateBtn.disabled = false;
-        }
-      });
-    }
-
-    // Upload & Analyze Master Workbook (.xlsx)
-    const masterFileInp = this.container.querySelector('#inp-upload-master-workbook');
-    if (masterFileInp) {
-      masterFileInp.addEventListener('change', async (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        try {
-          this.importFileName = file.name;
-          const analysis = await masterMenuWorkbookService.analyzeWorkbook(file, tenantId);
-          this.workbookAnalysis = analysis;
-          this.updateContent();
-        } catch (err) {
-          alert(`Analysis failed: ${err.message}`);
-        }
-      });
-    }
-
-    // Cancel / Re-upload Workbook
-    const cancelWbBtn = this.container.querySelector('.btn-cancel-workbook-import');
-    if (cancelWbBtn) {
-      cancelWbBtn.addEventListener('click', () => {
-        this.workbookAnalysis = null;
-        this.importFileName = '';
-        this.updateContent();
-      });
-    }
-
-    // Commit Synchronized Master Workbook
-    const commitWbBtn = this.container.querySelector('.btn-commit-workbook-import');
-    if (commitWbBtn) {
-      commitWbBtn.addEventListener('click', async () => {
-        if (!this.workbookAnalysis || !this.workbookAnalysis.valid) return;
-        try {
-          commitWbBtn.disabled = true;
-          commitWbBtn.innerHTML = '⏳ Synchronizing...';
-          const res = await masterMenuWorkbookService.commitImport(this.workbookAnalysis, tenantId);
-          alert(`🎉 ${res.message}`);
-          this.workbookAnalysis = null;
-          this.importFileName = '';
-          this.activeTab = 'catalog';
-          this.updateContent();
-        } catch (err) {
-          alert(`Commit failed: ${err.message}`);
-          commitWbBtn.disabled = false;
-          commitWbBtn.innerHTML = '🚀 Commit & Synchronize Menu';
-        }
-      });
-    }
-
-    // Download CSV Template
-    const templateBtn = this.container.querySelector('.btn-download-template');
-    if (templateBtn) {
-      templateBtn.addEventListener('click', () => this.downloadCSVTemplate());
-    }
-
-    // Upload File Input Listener
-    const fileInp = this.container.querySelector('#inp-upload-menu-file');
-    if (fileInp) {
-      fileInp.addEventListener('change', (e) => this.handleFileUpload(e.target.files[0], tenantId));
-    }
-
-    // Confirm Bulk Import Button
-    const confirmImportBtn = this.container.querySelector('.btn-confirm-import');
-    if (confirmImportBtn) {
-      confirmImportBtn.addEventListener('click', () => {
-        const res = kitchenMenuModel.importFromRows(this.importPreviewRows, tenantId);
-        if (res.success) {
-          alert(`✅ Bulk imported ${res.importedCount} menu items successfully!`);
-          this.importPreviewRows = [];
-          this.importFileName = '';
-          this.importErrors = [];
-          this.activeTab = 'catalog';
-          this.updateContent();
-        } else {
-          alert(`Import failed: ${res.errors.join('\n')}`);
-        }
-      });
-    }
-  }
 
   // Handle File Upload (CSV / XLSX using SheetJS)
   handleFileUpload(file, tenantId) {
@@ -1051,6 +950,57 @@ export class KitchenMenuView {
 
   // Bind Full-Page Dish Editor Form Events
   bindEvents(tenantId) {
+    // Delegate catch-price saves from the persistent view container.
+    // The tab body is replaced during renders, so transient button listeners are unsafe.
+    if (this._catchPricingListenerContainer !== this.container) {
+      this._catchPricingListenerContainer = this.container;
+      this.container.addEventListener('click', async (event) => {
+        const btn = event.target?.closest?.('.btn-save-catch-price');
+        if (!btn || !this.container.contains(btn)) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+
+        const itemId = btn.dataset.id;
+        const row = btn.closest('tr') || this.container;
+        const priceInput = row.querySelector('.inp-catch-price');
+        const price = priceInput ? Number(priceInput.value) : NaN;
+        const nameInput = row.querySelector('.inp-catch-name');
+        const descriptionInput = row.querySelector('.inp-catch-description');
+
+        if (!Number.isFinite(price) || price <= 0) {
+          alert('Enter a selling price greater than zero.');
+          if (priceInput) priceInput.focus();
+          return;
+        }
+        if (nameInput && !nameInput.value.trim()) {
+          alert("Enter today's catch dish name.");
+          nameInput.focus();
+          return;
+        }
+
+        btn.disabled = true;
+        const originalLabel = btn.textContent;
+        btn.textContent = 'Saving...';
+        try {
+          await kitchenMenuModel.updateMarketPrice(itemId, price, {
+            ...(nameInput ? { itemName: nameInput.value } : {}),
+            ...(descriptionInput ? { description: descriptionInput.value } : {})
+          });
+          const gateway = this.dataGateway || (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway);
+          const cloudConfirmed = gateway && gateway.isOnline && gateway.cloudAdapter;
+          alert(cloudConfirmed
+            ? 'Catch price and menu details saved to the shared menu.'
+            : 'Catch price and menu details saved on this device and queued for sync when online.');
+          this.updateContent();
+        } catch (error) {
+          btn.disabled = false;
+          btn.textContent = originalLabel;
+          alert(error.message || 'Unable to save catch price and menu details. No success was reported.');
+        }
+      });
+    }
+
     // If we're in full-page Dish Editor view:
     if (this.activeTab === 'edit_dish') {
       const backBtn = this.container.querySelector('#btn-editor-back-catalog');

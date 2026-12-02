@@ -39,6 +39,9 @@ jobs:
       - name: Waiter session retention regression tests
         run: npm run test:waiter-session
 
+      - name: Catch pricing regression tests
+        run: npm run test:catch-pricing
+
       - name: PIN login security regression tests
         run: npm run test:auth-security
 

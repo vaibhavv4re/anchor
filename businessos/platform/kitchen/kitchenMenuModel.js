@@ -21,6 +21,14 @@ export const BAR_CATEGORIES = new Set([
   'LOCAL SPIRITS', 'BAR', 'BEERS'
 ]);
 
+export const MARKET_PRICE_ITEM_CODES = new Set([
+  'MENU-SPO-003', // Crabs Butter Garlic
+  'MENU-WFG-002', // Tandoori Pomfret
+  'MENU-IRC-004', // Goan Curry
+  'MENU-IRC-005', // Andhra Vepudu
+  'MENU-IRC-006'  // Fresh Catch of the Day
+]);
+
 export function isBarMenuItem(item) {
   if (!item) return false;
   const routing = (item.routing || '').toUpperCase();
@@ -54,9 +62,12 @@ class KitchenMenuModel {
   _syncToCloud(op, record) {
     const dg = this._getDataGateway();
     if (!dg) return;
+    // kitchen_menu_items is addressed by its canonical item_code in Supabase,
+    // not by the local row id. Keep local ids on the record for cache identity.
+    const updateKey = record.itemCode || record.id;
     const promise = op === 'create'
       ? dg.create('kitchen_menu_items', record)
-      : dg.update('kitchen_menu_items', record.id, record);
+      : dg.update('kitchen_menu_items', updateKey, record);
     promise.catch(e => console.warn('[kitchenMenuModel] Cloud sync error:', e.message));
   }
 
@@ -118,6 +129,71 @@ class KitchenMenuModel {
    */
   getAllMenuItems(tenantId = null, filters = {}) {
     return this.getAll(tenantId, filters);
+  }
+
+  /**
+   * Return the five menu items whose selling prices are maintained manually
+   * because they are market/catch dependent. Codes are canonical so this also
+   * works with older cloud rows where the source isMarketPrice flag was not
+   * persisted by the original menu model.
+   */
+  getMarketPricedItems(tenantId = null) {
+    return this.getAll(tenantId, { domain: 'KITCHEN' })
+      .filter(item => item.isMarketPrice === true || MARKET_PRICE_ITEM_CODES.has(String(item.itemCode || '').toUpperCase()));
+  }
+
+  /**
+   * Update the manually maintained selling price for a catch-priced dish.
+   * Prices must be positive; a zero price is never a valid active selling price.
+   */
+  async updateMarketPrice(id, price, fields = {}) {
+    const normalizedPrice = Number(price);
+    if (!Number.isFinite(normalizedPrice) || normalizedPrice <= 0) {
+      throw new Error('Enter a selling price greater than zero.');
+    }
+
+    const item = this.getById(id) || this.getAll(null, { domain: 'KITCHEN' }).find(entry => entry.itemCode === id);
+    if (!item || !(item.isMarketPrice === true || MARKET_PRICE_ITEM_CODES.has(String(item.itemCode || '').toUpperCase()))) {
+      throw new Error('Catch-priced menu item not found.');
+    }
+
+    const isFreshCatch = String(item.itemCode || '').toUpperCase() === 'MENU-IRC-006';
+    const nextName = isFreshCatch && fields.itemName !== undefined
+      ? String(fields.itemName).trim()
+      : item.itemName;
+    const nextDescription = isFreshCatch && fields.description !== undefined
+      ? String(fields.description).trim()
+      : (item.description || '');
+
+    if (isFreshCatch && !nextName) {
+      throw new Error("Enter today's catch dish name.");
+    }
+
+    const nextItem = {
+      ...item,
+      itemName: nextName,
+      description: nextDescription,
+      sellingPrice: normalizedPrice,
+      updatedAt: new Date().toISOString()
+    };
+    const dg = this._getDataGateway();
+
+    // IMPORTANT: kitchen_menu_items is filtered by item_code in Supabase.
+    // Passing the local id (e.g. menu-irc-006) makes getFilterKey target
+    // item_code=eq.menu-irc-006, which matches no row and can create a duplicate.
+    // Use the stable business itemCode for the cloud update.
+    if (dg && dg.isOnline && dg.cloudAdapter && typeof dg.cloudAdapter.update === 'function') {
+      await dg.cloudAdapter.update('kitchen_menu_items', item.itemCode, nextItem);
+      return this.saveItem(nextItem, { sync: false });
+    }
+
+    const savedItem = this.saveItem(nextItem, { sync: false });
+    if (dg && typeof dg.update === 'function') {
+      // Offline path: update the local cache and enqueue the same itemCode-keyed
+      // mutation for replay when connectivity returns.
+      await dg.update('kitchen_menu_items', item.itemCode, savedItem);
+    }
+    return savedItem;
   }
 
   /**
@@ -205,7 +281,7 @@ class KitchenMenuModel {
    * @param {Object} itemData 
    * @returns {Object}
    */
-  saveItem(itemData) {
+  saveItem(itemData, options = {}) {
     const list = offlineStore.getCollection('kitchen_menu_items') || [];
     const now = new Date().toISOString();
 
@@ -267,10 +343,10 @@ class KitchenMenuModel {
 
     if (existingIndex >= 0) {
       list[existingIndex] = { ...list[existingIndex], ...cleanedItem };
-      this._syncToCloud('update', cleanedItem);
+      if (options.sync !== false) this._syncToCloud('update', cleanedItem);
     } else {
       list.push(cleanedItem);
-      this._syncToCloud('create', cleanedItem);
+      if (options.sync !== false) this._syncToCloud('create', cleanedItem);
     }
 
     offlineStore.setCollection('kitchen_menu_items', list);
