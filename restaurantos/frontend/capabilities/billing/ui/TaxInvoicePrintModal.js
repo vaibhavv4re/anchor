@@ -309,7 +309,7 @@ export class TaxInvoicePrintModal {
 
   _openPrintWindow() {
     const docs = Array.from(this.modalEl.querySelectorAll('[data-print-doc]'));
-    const docContent = docs.map(d => d.outerHTML).join('\\n<div style="page-break-after:always;"></div>\\n');
+    const docContent = docs.map(d => d.outerHTML).join('\n<div style="page-break-after:always;"></div>\n');
     // Uses the standard browser/native dialog path; invoice issuance above remains unchanged.
     printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent })
       .catch(err => console.warn('[TaxInvoicePrintModal] standard print error:', err && err.message));
