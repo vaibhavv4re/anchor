@@ -166,6 +166,7 @@ export class AuthEngine {
       (roleId ? roleId.replace('role-', '').replace(/-/g, ' ').toUpperCase() : 'Staff')
     );
 
+    // Never persist plaintext credentials in the session/localStorage.
     const session = {
       sessionId: 'sess-' + Math.random().toString(36).substring(2, 9),
       identityId: identity ? identity.id : null,
