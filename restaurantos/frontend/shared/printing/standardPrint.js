@@ -121,7 +121,7 @@ export async function printHtmlDocument({ title = 'Anchor document', bodyHtml = 
     if (desktop && typeof desktop.printStandardDialog === 'function') {
       const result = await desktop.printStandardDialog({ title });
       cleanup();
-      if (result && result.accepted === false) throw new Error(result.error || 'Print was not accepted');
+      if (result && result.accepted === false && !result.cancelled) throw new Error(result.error || 'Print was not accepted');
       return result || { accepted: true, mode: 'electron-dialog' };
     }
 
