@@ -36,6 +36,27 @@ test('menu model exposes catch-priced items and rejects zero or invalid prices',
   assert.match(supabaseClient, /tableName === 'kitchen_menu_items'[\s\S]*item_code=eq\.\$\{id\}/);
 });
 
+test('menu item updates never fall through to an insert when Supabase updates zero rows', () => {
+  assert.match(
+    supabaseClient,
+    /if \(tableName === 'kitchen_menu_items'\) \{[\s\S]*success: false[\s\S]*No kitchen menu item was updated/
+  );
+  assert.match(
+    supabaseClient,
+    /if \(Array\.isArray\(data\) && data\.length === 0\)[\s\S]*if \(tableName === 'kitchen_menu_items'\)/
+  );
+});
+
+test('Supabase menu columns override stale values in the JSONB mirror on reads', () => {
+  const adapter = readFileSync(
+    new URL('../businessos/platform/data/adapters/supabaseDataAdapter.js', import.meta.url),
+    'utf8'
+  );
+  assert.match(adapter, /item\.item_name !== undefined && item\.item_name !== null\) item\.itemName = item\.item_name/);
+  assert.match(adapter, /item\.description !== undefined && item\.description !== null\) item\.description = item\.description/);
+  assert.match(adapter, /item\.selling_price !== undefined && item\.selling_price !== null\) item\.sellingPrice = parseFloat\(item\.selling_price\)/);
+});
+
 test('Chef Menu Master exposes a dedicated catch pricing tab wired to the menu model', () => {
   assert.match(menuView, /data-tab="catch-pricing"/);
   assert.match(menuView, /renderCatchPricingTab\(tenantId\)/);
