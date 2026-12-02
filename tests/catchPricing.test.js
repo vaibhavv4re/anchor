@@ -32,6 +32,8 @@ test('menu model exposes catch-priced items and rejects zero or invalid prices',
   assert.match(model, /normalizedPrice <= 0/);
   assert.match(model, /MARKET_PRICE_ITEM_CODES/);
   assert.match(model, /dg\.cloudAdapter\.update\('kitchen_menu_items', item\.itemCode, nextItem\)/);
+  assert.match(model, /const updateKey = record\.itemCode \|\| record\.id/);
+  assert.match(model, /dg\.update\('kitchen_menu_items', updateKey, record\)/);
   assert.match(model, /saveItem\(nextItem, \{ sync: false \}\)/);
   assert.match(supabaseClient, /tableName === 'kitchen_menu_items'[\s\S]*item_code=eq\.\$\{id\}/);
 });
@@ -45,6 +47,15 @@ test('menu item updates never fall through to an insert when Supabase updates ze
     supabaseClient,
     /if \(Array\.isArray\(data\) && data\.length === 0\)[\s\S]*if \(tableName === 'kitchen_menu_items'\)/
   );
+});
+
+test('queued kitchen menu updates replay by canonical itemCode, including older queued jobs', () => {
+  const gateway = readFileSync(
+    new URL('../businessos/platform/data/dataGateway.js', import.meta.url),
+    'utf8'
+  );
+  assert.match(gateway, /_ent\(job\) === 'kitchen_menu_items'[\s\S]*patch\.itemCode \|\| patch\.item_code/);
+  assert.match(gateway, /_ent\(job\) === 'kitchen_menu_items'[\s\S]*rawPatch\.itemCode \|\| rawPatch\.item_code/);
 });
 
 test('Supabase menu columns override stale values in the JSONB mirror on reads', () => {
