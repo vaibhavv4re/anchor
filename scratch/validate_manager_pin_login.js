@@ -1,46 +1,72 @@
 /**
- * Validate the manager PIN against the LIVE pin-login Edge Function.
- * This reproduces exactly what authEngine._authenticateViaServer does for a
- * PIN, so the HTTP status pinpoints the failure:
- *   200 -> login works (claims.workspace should be 'manager')
- *   401 -> INVALID_PIN: no ACTIVE identities row with SHA-256(pin) joined to an
- *          ACTIVE employees row (or employee/identity status/tenant mismatch)
- *   429 -> rate limited (10/min/IP) - wait a minute and retry
- *   404/405/5xx -> function undeployed / misconfigured (falls back to local,
- *          where 123456 is NOT in pinMap, so the client shows "Invalid PIN")
- * Usage: node scratch/validate_manager_pin_login.js [pin]
+ * Explicitly opt-in PIN-login smoke test.
+ *
+ * Safe by default: requires a caller-supplied PIN and Supabase URL/key, and
+ * refuses production hosts unless a second explicit confirmation is supplied.
+ * Never prints the submitted PIN, its hash, the anon key, or the returned JWT.
+ *
+ * Local example (PowerShell):
+ *   $env:SUPABASE_URL = "http://127.0.0.1:54321"
+ *   $env:SUPABASE_ANON_KEY = "<local-anon-key>"
+ *   $env:PIN_LOGIN_TEST_PIN = "<six-digit-test-pin>"
+ *   node scratch/validate_manager_pin_login.js
+ *
+ * Production use additionally requires:
+ *   $env:ALLOW_PRODUCTION_AUTH_TEST = "true"
+ *   $env:CONFIRM_PRODUCTION_AUTH_TEST = "I_UNDERSTAND_THIS_CALLS_PRODUCTION"
+ *
+ * Prefer local/staging. Do not use employee or privileged production PINs for
+ * routine verification.
  */
-const PIN = String(process.argv[2] || '123456');
-const URL_BASE = 'https://orlcftjkhqypvqzcmfci.supabase.co';
-const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ybGNmdGpraHF5cHZxemNtZmNpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM5MTU5NzgsImV4cCI6MjA5OTQ5MTk3OH0.Flrz1S766klUE-7vi-X1oga7Ic5KazssXo2vfXjjTzw';
+const supabaseUrl = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+const anonKey = String(process.env.SUPABASE_ANON_KEY || '').trim();
+const pin = String(process.env.PIN_LOGIN_TEST_PIN || '').trim();
 
-// Show the expected hash so it can be compared to identities.pin_hash.
-const { createHash } = await import('node:crypto');
-const hash = createHash('sha256').update(PIN).digest('hex');
+if (!supabaseUrl || !anonKey || !/^\d{6}$/.test(pin)) {
+  console.error('Refusing to run: set SUPABASE_URL, SUPABASE_ANON_KEY, and PIN_LOGIN_TEST_PIN (six digits).');
+  process.exit(2);
+}
 
-console.log(`PIN=${PIN}`);
-console.log(`SHA-256(pin) = ${hash}   (must equal identities.pin_hash for the manager identity)`);
-console.log('--- calling live pin-login ---');
+let parsedUrl;
+try {
+  parsedUrl = new URL(supabaseUrl);
+} catch {
+  console.error('Refusing to run: SUPABASE_URL is not a valid URL.');
+  process.exit(2);
+}
 
-const resp = await fetch(`${URL_BASE}/functions/v1/pin-login`, {
+const isLocal = ['localhost', '127.0.0.1', '::1'].includes(parsedUrl.hostname);
+const productionConfirmed =
+  process.env.ALLOW_PRODUCTION_AUTH_TEST === 'true' &&
+  process.env.CONFIRM_PRODUCTION_AUTH_TEST === 'I_UNDERSTAND_THIS_CALLS_PRODUCTION';
+
+if (!isLocal && !productionConfirmed) {
+  console.error('Refusing non-local Supabase target. Use local/staging, or explicitly set both production confirmation variables.');
+  process.exit(2);
+}
+
+console.log(`PIN-login smoke test target: ${parsedUrl.origin}`);
+console.log('Calling pin-login; submitted credentials and tokens will not be printed.');
+
+const response = await fetch(`${supabaseUrl}/functions/v1/pin-login`, {
   method: 'POST',
-  headers: { apikey: ANON_KEY, 'Content-Type': 'application/json' },
-  body: JSON.stringify({ pin: PIN, deviceId: 'VALIDATE-ONLY' })
+  headers: { apikey: anonKey, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ pin, deviceId: 'PIN-LOGIN-SMOKE-TEST' })
 });
 
-const text = await resp.text();
-let body;
-try { body = JSON.parse(text); } catch (_) { body = { raw: text }; }
+let payload = {};
+try { payload = await response.json(); } catch { /* report status only */ }
 
-console.log(`HTTP ${resp.status} ${resp.statusText}`);
-if (resp.status === 200) {
-  // Never print the JWT; only the claims we care about.
-  console.log('claims =', JSON.stringify(body.claims));
-  const ws = body && body.claims && body.claims.workspace;
-  console.log(ws === 'manager'
-    ? 'RESULT: pin-login OK and resolves to the MANAGER workspace.'
-    : `RESULT: pin-login OK but workspace='${ws}' (expected 'manager'). Check employees.workspace_default.`);
+console.log(`HTTP ${response.status} ${response.statusText}`);
+if (response.ok) {
+  const claims = payload.claims || {};
+  console.log('Returned claims:', JSON.stringify({
+    tenant_id: claims.tenant_id,
+    role_id: claims.role_id,
+    workspace: claims.workspace
+  }));
+  console.log('RESULT: PIN-login accepted the supplied credential.');
 } else {
-  console.log('error body =', JSON.stringify(body));
-  console.log('RESULT: login FAILED at the auth layer (this is before any manager workspace code runs).');
+  console.log('Error code:', String(payload.error || 'UNKNOWN'));
+  console.log('RESULT: PIN-login rejected the supplied credential or could not complete the request.');
 }
