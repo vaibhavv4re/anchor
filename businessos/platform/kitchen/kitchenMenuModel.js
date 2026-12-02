@@ -21,6 +21,14 @@ export const BAR_CATEGORIES = new Set([
   'LOCAL SPIRITS', 'BAR', 'BEERS'
 ]);
 
+export const MARKET_PRICE_ITEM_CODES = new Set([
+  'MENU-SPO-003', // Crabs Butter Garlic
+  'MENU-WFG-002', // Tandoori Pomfret
+  'MENU-IRC-004', // Goan Curry
+  'MENU-IRC-005', // Andhra Vepudu
+  'MENU-IRC-006'  // Fresh Catch of the Day
+]);
+
 export function isBarMenuItem(item) {
   if (!item) return false;
   const routing = (item.routing || '').toUpperCase();
@@ -118,6 +126,35 @@ class KitchenMenuModel {
    */
   getAllMenuItems(tenantId = null, filters = {}) {
     return this.getAll(tenantId, filters);
+  }
+
+  /**
+   * Return the five menu items whose selling prices are maintained manually
+   * because they are market/catch dependent. Codes are canonical so this also
+   * works with older cloud rows where the source isMarketPrice flag was not
+   * persisted by the original menu model.
+   */
+  getMarketPricedItems(tenantId = null) {
+    return this.getAll(tenantId, { domain: 'KITCHEN' })
+      .filter(item => item.isMarketPrice === true || MARKET_PRICE_ITEM_CODES.has(String(item.itemCode || '').toUpperCase()));
+  }
+
+  /**
+   * Update the manually maintained selling price for a catch-priced dish.
+   * Prices must be positive; a zero price is never a valid active selling price.
+   */
+  updateMarketPrice(id, price) {
+    const normalizedPrice = Number(price);
+    if (!Number.isFinite(normalizedPrice) || normalizedPrice <= 0) {
+      throw new Error('Enter a selling price greater than zero.');
+    }
+
+    const item = this.getById(id) || this.getAll(null, { domain: 'KITCHEN' }).find(entry => entry.itemCode === id);
+    if (!item || !(item.isMarketPrice === true || MARKET_PRICE_ITEM_CODES.has(String(item.itemCode || '').toUpperCase()))) {
+      throw new Error('Catch-priced menu item not found.');
+    }
+
+    return this.saveItem({ ...item, sellingPrice: normalizedPrice });
   }
 
   /**
