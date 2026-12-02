@@ -62,9 +62,12 @@ class KitchenMenuModel {
   _syncToCloud(op, record) {
     const dg = this._getDataGateway();
     if (!dg) return;
+    // kitchen_menu_items is addressed by its canonical item_code in Supabase,
+    // not by the local row id. Keep local ids on the record for cache identity.
+    const updateKey = record.itemCode || record.id;
     const promise = op === 'create'
       ? dg.create('kitchen_menu_items', record)
-      : dg.update('kitchen_menu_items', record.id, record);
+      : dg.update('kitchen_menu_items', updateKey, record);
     promise.catch(e => console.warn('[kitchenMenuModel] Cloud sync error:', e.message));
   }
 
