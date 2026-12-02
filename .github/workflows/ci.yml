@@ -33,6 +33,9 @@ jobs:
       - name: Fiscal classification regression tests
         run: node --experimental-default-type=module --test tests/taxConfigurationModel.test.js
 
+      - name: Standard print rendering tests
+        run: npm run test:printing
+
       - name: PIN login security regression tests
         run: npm run test:auth-security
 
