@@ -700,277 +700,6 @@ export class KitchenMenuView {
     `;
   }
 
-  // 6. EVENT BINDINGS
-  bindEvents(tenantId) {
-    // Delegate catch-price saves from the persistent view container. The tab body
-    // is replaced during renders, so direct listeners on transient buttons can be lost.
-    if (this._catchPricingListenerContainer !== this.container) {
-      this._catchPricingListenerContainer = this.container;
-      this.container.addEventListener('click', async (event) => {
-        const btn = event.target?.closest?.('.btn-save-catch-price');
-        if (!btn || !this.container.contains(btn)) return;
-
-        // This workspace can be mounted inside a parent form. Explicitly prevent
-        // native form submission so the browser does not navigate/reload before
-        // the asynchronous catch-price save completes.
-        event.preventDefault();
-        event.stopPropagation();
-
-        const itemId = btn.dataset.id;
-        const row = btn.closest('tr') || this.container;
-        const priceInput = row.querySelector('.inp-catch-price');
-        const price = priceInput ? Number(priceInput.value) : NaN;
-        const nameInput = row.querySelector('.inp-catch-name');
-        const descriptionInput = row.querySelector('.inp-catch-description');
-
-        if (!Number.isFinite(price) || price <= 0) {
-          alert('Enter a selling price greater than zero.');
-          if (priceInput) priceInput.focus();
-          return;
-        }
-        if (nameInput && !nameInput.value.trim()) {
-          alert("Enter today's catch dish name.");
-          nameInput.focus();
-          return;
-        }
-
-        btn.disabled = true;
-        const originalLabel = btn.textContent;
-        btn.textContent = 'Saving...';
-        try {
-          await kitchenMenuModel.updateMarketPrice(itemId, price, {
-            ...(nameInput ? { itemName: nameInput.value } : {}),
-            ...(descriptionInput ? { description: descriptionInput.value } : {})
-          });
-          const gateway = this.dataGateway || (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway);
-          const cloudConfirmed = gateway && gateway.isOnline && gateway.cloudAdapter;
-          alert(cloudConfirmed
-            ? 'Catch price and menu details saved to the shared menu.'
-            : 'Catch price and menu details saved on this device and queued for sync when online.');
-          this.updateContent();
-        } catch (error) {
-          btn.disabled = false;
-          btn.textContent = originalLabel;
-          alert(error.message || 'Unable to save catch price and menu details. No success was reported.');
-        }
-      });
-    }
-
-    // Sub-tab switching buttons
-    this.container.querySelectorAll('.btn-tab-trigger').forEach(btn => {
-      btn.addEventListener('click', () => {
-        this.activeTab = btn.dataset.tab;
-        this.updateContent();
-      });
-    });
-
-    // Open Full-Page Add Dish View
-    const addBtn = this.container.querySelector('.btn-open-add-modal');
-    if (addBtn) {
-      addBtn.addEventListener('click', () => {
-        this.editingItem = null;
-        this.activeTab = 'edit_dish';
-        this.updateContent();
-      });
-    }
-
-    // Catalog Search & Filters
-    const searchInp = this.container.querySelector('#inp-catalog-search');
-    if (searchInp) {
-      searchInp.addEventListener('input', (e) => {
-        this.filters.searchQuery = e.target.value;
-        const tabContent = this.container.querySelector('#menu-tab-content');
-        if (tabContent && this.activeTab === 'catalog') {
-          tabContent.innerHTML = this.renderCatalogTab(tenantId, kitchenMenuModel.getStats(tenantId));
-          this.bindEvents(tenantId);
-        }
-      });
-    }
-
-    const catSel = this.container.querySelector('#sel-catalog-category');
-    if (catSel) {
-      catSel.addEventListener('change', (e) => {
-        this.filters.category = e.target.value;
-        this.updateContent();
-      });
-    }
-
-    const dietSel = this.container.querySelector('#sel-catalog-dietary');
-    if (dietSel) {
-      dietSel.addEventListener('change', (e) => {
-        this.filters.dietaryType = e.target.value;
-        this.updateContent();
-      });
-    }
-
-    const availSel = this.container.querySelector('#sel-catalog-availability');
-    if (availSel) {
-      availSel.addEventListener('change', (e) => {
-        this.filters.availabilityStatus = e.target.value;
-        this.updateContent();
-      });
-    }
-
-    // Inline Catalog Status Dropdowns
-    this.container.querySelectorAll('.sel-item-status').forEach(sel => {
-      sel.addEventListener('change', (e) => {
-        kitchenMenuModel.toggleAvailability(e.target.dataset.id, e.target.value);
-        this.updateContent();
-      });
-    });
-
-    // Quick Availability Toggles in Availability Tab
-    this.container.querySelectorAll('.btn-quick-avail').forEach(btn => {
-      btn.addEventListener('click', () => {
-        kitchenMenuModel.toggleAvailability(btn.dataset.id, btn.dataset.status);
-        this.updateContent();
-      });
-    });
-
-    // Edit Dish Buttons -> Open Full-Page Editor View
-    this.container.querySelectorAll('.btn-edit-dish').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const item = kitchenMenuModel.getById(btn.dataset.id);
-        if (item) {
-          this.editingItem = item;
-          this.activeTab = 'edit_dish';
-          this.updateContent();
-        }
-      });
-    });
-
-    // Archive Dish Buttons (Controlled Lifecycle)
-    this.container.querySelectorAll('.btn-archive-dish').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (confirm('Archive this dish? It will be moved to ARCHIVED status and hidden from active sales.')) {
-          kitchenMenuModel.archiveItem(btn.dataset.id);
-          this.updateContent();
-        }
-      });
-    });
-
-    // 1-Click Load Actual Menu Dataset Button
-    const loadActualBtn = this.container.querySelector('.btn-load-actual-menu');
-    if (loadActualBtn) {
-      loadActualBtn.addEventListener('click', () => {
-        const res = kitchenMenuModel.importActualMenu(tenantId);
-        alert(`✨ Successfully imported ${res.importedCount} actual Anchor coastal menu items!`);
-        this.activeTab = 'catalog';
-        this.updateContent();
-      });
-    }
-
-    // Export Master Workbook (.xlsx)
-    this.container.querySelectorAll('.btn-export-master-excel').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        try {
-          btn.disabled = true;
-          const origText = btn.innerHTML;
-          btn.innerHTML = '⏳ Exporting...';
-          await masterMenuWorkbookService.exportMasterWorkbook(tenantId);
-          btn.disabled = false;
-          btn.innerHTML = origText;
-        } catch (err) {
-          alert(`Export failed: ${err.message}`);
-          btn.disabled = false;
-        }
-      });
-    });
-
-    // Download Master Template (.xlsx)
-    const dlTemplateBtn = this.container.querySelector('.btn-download-master-template');
-    if (dlTemplateBtn) {
-      dlTemplateBtn.addEventListener('click', async () => {
-        try {
-          dlTemplateBtn.disabled = true;
-          await masterMenuWorkbookService.exportMasterWorkbook(tenantId, { fileName: 'Anchor_Menu_Master_Template.xlsx' });
-          dlTemplateBtn.disabled = false;
-        } catch (err) {
-          alert(`Download failed: ${err.message}`);
-          dlTemplateBtn.disabled = false;
-        }
-      });
-    }
-
-    // Upload & Analyze Master Workbook (.xlsx)
-    const masterFileInp = this.container.querySelector('#inp-upload-master-workbook');
-    if (masterFileInp) {
-      masterFileInp.addEventListener('change', async (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        try {
-          this.importFileName = file.name;
-          const analysis = await masterMenuWorkbookService.analyzeWorkbook(file, tenantId);
-          this.workbookAnalysis = analysis;
-          this.updateContent();
-        } catch (err) {
-          alert(`Analysis failed: ${err.message}`);
-        }
-      });
-    }
-
-    // Cancel / Re-upload Workbook
-    const cancelWbBtn = this.container.querySelector('.btn-cancel-workbook-import');
-    if (cancelWbBtn) {
-      cancelWbBtn.addEventListener('click', () => {
-        this.workbookAnalysis = null;
-        this.importFileName = '';
-        this.updateContent();
-      });
-    }
-
-    // Commit Synchronized Master Workbook
-    const commitWbBtn = this.container.querySelector('.btn-commit-workbook-import');
-    if (commitWbBtn) {
-      commitWbBtn.addEventListener('click', async () => {
-        if (!this.workbookAnalysis || !this.workbookAnalysis.valid) return;
-        try {
-          commitWbBtn.disabled = true;
-          commitWbBtn.innerHTML = '⏳ Synchronizing...';
-          const res = await masterMenuWorkbookService.commitImport(this.workbookAnalysis, tenantId);
-          alert(`🎉 ${res.message}`);
-          this.workbookAnalysis = null;
-          this.importFileName = '';
-          this.activeTab = 'catalog';
-          this.updateContent();
-        } catch (err) {
-          alert(`Commit failed: ${err.message}`);
-          commitWbBtn.disabled = false;
-          commitWbBtn.innerHTML = '🚀 Commit & Synchronize Menu';
-        }
-      });
-    }
-
-    // Download CSV Template
-    const templateBtn = this.container.querySelector('.btn-download-template');
-    if (templateBtn) {
-      templateBtn.addEventListener('click', () => this.downloadCSVTemplate());
-    }
-
-    // Upload File Input Listener
-    const fileInp = this.container.querySelector('#inp-upload-menu-file');
-    if (fileInp) {
-      fileInp.addEventListener('change', (e) => this.handleFileUpload(e.target.files[0], tenantId));
-    }
-
-    // Confirm Bulk Import Button
-    const confirmImportBtn = this.container.querySelector('.btn-confirm-import');
-    if (confirmImportBtn) {
-      confirmImportBtn.addEventListener('click', () => {
-        const res = kitchenMenuModel.importFromRows(this.importPreviewRows, tenantId);
-        if (res.success) {
-          alert(`✅ Bulk imported ${res.importedCount} menu items successfully!`);
-          this.importPreviewRows = [];
-          this.importFileName = '';
-          this.importErrors = [];
-          this.activeTab = 'catalog';
-          this.updateContent();
-        } else {
-          alert(`Import failed: ${res.errors.join('\n')}`);
-        }
-      });
-    }
-  }
 
   // Handle File Upload (CSV / XLSX using SheetJS)
   handleFileUpload(file, tenantId) {
@@ -1221,6 +950,57 @@ export class KitchenMenuView {
 
   // Bind Full-Page Dish Editor Form Events
   bindEvents(tenantId) {
+    // Delegate catch-price saves from the persistent view container.
+    // The tab body is replaced during renders, so transient button listeners are unsafe.
+    if (this._catchPricingListenerContainer !== this.container) {
+      this._catchPricingListenerContainer = this.container;
+      this.container.addEventListener('click', async (event) => {
+        const btn = event.target?.closest?.('.btn-save-catch-price');
+        if (!btn || !this.container.contains(btn)) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+
+        const itemId = btn.dataset.id;
+        const row = btn.closest('tr') || this.container;
+        const priceInput = row.querySelector('.inp-catch-price');
+        const price = priceInput ? Number(priceInput.value) : NaN;
+        const nameInput = row.querySelector('.inp-catch-name');
+        const descriptionInput = row.querySelector('.inp-catch-description');
+
+        if (!Number.isFinite(price) || price <= 0) {
+          alert('Enter a selling price greater than zero.');
+          if (priceInput) priceInput.focus();
+          return;
+        }
+        if (nameInput && !nameInput.value.trim()) {
+          alert("Enter today's catch dish name.");
+          nameInput.focus();
+          return;
+        }
+
+        btn.disabled = true;
+        const originalLabel = btn.textContent;
+        btn.textContent = 'Saving...';
+        try {
+          await kitchenMenuModel.updateMarketPrice(itemId, price, {
+            ...(nameInput ? { itemName: nameInput.value } : {}),
+            ...(descriptionInput ? { description: descriptionInput.value } : {})
+          });
+          const gateway = this.dataGateway || (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway);
+          const cloudConfirmed = gateway && gateway.isOnline && gateway.cloudAdapter;
+          alert(cloudConfirmed
+            ? 'Catch price and menu details saved to the shared menu.'
+            : 'Catch price and menu details saved on this device and queued for sync when online.');
+          this.updateContent();
+        } catch (error) {
+          btn.disabled = false;
+          btn.textContent = originalLabel;
+          alert(error.message || 'Unable to save catch price and menu details. No success was reported.');
+        }
+      });
+    }
+
     // If we're in full-page Dish Editor view:
     if (this.activeTab === 'edit_dish') {
       const backBtn = this.container.querySelector('#btn-editor-back-catalog');
