@@ -33,6 +33,9 @@ jobs:
       - name: Fiscal classification regression tests
         run: node --experimental-default-type=module --test tests/taxConfigurationModel.test.js
 
+      - name: PIN login security regression tests
+        run: npm run test:auth-security
+
       - name: SQL migrations present (Stage 1 security files)
         run: |
           test -f supabase/rls_policies.sql   || { echo "missing rls_policies.sql"; exit 1; }
