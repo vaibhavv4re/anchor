@@ -166,9 +166,9 @@ export class AuthEngine {
       (roleId ? roleId.replace('role-', '').replace(/-/g, ' ').toUpperCase() : 'Staff')
     );
 
+    // Never persist plaintext credentials in the session/localStorage.
     const session = {
       sessionId: 'sess-' + Math.random().toString(36).substring(2, 9),
-      pin: sPin,
       identityId: identity ? identity.id : null,
       employeeId: emp ? emp.id : null,
       employeeName,
@@ -212,19 +212,32 @@ export class AuthEngine {
       }
       const data = await resp.json();
       const claims = data.claims || {};
+      // Never turn incomplete server claims into a default tenant or role.
+      // The Edge Function is the sole authority in server-auth mode.
+      if (
+        !data.token ||
+        !claims.sub ||
+        !claims.tenant_id ||
+        !claims.role_id ||
+        !claims.workspace ||
+        claims.role_id === 'role-superadmin' && claims.tenant_id !== 'system'
+      ) {
+        console.error('[AuthEngine] Server returned incomplete or inconsistent authentication claims.');
+        return { success: false, error: 'Invalid authentication response' };
+      }
       runtimeConfig.setAccessToken(data.token);
       // Persist the JWT alongside the session so authenticated cloud reads/writes
       // survive a refresh (the in-memory token alone is lost on reload).
       this._persistAccessToken(data.token, data.expiresAt || null);
 
-      const roleId = claims.role_id || 'role-waiter';
-      const tenantId = claims.tenant_id || 'tenant_h0qc7wf';
-      const workspace = claims.workspace || 'waiter';
+      const roleId = claims.role_id;
+      const tenantId = claims.tenant_id;
+      const workspace = claims.workspace;
 
       let employeeName = 'Employee';
       try {
         const emps = (this.dataGateway && await this.dataGateway.getCollection('employees', tenantId)) || [];
-        const match = emps.find(e => (e.id || e.employeeCode) === claims.sub || e.identityId === claims.sub);
+        const match = emps.find(e => (e.id || e.employeeCode) === claims.sub || e.identityId === claims.sub || e.identity_id === claims.sub);
         if (match) employeeName = match.name || match.employeeName || employeeName;
       } catch (_) { /* name lookup is best-effort only */ }
       if (roleId === 'role-superadmin') employeeName = 'System Superadmin';
