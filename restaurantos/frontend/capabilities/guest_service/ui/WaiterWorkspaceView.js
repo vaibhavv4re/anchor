@@ -59,7 +59,7 @@ export class WaiterWorkspaceView {
 
     const refreshAll = () => {
       this.updateHeaderBadges(tenantId);
-      if (this.activeSubView === 'my_tables' && this.rootMount) {
+      if (this.activeSubView === 'my_tables' && !this.selectedTableSessionId && this.rootMount) {
         const mount = this.rootMount.querySelector('#waiter-content-mount');
         if (mount) {
           const session = this.authEngine ? this.authEngine.getCurrentSession() : null;
