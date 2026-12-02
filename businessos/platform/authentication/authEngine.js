@@ -167,9 +167,10 @@ export class AuthEngine {
     );
 
     // Never persist plaintext credentials in the session/localStorage.
-    const session = {
-      sessionId: 'sess-' + Math.random().toString(36).substring(2, 9),
-      identityId: identity ? identity.id : null,
+    // Never persist plaintext credentials in the session/localStorage.
+const session = {
+  sessionId: 'sess-' + Math.random().toString(36).substring(2, 9),
+  identityId: identity ? identity.id : null,
       employeeId: emp ? emp.id : null,
       employeeName,
       tenantId,

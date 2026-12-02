@@ -99,6 +99,27 @@ function registerIpc() {
     return { accepted: true, printedCopies: results.length, results };
   });
 
+    ipcMain.handle('anchor:print-standard-dialog', async (event, options = {}) => {
+    assertTrustedSender(event);
+
+    const title = typeof options.title === 'string'
+      ? options.title.slice(0, 120)
+      : 'Anchor document';
+
+    return new Promise((resolve, reject) => {
+      mainWindow.webContents.print({
+        silent: false,
+        printBackground: true
+      }, (success, failureReason) => {
+        if (success) {
+          resolve({ accepted: true, mode: 'electron-dialog', title });
+        } else {
+          reject(new Error(failureReason || 'Standard print submission failed'));
+        }
+      });
+    });
+  });
+
   ipcMain.handle('anchor:print-current-page', async (event, options = {}) => {
     assertTrustedSender(event);
     const printerName = typeof options.printerName === 'string' ? options.printerName.trim() : '';

@@ -33,6 +33,18 @@ jobs:
       - name: Fiscal classification regression tests
         run: node --test tests/taxConfigurationModel.test.mjs
 
+      - name: Fiscal classification regression tests
+        run: node --test tests/taxConfigurationModel.test.mjs
+
+      - name: Standard print rendering tests
+        run: npm run test:printing
+
+      - name: Waiter session retention regression tests
+        run: npm run test:waiter-session
+
+      - name: Catch pricing regression tests
+        run: npm run test:catch-pricing
+
       - name: PIN login security regression tests
         run: npm run test:auth-security
       - name: SQL migrations present (Stage 1 security files)

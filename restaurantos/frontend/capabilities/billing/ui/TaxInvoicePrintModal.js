@@ -8,6 +8,7 @@
  * stays single. Previewing/toggling never consumes invoice numbers.
  */
 
+import { printHtmlDocument } from '../../../shared/printing/standardPrint.js';
 import { sessionProjectionService } from '../../../../../businessos/platform/session/sessionProjectionService.js';
 import { billRevisionModel } from '../../../../../businessos/platform/billing/billRevisionModel.js';
 import { invoiceModel } from '../../../../../businessos/platform/billing/invoiceModel.js';
@@ -42,14 +43,22 @@ export class TaxInvoicePrintModal {
           <div style="font-weight:700; font-size:0.9rem; display:flex; align-items:center; gap:8px;">
             <span>🖨️</span> ${this.provisional ? 'Customer Settlement Copy' : 'Invoice Print Preview'}
           </div>
-          <div style="display:flex; gap:10px;">
-            <button id="btn-do-browser-print" class="btn-primary" style="padding:6px 14px; font-weight:700; font-size:0.85rem; background:#10b981; color:#000; border:none; cursor:pointer;">
-              🖨️ Print Now
-            </button>
-            <button id="btn-close-print-modal" class="btn-secondary" style="padding:6px 12px; font-weight:700; font-size:0.85rem; background:#334155; color:#fff; border:none; cursor:pointer;">
-              ✕ Close
-            </button>
-          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+  <button id="btn-do-browser-print" class="btn-primary"
+    style="padding:6px 14px; font-weight:700; font-size:0.85rem; background:#10b981; color:#000; border:none; cursor:pointer;">
+    Print Customer + Hotel Copies
+  </button>
+
+  <button id="btn-standard-print" class="btn-secondary"
+    style="padding:6px 14px; font-weight:700; font-size:0.85rem; background:#2563eb; color:#fff; border:none; cursor:pointer;">
+    Print Bill (Standard)
+  </button>
+
+  <button id="btn-close-print-modal" class="btn-secondary"
+    style="padding:6px 12px; font-weight:700; font-size:0.85rem; background:#334155; color:#fff; border:none; cursor:pointer;">
+    Close
+  </button>
+</div>
         </div>
 
         <!-- DOCUMENTS SCROLL AREA -->
@@ -391,6 +400,25 @@ export class TaxInvoicePrintModal {
       });
     }
 
+    const standardPrintBtn = this.modalEl.querySelector('#btn-standard-print');
+
+if (standardPrintBtn) {
+  standardPrintBtn.addEventListener('click', () => {
+    standardPrintBtn.disabled = true;
+    standardPrintBtn.textContent = 'Opening print dialog...';
+
+    try {
+      this._openPrintWindow();
+    } catch (error) {
+      console.error('[Anchor Standard Print] Failed:', error);
+      alert('Unable to open standard print: ' + (error.message || 'Unknown error'));
+    } finally {
+      standardPrintBtn.disabled = false;
+      standardPrintBtn.textContent = 'Print Bill (Standard)';
+    }
+  });
+}
+
     const printBtn = this.modalEl.querySelector('#btn-do-browser-print');
     if (printBtn) {
       printBtn.textContent = 'Print Customer + Hotel Copies';
@@ -413,25 +441,8 @@ export class TaxInvoicePrintModal {
   _openPrintWindow() {
     const docs = Array.from(this.modalEl.querySelectorAll('[data-print-doc]'));
     const docContent = docs.map(d => d.outerHTML).join('\n<div style="page-break-after:always;"></div>\n');
-    const win = window.open('', '_blank', 'width=600,height=800');
-    if (!win) return;
-    win.document.write(`
-      <html>
-        <head>
-          <title>Print Invoice</title>
-          <style>
-            body { margin:0; padding:20px; font-family:'Courier New', Courier, monospace; }
-            @media print { body { padding:0; } }
-          </style>
-        </head>
-        <body>
-          ${docContent}
-          <script>
-            window.onload = function() { window.print(); setTimeout(function(){ window.close(); }, 500); };
-          </script>
-        </body>
-      </html>
-    `);
-    win.document.close();
+    // Uses the standard browser/native dialog path; invoice issuance above remains unchanged.
+    printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent })
+      .catch(err => console.warn('[TaxInvoicePrintModal] standard print error:', err && err.message));
   }
 }

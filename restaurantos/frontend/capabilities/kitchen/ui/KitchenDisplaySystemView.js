@@ -16,6 +16,7 @@ import { dispositionPolicyModel } from '../../../../../businessos/platform/order
 import { preparedHoldModel } from '../../../../../businessos/platform/ordering/preparedHoldModel.js';
 import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
+import { printProductionTicket } from '../../../shared/printing/standardPrint.js';
 
 export class KitchenDisplaySystemView {
   constructor(deps = {}) {
@@ -520,6 +521,7 @@ export class KitchenDisplaySystemView {
 
                   <!-- TICKET FOOTER LIFECYCLE ACTION -->
                   <div style="border-top:1px solid #1e293b; padding-top:10px;">
+                    <button type="button" class="btn-secondary btn-kds-print" data-ticket-id="${t.ticketId || t.id}" style="width:100%; margin-bottom:8px; padding:7px; font-weight:800; font-size:0.8rem; background:#1e293b; color:#e2e8f0; border:1px solid #64748b; border-radius:6px; cursor:pointer;">🖨️ Print KOT</button>
                     ${(() => {
                       const activeItems = itemsList.filter(i => {
                         const s = i.itemStatus || i.status || t.status || 'QUEUED';
@@ -760,6 +762,19 @@ export class KitchenDisplaySystemView {
         if (this.onExit) this.onExit();
       });
     }
+
+    // Standard/manual KOT printing is independent of ticket lifecycle actions.
+    this.container.querySelectorAll('.btn-kds-print').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const ticketId = btn.dataset.ticketId;
+        const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
+        const tenantId = session.tenantId || 'tenant_h0qc7wf';
+        const ticket = (orderModel.getAllTickets(tenantId) || []).find(t => String(t.ticketId || t.id) === String(ticketId));
+        if (!ticket) { window.alert('KOT not found. Refresh the kitchen display and try again.'); return; }
+        printProductionTicket(ticket, 'KOT').catch(err => window.alert('Unable to open print dialog: ' + (err && err.message ? err.message : 'Unknown error')));
+      });
+    });
 
     // KOT transition buttons
     this.container.querySelectorAll('.btn-kds-transition').forEach(btn => {
