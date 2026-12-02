@@ -67,4 +67,7 @@ test('Chef Menu Master exposes a dedicated catch pricing tab wired to the menu m
   assert.match(menuView, /Today's Catch \/ Dish Name/);
   assert.match(menuView, /Saving\.\.\./);
   assert.match(menuView, /Enter a selling price greater than zero\./);
+  assert.match(menuView, /<button type="button" class="btn-primary btn-save-catch-price"/);
+  assert.match(menuView, /event\.preventDefault\(\);[\s\S]*event\.stopPropagation\(\);/);
+  assert.match(menuView, /btn\.closest\('tr'\)/);
 });
