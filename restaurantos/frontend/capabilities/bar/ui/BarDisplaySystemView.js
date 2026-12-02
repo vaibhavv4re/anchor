@@ -30,6 +30,7 @@ import { preparedHoldModel } from '../../../../../businessos/platform/ordering/p
 import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
 import { BAR_COCKTAIL_CODES } from '../../../../../businessos/platform/bar/barConsumptionMapping.js';
+import { printProductionTicket } from '../../../shared/printing/standardPrint.js';
 
 export class BarDisplaySystemView {
   constructor(deps = {}) {
@@ -944,7 +945,8 @@ export class BarDisplaySystemView {
         </div>
 
         <!-- TICKET FOOTER LIFECYCLE ACTION (WHOLE TICKET BUMP) -->
-        <div style="border-top:1px solid #334155; padding-top:12px; display:flex; gap:8px;">
+        <div style="border-top:1px solid #334155; padding-top:12px; display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="button" class="btn-bds-print" data-ticket-id="${t.ticketId || t.id}" style="flex:0 0 100%; padding:8px; font-size:0.82rem; font-weight:800; background:#0f172a; color:#f8fafc; border:1px solid #64748b; border-radius:7px; cursor:pointer;">🖨️ Print BOT</button>
           ${allItemsReady ? `
             <button class="btn-bds-action" data-ticket-id="${t.ticketId || t.id}" data-status="SERVED" style="flex:2; padding:12px; font-size:0.95rem; font-weight:900; background:#3b82f6; color:#fff; border:none; border-radius:8px; cursor:pointer; box-shadow:0 4px 14px rgba(59,130,246,0.4);">
               🍸 BUMP (SERVED)
@@ -1314,6 +1316,17 @@ export class BarDisplaySystemView {
         const ticketId = btn.dataset.ticketId;
         const newStatus = btn.dataset.status;
         this.handleTicketAction(ticketId, newStatus);
+      });
+    });
+
+    // Standard/manual BOT printing is independent of ticket lifecycle actions.
+    this.container.querySelectorAll('.btn-bds-print').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const ticketId = btn.dataset.ticketId;
+        const ticket = this.getBarTickets().find(t => String(t.ticketId || t.id) === String(ticketId));
+        if (!ticket) { window.alert('BOT not found. Refresh the bar display and try again.'); return; }
+        printProductionTicket(ticket, 'BOT').catch(err => window.alert('Unable to open print dialog: ' + (err && err.message ? err.message : 'Unknown error')));
       });
     });
 

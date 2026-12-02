@@ -8,6 +8,7 @@
  * stays single. Previewing/toggling never consumes invoice numbers.
  */
 
+import { printHtmlDocument } from '../../../shared/printing/standardPrint.js';
 import { sessionProjectionService } from '../../../../../businessos/platform/session/sessionProjectionService.js';
 import { billRevisionModel } from '../../../../../businessos/platform/billing/billRevisionModel.js';
 import { invoiceModel } from '../../../../../businessos/platform/billing/invoiceModel.js';
@@ -309,25 +310,8 @@ export class TaxInvoicePrintModal {
   _openPrintWindow() {
     const docs = Array.from(this.modalEl.querySelectorAll('[data-print-doc]'));
     const docContent = docs.map(d => d.outerHTML).join('\n<div style="page-break-after:always;"></div>\n');
-    const win = window.open('', '_blank', 'width=600,height=800');
-    if (!win) return;
-    win.document.write(`
-      <html>
-        <head>
-          <title>Print Invoice</title>
-          <style>
-            body { margin:0; padding:20px; font-family:'Courier New', Courier, monospace; }
-            @media print { body { padding:0; } }
-          </style>
-        </head>
-        <body>
-          ${docContent}
-          <script>
-            window.onload = function() { window.print(); setTimeout(function(){ window.close(); }, 500); };
-          </script>
-        </body>
-      </html>
-    `);
-    win.document.close();
+    // Uses the standard browser/native dialog path; invoice issuance above remains unchanged.
+    printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent })
+      .catch(err => console.warn('[TaxInvoicePrintModal] standard print error:', err && err.message));
   }
 }
