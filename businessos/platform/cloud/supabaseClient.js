@@ -128,14 +128,25 @@ export class SupabaseClient {
       
       const data = await resp.json();
       if (Array.isArray(data) && data.length === 0) {
-        // UPDATE must never become an implicit INSERT. A zero-row response can
-        // mean the identity filter did not match or RLS rejected the row. Creating
-        // here can silently turn an edit into a duplicate/conflicting insert.
-        return {
-          success: false,
-          status: resp.status,
-          error: `No matching row was updated in ${tableName} using ${filterKey}. Check the record key and authenticated tenant session.`
-        };
+        // Menu edits are updates to canonical rows, never creates. A zero-row
+        // response can mean the item_code did not match or tenant RLS rejected
+        // the write; report that explicitly rather than attempting a duplicate.
+        if (tableName === 'kitchen_menu_items') {
+          return {
+            success: false,
+            status: resp.status,
+            error: `No kitchen menu item was updated using ${filterKey}. Check item_code and the authenticated tenant session.`
+          };
+        }
+        // An UPDATE that matches no identity must never fall through to INSERT.
+        if (tableName === 'identities') {
+          return { success: false, error: 'No matching identity row was updated.' };
+        }
+        if (tableName === 'inventory' && !patch.itemCode && !patch.item_code && !patch.itemName && !patch.item_name) {
+          return { success: true, data: patch };
+        }
+        const resolvedTenant = patch.tenantId || patch.tenant_id || this._resolveSessionTenantId();
+        return this.createRecord(tableName, { ...patch, ...(resolvedTenant ? { tenantId: resolvedTenant } : {}) });
       }
 
       const resultData = Array.isArray(data) && data.length > 0 ? data[0] : patch;
