@@ -26,6 +26,7 @@ export class KitchenMenuView {
     this.dataGateway = deps.dataGateway || (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway) || null;
     this.onNavigate = deps.onNavigate || (() => {});
     this._session = null; // set at render time
+    this._catchPricingListenerContainer = null;
 
     // Filters for Catalog tab (strictly Kitchen Food domain)
     this.filters = {
@@ -701,9 +702,14 @@ export class KitchenMenuView {
 
   // 6. EVENT BINDINGS
   bindEvents(tenantId) {
-    // Persist catch pricing and (for Fresh Catch) the daily dish identity.
-    this.container.querySelectorAll('.btn-save-catch-price').forEach(btn => {
-      btn.addEventListener('click', async (event) => {
+    // Delegate catch-price saves from the persistent view container. The tab body
+    // is replaced during renders, so direct listeners on transient buttons can be lost.
+    if (this._catchPricingListenerContainer !== this.container) {
+      this._catchPricingListenerContainer = this.container;
+      this.container.addEventListener('click', async (event) => {
+        const btn = event.target?.closest?.('.btn-save-catch-price');
+        if (!btn || !this.container.contains(btn)) return;
+
         // This workspace can be mounted inside a parent form. Explicitly prevent
         // native form submission so the browser does not navigate/reload before
         // the asynchronous catch-price save completes.
@@ -748,7 +754,7 @@ export class KitchenMenuView {
           alert(error.message || 'Unable to save catch price and menu details. No success was reported.');
         }
       });
-    });
+    }
 
     // Sub-tab switching buttons
     this.container.querySelectorAll('.btn-tab-trigger').forEach(btn => {
