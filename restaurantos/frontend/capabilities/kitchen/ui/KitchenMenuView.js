@@ -115,6 +115,9 @@ export class KitchenMenuView {
             <button class="btn-secondary btn-tab-trigger ${this.activeTab === 'import' ? 'active' : ''}" data-tab="import" style="padding:6px 14px; font-size:0.875rem;">
               📥 Import Menu
             </button>
+            <button class="btn-secondary btn-tab-trigger ${this.activeTab === 'catch-pricing' ? 'active' : ''}" data-tab="catch-pricing" style="padding:6px 14px; font-size:0.875rem;">
+              ₹ Catch Pricing (5)
+            </button>
             <button class="btn-secondary btn-tab-trigger ${this.activeTab === 'recipe-status' ? 'active' : ''}" data-tab="recipe-status" style="padding:6px 14px; font-size:0.875rem;">
               🔗 Recipe Status (${linkageStats.missingCount} Unlinked)
             </button>
@@ -142,6 +145,8 @@ export class KitchenMenuView {
         return this.renderAvailabilityTab(tenantId);
       case 'import':
         return this.renderImportTab(tenantId);
+      case 'catch-pricing':
+        return this.renderCatchPricingTab(tenantId);
       case 'recipe-status':
         return this.renderRecipeStatusTab(linkageStats, tenantId);
       case 'edit_dish':
@@ -527,7 +532,82 @@ export class KitchenMenuView {
     `;
   }
 
-  // 5. 🔗 RECIPE STATUS TAB (K-03 Preparation)
+  // 5. ₹ CATCH PRICING — manual selling-price maintenance for market-priced dishes
+  renderCatchPricingTab(tenantId) {
+    const items = kitchenMenuModel.getMarketPricedItems(tenantId);
+    const rows = items.map(item => {
+      const currentPrice = Number(item.sellingPrice) > 0
+        ? `₹${Number(item.sellingPrice).toLocaleString('en-IN')}`
+        : '<span class="badge badge-warning">Price not set</span>';
+      const updatedAt = item.updatedAt || item.updated_at;
+      const updatedLabel = updatedAt && !Number.isNaN(new Date(updatedAt).getTime())
+        ? new Date(updatedAt).toLocaleString('en-IN')
+        : 'Not updated yet';
+
+      return `
+        <tr>
+          <td>
+            <div style="font-weight:700;">${item.itemName}</div>
+            <div style="font-size:0.75rem; color:var(--text-muted);">${item.itemCode}</div>
+          </td>
+          <td style="font-weight:700;">${currentPrice}</td>
+          <td style="font-size:0.8rem; color:var(--text-muted);">${updatedLabel}</td>
+          <td>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <span>₹</span>
+              <input
+                type="number"
+                class="inp-catch-price"
+                data-id="${item.id}"
+                value="${Number(item.sellingPrice) > 0 ? Number(item.sellingPrice) : ''}"
+                min="1"
+                step="1"
+                inputmode="numeric"
+                placeholder="Enter price"
+                aria-label="New selling price for ${item.itemName}"
+                style="width:140px; padding:8px;"
+              >
+              <button class="btn-primary btn-save-catch-price" data-id="${item.id}" style="padding:8px 14px;">
+                Save Price
+              </button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    return `
+      <div style="display:flex; flex-direction:column; gap:var(--space-lg);">
+        <div class="card" style="background:var(--bg-surface-1); padding:var(--space-lg);">
+          <h3 style="font-size:1.15rem; margin:0 0 6px;">₹ Catch Pricing</h3>
+          <p style="font-size:0.875rem; color:var(--text-muted);">
+            Set the customer selling price for catch-priced dishes. The latest price stays active until someone changes it.
+          </p>
+        </div>
+
+        <div class="table-responsive">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Menu Item</th>
+                <th>Current Selling Price</th>
+                <th>Last Updated</th>
+                <th>Set New Price (per serving)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows || '<tr><td colspan="4" style="text-align:center; padding:32px; color:var(--text-muted);">No catch-priced menu items found.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div style="font-size:0.8rem; color:var(--text-muted);">
+          Changes apply to new order items. Existing order lines keep their saved price.
+        </div>
+      </div>
+    `;
+  }
+
+  // 6. 🔗 RECIPE STATUS TAB (K-03 Preparation)
   renderRecipeStatusTab(linkageStats, tenantId) {
     const items = kitchenMenuModel.getAll(tenantId, { showArchived: false, domain: 'KITCHEN' });
 
@@ -586,6 +666,29 @@ export class KitchenMenuView {
 
   // 6. EVENT BINDINGS
   bindEvents(tenantId) {
+    // Save manual selling prices for catch-priced menu items.
+    this.container.querySelectorAll('.btn-save-catch-price').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const itemId = btn.dataset.id;
+        const priceInput = this.container.querySelector(`.inp-catch-price[data-id="${itemId}"]`);
+        const price = priceInput ? Number(priceInput.value) : NaN;
+
+        if (!Number.isFinite(price) || price <= 0) {
+          alert('Enter a selling price greater than zero.');
+          if (priceInput) priceInput.focus();
+          return;
+        }
+
+        try {
+          kitchenMenuModel.updateMarketPrice(itemId, price);
+          alert('Catch selling price updated successfully.');
+          this.updateContent();
+        } catch (error) {
+          alert(error.message || 'Unable to update catch selling price.');
+        }
+      });
+    });
+
     // Sub-tab switching buttons
     this.container.querySelectorAll('.btn-tab-trigger').forEach(btn => {
       btn.addEventListener('click', () => {
