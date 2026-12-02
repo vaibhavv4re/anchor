@@ -128,17 +128,14 @@ export class SupabaseClient {
       
       const data = await resp.json();
       if (Array.isArray(data) && data.length === 0) {
-        // An UPDATE that matches no identity must never fall through to INSERT.
-        // In particular, identity credentials are security-sensitive and are
-        // mutated only by the staff-pin-reset Edge Function.
-        if (tableName === 'identities') {
-          return { success: false, error: 'No matching identity row was updated.' };
-        }
-        if (tableName === 'inventory' && !patch.itemCode && !patch.item_code && !patch.itemName && !patch.item_name) {
-          return { success: true, data: patch };
-        }
-        const resolvedTenant = patch.tenantId || patch.tenant_id || this._resolveSessionTenantId();
-        return this.createRecord(tableName, { ...patch, ...(resolvedTenant ? { tenantId: resolvedTenant } : {}) });
+        // UPDATE must never become an implicit INSERT. A zero-row response can
+        // mean the identity filter did not match or RLS rejected the row. Creating
+        // here can silently turn an edit into a duplicate/conflicting insert.
+        return {
+          success: false,
+          status: resp.status,
+          error: `No matching row was updated in ${tableName} using ${filterKey}. Check the record key and authenticated tenant session.`
+        };
       }
 
       const resultData = Array.isArray(data) && data.length > 0 ? data[0] : patch;
