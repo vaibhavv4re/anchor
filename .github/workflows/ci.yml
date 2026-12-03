@@ -54,6 +54,9 @@ jobs:
       - name: Tenant profile persistence regression tests
         run: npm run test:tenant-profile
 
+      - name: Table identity and split invoice print regression tests
+        run: npm run test:table-and-split-invoice
+
       - name: Catch pricing regression tests
         run: npm run test:catch-pricing
 
