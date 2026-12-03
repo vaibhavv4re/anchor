@@ -178,22 +178,41 @@ class KitchenMenuModel {
     };
     const dg = this._getDataGateway();
 
-    // IMPORTANT: kitchen_menu_items is filtered by item_code in Supabase.
-    // Passing the local id (e.g. menu-irc-006) makes getFilterKey target
-    // item_code=eq.menu-irc-006, which matches no row and can create a duplicate.
-    // Use the stable business itemCode for the cloud update.
-    if (dg && dg.isOnline && dg.cloudAdapter && typeof dg.cloudAdapter.update === 'function') {
-      await dg.cloudAdapter.update('kitchen_menu_items', item.itemCode, nextItem);
-      return this.saveItem(nextItem, { sync: false });
-    }
-
+    // Persist locally first, then use DataGateway for EVERY cloud write.
+    // DataGateway owns online writes, offline queueing, and failed-online-write
+    // fallback. Bypassing it through cloudAdapter.update() loses that fallback.
+    // kitchen_menu_items is keyed by item_code in Supabase, so always pass the
+    // canonical itemCode rather than the device-local row id.
+    const journalBefore = new Set(
+      (offlineStore.getCollection('offline_journal') || []).map(job => job.jobId || job.job_id)
+    );
     const savedItem = this.saveItem(nextItem, { sync: false });
+
     if (dg && typeof dg.update === 'function') {
-      // Offline path: update the local cache and enqueue the same itemCode-keyed
-      // mutation for replay when connectivity returns.
       await dg.update('kitchen_menu_items', item.itemCode, savedItem);
     }
-    return savedItem;
+
+    // Report actual queue state to the UI. isOnline alone is not proof of a
+    // successful cloud write: DataGateway may have queued a failed online write.
+    const journalAfter = offlineStore.getCollection('offline_journal') || [];
+    const queuedJob = journalAfter.find(job => {
+      const jobId = job.jobId || job.job_id;
+      if (!jobId || journalBefore.has(jobId)) return false;
+      const entity = job.entityName || job.entity_name;
+      const payload = job.payload || {};
+      const patch = payload.patch || payload;
+      const targetCode = patch.itemCode || patch.item_code || payload.id;
+      const state = job.syncState || job.sync_state || 'QUEUED';
+      return entity === 'kitchen_menu_items' &&
+        targetCode === item.itemCode &&
+        ['QUEUED', 'PENDING', 'ERROR', 'CONFLICT'].includes(state);
+    });
+
+    const syncStatus = queuedJob
+      ? 'QUEUED'
+      : (dg && dg.isOnline && dg.cloudAdapter ? 'SYNCED' : 'LOCAL_ONLY');
+
+    return { item: savedItem, syncStatus };
   }
 
   /**
