@@ -69,11 +69,13 @@ class TableProjectionService {
    */
   getTableProjection(target, tenantId = null) {
     const master = typeof target === 'object' ? target : tableMasterModel.getTableMaster(target);
-    if (!master) return null;
+    if (!master || String(master.status || 'ACTIVE').toUpperCase() === 'ARCHIVED') return null;
+
+    const area = diningAreaModel.getArea(master.areaId || master.area_id);
+    if (!area) return null;
 
     const targetTenantId = master.tenantId || tenantId;
     const runtime = tableStateMachine.getTableRuntimeState(master.tableNumber || master.id, targetTenantId);
-    const area = diningAreaModel.getArea(master.areaId);
     const employees = offlineStore.getCollection('employees', targetTenantId) || offlineStore.getCollection('employees') || [];
     const waiter = (runtime && runtime.assignedWaiterId) 
       ? employees.find(e => e.id === runtime.assignedWaiterId || e.employeeId === runtime.assignedWaiterId || e.name === runtime.assignedWaiterId || e.employee_code === runtime.assignedWaiterId) 
