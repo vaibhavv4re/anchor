@@ -19,6 +19,7 @@
     "test:offline-replay": "node --experimental-default-type=module --test tests/dataGatewayOfflineReplay.test.js",
     "test:offline-projections": "node --experimental-default-type=module --test tests/offlineSyncProjection.test.js",
     "test:offline-sync": "npm run test:offline-replay && npm run test:offline-projections && npm run test:offline-failures",
-    "test:offline-failures": "node --experimental-default-type=module --test tests/offlineSyncFailureHandling.test.js"
+    "test:offline-failures": "node --experimental-default-type=module --test tests/offlineSyncFailureHandling.test.js",
+    "test:archive-visibility": "node --experimental-default-type=module --test tests/archiveVisibility.test.js"
   }
 }
