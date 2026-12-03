@@ -30,6 +30,9 @@ jobs:
       - name: ES-module parse check (all businessos/ + restaurantos/ sources)
         run: node scratch/ci_check.js
 
+      - name: Offline replay entity regression tests
+        run: npm run test:offline-replay
+
       - name: Fiscal classification regression tests
         run: node --experimental-default-type=module --test tests/taxConfigurationModel.test.js
 
