@@ -28,20 +28,21 @@ class TableMasterModel {
     const seenNumbers = new Set();
     const seenCodes = new Set();
 
-    const activeAreaIds = new Set(
-      (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway?.getCachedCollection('dining_areas'))
-        ? window.__APP__.platform.dataGateway.getCachedCollection('dining_areas')
-            .filter(area => !area.status || ['OPEN', 'ACTIVE'].includes(String(area.status).toUpperCase()))
-            .map(area => area.id || area.area_id)
-        : (offlineStore.getCollection('dining_areas') || [])
-            .filter(area => !area.status || ['OPEN', 'ACTIVE'].includes(String(area.status).toUpperCase()))
-            .map(area => area.id || area.area_id)
-    );
+    const gatewayAreas = typeof window !== 'undefined'
+      ? window.__APP__?.platform?.dataGateway?.getCachedCollection('dining_areas')
+      : null;
+    const areaRows = Array.isArray(gatewayAreas) && gatewayAreas.length > 0
+      ? gatewayAreas
+      : (offlineStore.getCollection('dining_areas') || []);
+    const knownAreaIds = new Set(areaRows.map(area => area.id || area.area_id));
+    const activeAreaIds = new Set(areaRows
+      .filter(area => !area.status || ['OPEN', 'ACTIVE'].includes(String(area.status).toUpperCase()))
+      .map(area => area.id || area.area_id));
 
     rawList.forEach((t, idx) => {
       if (String(t.status || 'ACTIVE').toUpperCase() === 'ARCHIVED') return;
       const areaId = t.areaId || t.area_id || 'area-3lqse';
-      if (activeAreaIds.size > 0 && !activeAreaIds.has(areaId)) return;
+      if (knownAreaIds.has(areaId) && !activeAreaIds.has(areaId)) return;
       // 1. Unique ID
       let id = t.id || t._id || `tbl-${idx + 1}`;
       if (seenIds.has(id)) {
