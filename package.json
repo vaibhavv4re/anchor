@@ -22,6 +22,8 @@
     "test:offline-failures": "node --experimental-default-type=module --test tests/offlineSyncFailureHandling.test.js",
     "test:archive-visibility": "node --experimental-default-type=module --test tests/archiveVisibility.test.js",
     "test:tenant-profile": "node --experimental-default-type=module --test tests/tenantProfilePersistence.test.js",
-    "test:table-and-split-invoice": "node --experimental-default-type=module --test tests/tableAndSplitInvoiceRegression.test.js"
+    "test:table-and-split-invoice": "node --experimental-default-type=module --test tests/tableAndSplitInvoiceRegression.test.js",
+    "test:customer-copy-fiscal": "node --experimental-default-type=module --test tests/provisionalCustomerCopyFiscalBreakdown.test.js",
+    "test:recalled-bill-editing": "node --experimental-default-type=module --test tests/recalledBillWaiterEditing.test.js"
   }
 }

@@ -51,6 +51,12 @@ jobs:
       - name: Archived floor visibility regression tests
         run: npm run test:archive-visibility
 
+      - name: Provisional customer copy fiscal breakdown tests
+        run: npm run test:customer-copy-fiscal
+
+      - name: Recalled bill waiter editing regression tests
+        run: npm run test:recalled-bill-editing
+
       - name: Tenant profile persistence regression tests
         run: npm run test:tenant-profile
 

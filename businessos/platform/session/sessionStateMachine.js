@@ -87,8 +87,15 @@ class SessionStateMachine {
     const session = sessionModel.getSession(sessionId);
     if (!session) return { success: false, error: 'Session not found' };
     
-    // 1. Mark latest revision recalled in billRevisionModel
-    billRevisionModel.markRevisionRecalled(sessionId, reason, actorId);
+    // 1. Mark the bill snapshot recalled using the session's authoritative tenant.
+    // Do not unlock the session if the revision-level recall did not succeed:
+    // the waiter editor and resubmission guard both depend on this ledger state.
+    const recallResult = billRevisionModel.markRevisionRecalled(
+      sessionId, reason, actorId, session.tenantId || session.tenant_id || null
+    );
+    if (!recallResult || !recallResult.success) {
+      return { success: false, error: (recallResult && recallResult.error) || 'BILL_REVISION_RECALL_FAILED' };
+    }
 
     // 2. Transition session milestone to WAITER_REVISION_REQUIRED
     const updated = sessionModel.updateSession(sessionId, { 
