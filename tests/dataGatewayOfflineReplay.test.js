@@ -63,3 +63,52 @@ test('offline UPDATE replay preserves canonical kitchen menu item lookup', async
     ['update', 'kitchen_menu_items', 'MENU-001']
   ]);
 });
+
+
+test('DataGateway queues a failed online menu UPDATE instead of losing the mutation', async () => {
+  const queued = [];
+  const gateway = Object.create(DataGateway.prototype);
+  gateway.isOnline = true;
+  gateway.localAdapter = { update() {} };
+  gateway.cloudAdapter = {
+    async update() {
+      throw new Error('simulated network failure');
+    }
+  };
+  gateway._recordOfflineMutation = (...args) => queued.push(args);
+  gateway._scheduleFastFlush = () => {};
+
+  await gateway.update('kitchen_menu_items', 'MENU-IRC-004', {
+    itemCode: 'MENU-IRC-004',
+    tenantId: 'tenant-test',
+    sellingPrice: 415
+  });
+
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0][0], 'UPDATE');
+  assert.equal(queued[0][1], 'kitchen_menu_items');
+  assert.equal(queued[0][2].id, 'MENU-IRC-004');
+  assert.equal(queued[0][2].patch.sellingPrice, 415);
+  assert.equal(queued[0][3], 'tenant-test');
+});
+
+test('DataGateway queues an offline menu UPDATE with the canonical itemCode', async () => {
+  const queued = [];
+  const gateway = Object.create(DataGateway.prototype);
+  gateway.isOnline = false;
+  gateway.localAdapter = { update() {} };
+  gateway.cloudAdapter = { async update() { throw new Error('must not call cloud while offline'); } };
+  gateway._recordOfflineMutation = (...args) => queued.push(args);
+
+  await gateway.update('kitchen_menu_items', 'MENU-IRC-004', {
+    itemCode: 'MENU-IRC-004',
+    tenantId: 'tenant-test',
+    sellingPrice: 415
+  });
+
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0][0], 'UPDATE');
+  assert.equal(queued[0][1], 'kitchen_menu_items');
+  assert.equal(queued[0][2].id, 'MENU-IRC-004');
+  assert.equal(queued[0][2].patch.sellingPrice, 415);
+});
