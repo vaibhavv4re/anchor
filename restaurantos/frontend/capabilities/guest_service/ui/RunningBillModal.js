@@ -38,7 +38,7 @@ export class RunningBillModal {
       return;
     }
 
-    const latestRevision = billRevisionModel.getLatestRevisionForSession(this.sessionId);
+    const latestRevision = billRevisionModel.getLatestRevisionForSession(this.sessionId, proj.tenantId || null);
     const isRecalled = proj.status === SessionMilestones.WAITER_REVISION_REQUIRED
       || String(latestRevision && (latestRevision.revisionStatus || latestRevision.status) || '').toUpperCase() === 'RECALLED';
     const canEditRecalled = !!(isRecalled && latestRevision
@@ -255,7 +255,7 @@ export class RunningBillModal {
   }
 
   _resubmitRecalledBill(proj) {
-    const latest = billRevisionModel.getLatestRevisionForSession(this.sessionId), waiter = proj.waiter || {};
+    const latest = billRevisionModel.getLatestRevisionForSession(this.sessionId, proj.tenantId || null), waiter = proj.waiter || {};
     let result;
     try {
       result = billRevisionModel.resubmitRecalledRevision({
