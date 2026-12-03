@@ -128,32 +128,21 @@ export class SupabaseClient {
       
       const data = await resp.json();
       if (Array.isArray(data) && data.length === 0) {
-        // Menu edits are updates to canonical rows, never creates. A zero-row
-        // response can mean the item_code did not match or tenant RLS rejected
-        // the write; report that explicitly rather than attempting a duplicate.
-        if (tableName === 'kitchen_menu_items') {
-          return {
-            success: false,
-            status: resp.status,
-            error: `No kitchen menu item was updated using ${filterKey}. Check item_code and the authenticated tenant session.`
-          };
-        }
-        // An UPDATE that matches no identity must never fall through to INSERT.
-        if (tableName === 'identities') {
-          return { success: false, error: 'No matching identity row was updated.' };
-        }
-        if (tableName === 'inventory' && !patch.itemCode && !patch.item_code && !patch.itemName && !patch.item_name) {
-          return { success: true, data: patch };
-        }
-        const resolvedTenant = patch.tenantId || patch.tenant_id || this._resolveSessionTenantId();
-        return this.createRecord(tableName, { ...patch, ...(resolvedTenant ? { tenantId: resolvedTenant } : {}) });
+        // A PATCH that matched zero rows is never an INSERT. Replaying a
+        // partial patch as a create can silently manufacture incomplete business
+        // records and hide ordering/identity bugs. Keep it visible to the journal.
+        return {
+          success: false,
+          status: 404,
+          error: `No row matched UPDATE ${tableName} using ${filterKey}; refusing PATCH-to-INSERT fallback.`
+        };
       }
 
       const resultData = Array.isArray(data) && data.length > 0 ? data[0] : patch;
       return { success: true, data: resultData };
     } catch (e) {
       console.warn(`[SupabaseClient] updateRecord caught error for ${tableName}:${id}`, e.message);
-      return { success: false, error: e.message };
+      return { success: false, status: e.status || e.statusCode || (/NO_PATCH_PROJECTION|EMPTY_PATCH_PROJECTION/.test(e.message || '') ? 400 : undefined), error: e.message };
     }
   }
 
@@ -172,7 +161,7 @@ export class SupabaseClient {
       const data = await resp.json();
       return { success: true, data: Array.isArray(data) ? data[0] : data };
     } catch (e) {
-      return { success: false, error: e.message };
+      return { success: false, status: e.status || e.statusCode || (/NO_RECORD_PROJECTION/.test(e.message || '') ? 400 : undefined), error: e.message };
     }
   }
 
@@ -348,12 +337,24 @@ export function formatRecordForTable(entityName, job) {
   if (entityName === 'storage_locations') {
     return {
       id: p.id || ('loc-' + Math.random().toString(36).substring(2, 7)),
-      tenant_id: job.tenantId || p.tenantId || '',
-      location_code: p.locationCode || '',
-      location_name: p.locationName || '',
-      parent_location_code: p.parentLocationCode || null,
-      storage_type: p.locationType || p.storageType || 'Store',
-      status: p.status || 'ACTIVE',
+      tenant_id: job.tenantId || p.tenantId || p.tenant_id || '',
+      location_code: p.locationCode || p.location_code || '',
+      location_name: p.locationName || p.location_name || '',
+      parent_location_code: p.parentLocationCode || p.parent_location_code || null,
+      storage_type: p.locationType || p.location_type || p.storageType || p.storage_type || 'Store',
+      data: p
+    };
+  }
+
+  if (entityName === 'inventory_uoms') {
+    return {
+      id: p.id || ('uom-' + Math.random().toString(36).substring(2, 9)),
+      tenant_id: job.tenantId || p.tenantId || p.tenant_id || '',
+      uom_code: p.uomCode || p.uom_code || '',
+      uom_name: p.uomName || p.uom_name || '',
+      uom_family: p.uomFamily || p.uom_family || null,
+      is_base_unit: p.isBaseUnit !== undefined ? p.isBaseUnit : (p.is_base_unit !== undefined ? p.is_base_unit : true),
+      conversion_factor: parseFloat(p.conversionFactor !== undefined ? p.conversionFactor : (p.conversion_factor || 1)) || 1,
       data: p
     };
   }
@@ -498,6 +499,17 @@ export function formatRecordForTable(entityName, job) {
       tenant_id: job.tenantId || p.tenantId || p.tenant_id || '',
       request_number: p.requestNumber || p.request_number || p.reqCode || p.id || '',
       department: p.department || p.requestedBy || 'Kitchen Production',
+      status: p.status || 'PENDING',
+      data: p
+    };
+  }
+
+  if (entityName === 'inventory_requests' || entityName === 'stock_requisitions') {
+    return {
+      id: p.id || p.requestNumber || p.request_number || ('ireq-' + Math.random().toString(36).substring(2, 9)),
+      tenant_id: job.tenantId || p.tenantId || p.tenant_id || '',
+      request_number: p.requestNumber || p.request_number || '',
+      department: p.department || '',
       status: p.status || 'PENDING',
       data: p
     };
@@ -1076,7 +1088,7 @@ export function formatRecordForTable(entityName, job) {
     };
   }
 
-  return p;
+  throw new Error(`NO_RECORD_PROJECTION_FOR_ENTITY:${entityName}`);
 }
 
 /**
@@ -1567,14 +1579,91 @@ export function formatPatchForTable(entityName, patch) {
     copyIfPresent('permissions', 'permissions');
     result.updated_at = new Date().toISOString();
     result.data = { ...(p.data || p) };
+  } else if (entityName === 'storage_locations') {
+    copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('locationCode', 'location_code'); copyIfPresent('locationName', 'location_name');
+    copyIfPresent('parentLocationCode', 'parent_location_code');
+    copyIfPresent('locationType', 'storage_type'); copyIfPresent('storageType', 'storage_type');
+    result.data = { ...(p.data || p) };
+  } else if (entityName === 'inventory_uoms') {
+    copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('uomCode', 'uom_code'); copyIfPresent('uomName', 'uom_name');
+    copyIfPresent('uomFamily', 'uom_family'); copyIfPresent('isBaseUnit', 'is_base_unit');
+    copyIfPresent('conversionFactor', 'conversion_factor', v => parseFloat(v) || 1);
+    result.data = { ...(p.data || p) };
+  } else if (entityName === 'employees') {
+    copyIfPresent('id', 'id'); copyIfPresent('identityId', 'identity_id');
+    copyIfPresent('tenantId', 'tenant_id'); copyIfPresent('employeeCode', 'employee_code');
+    copyIfPresent('name', 'name'); copyIfPresent('roleId', 'role_id');
+    copyIfPresent('workspaceDefault', 'workspace_default'); copyIfPresent('status', 'status');
+    result.data = { ...(p.data || p) };
+  } else if (entityName === 'supplier_catalog' || entityName === 'supplier_catalogue') {
+    copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('supplierCode', 'supplier_code'); copyIfPresent('itemCode', 'item_code');
+    copyIfPresent('supplierSku', 'supplier_sku'); copyIfPresent('purchaseUom', 'purchase_uom');
+    copyIfPresent('unitPrice', 'current_price', v => parseFloat(v) || 0);
+    copyIfPresent('currentPrice', 'current_price', v => parseFloat(v) || 0);
+    copyIfPresent('lastPurchasePrice', 'last_purchase_price', v => parseFloat(v) || 0);
+    copyIfPresent('lastPurchaseAt', 'last_purchase_at'); copyIfPresent('averagePurchasePrice', 'average_purchase_price', v => parseFloat(v) || 0);
+    copyIfPresent('status', 'status'); result.data = { ...(p.data || p) };
+  } else if (entityName === 'recipe_ingredients') {
+    copyIfPresent('id', 'id'); copyIfPresent('recipeId', 'recipe_id');
+    copyIfPresent('tenantId', 'tenant_id'); copyIfPresent('inventoryItemCode', 'inventory_item_code');
+    copyIfPresent('inventoryItemName', 'inventory_item_name'); copyIfPresent('itemType', 'item_type');
+    copyIfPresent('quantity', 'quantity', v => parseFloat(v) || 0); copyIfPresent('uom', 'uom');
+    copyIfPresent('unitCostSnapshot', 'unit_cost_snapshot', v => parseFloat(v) || 0);
+    copyIfPresent('lineCost', 'line_cost', v => parseFloat(v) || 0);
+    copyIfPresent('recipeWastagePercent', 'recipe_wastage_percent', v => parseFloat(v) || 0);
+    result.data = { ...(p.data || p) };
+  } else if (entityName === 'tables_master') {
+    copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('areaId', 'area_id'); copyIfPresent('tableCode', 'table_code');
+    copyIfPresent('seats', 'seats', v => parseInt(v) || 0);
+    copyIfPresent('shape', 'shape'); copyIfPresent('status', 'status');
+    result.data = { ...(p.data || p) };
+  } else if (entityName === 'dining_areas') {
+    copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('areaCode', 'area_code'); copyIfPresent('areaName', 'area_name');
+    copyIfPresent('areaType', 'area_type'); copyIfPresent('status', 'status');
+    result.data = { ...(p.data || p) };
+  } else if (entityName === 'supplier_invoices') {
+    copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('supplierInvoiceNumber', 'invoice_number'); copyIfPresent('invoiceNumber', 'invoice_number');
+    copyIfPresent('supplierCode', 'supplier_code'); copyIfPresent('supplierName', 'supplier_name');
+    copyIfPresent('poNumber', 'po_number'); copyIfPresent('invoiceDate', 'invoice_date');
+    copyIfPresent('dueDate', 'due_date'); copyIfPresent('subtotal', 'subtotal', v => parseFloat(v) || 0);
+    copyIfPresent('taxAmount', 'tax_amount', v => parseFloat(v) || 0);
+    copyIfPresent('grandTotal', 'grand_total', v => parseFloat(v) || 0);
+    copyIfPresent('status', 'status'); copyIfPresent('matchStatus', 'match_status');
+    result.data = { ...(p.data || p) };
+  } else if (entityName === 'supplier_payments') {
+    copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('paymentNumber', 'payment_number'); copyIfPresent('supplierInvoiceId', 'supplier_invoice_id');
+    copyIfPresent('supplierInvoiceNumber', 'invoice_number'); copyIfPresent('supplierCode', 'supplier_code');
+    copyIfPresent('supplierName', 'supplier_name'); copyIfPresent('amount', 'amount', v => parseFloat(v) || 0);
+    copyIfPresent('paymentMethod', 'payment_method'); copyIfPresent('referenceUtr', 'reference_utr');
+    copyIfPresent('paymentDate', 'payment_date'); copyIfPresent('paidBy', 'paid_by');
+    copyIfPresent('status', 'status'); result.data = { ...(p.data || p) };
+  } else if (entityName === 'inventory_requests' || entityName === 'stock_requisitions') {
+    copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('requestNumber', 'request_number'); copyIfPresent('department', 'department');
+    copyIfPresent('status', 'status'); result.data = { ...(p.data || p) };
+  } else if (entityName === 'session_audit_logs') {
+    copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('sessionId', 'session_id'); copyIfPresent('eventType', 'event_type');
+    result.data = { ...(p.data || p) };
+  } else if (entityName === 'identities') {
+    copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('pinHash', 'pin_hash'); copyIfPresent('pin_hash', 'pin_hash');
+    copyIfPresent('status', 'status');
   } else {
-    Object.keys(p).forEach(k => {
-      result[k] = p[k];
-    });
+    // Unknown entity schemas must fail closed. Raw camelCase passthrough is
+    // guaranteed to produce PostgREST column errors and can bypass projection.
+    throw new Error(`NO_PATCH_PROJECTION_FOR_ENTITY:${entityName}`);
   }
 
   if (Object.keys(result).length === 0) {
-    return { ...p };
+    throw new Error(`EMPTY_PATCH_PROJECTION_FOR_ENTITY:${entityName}`);
   }
 
   return result;

@@ -983,15 +983,16 @@ export class KitchenMenuView {
         const originalLabel = btn.textContent;
         btn.textContent = 'Saving...';
         try {
-          await kitchenMenuModel.updateMarketPrice(itemId, price, {
+          const result = await kitchenMenuModel.updateMarketPrice(itemId, price, {
             ...(nameInput ? { itemName: nameInput.value } : {}),
             ...(descriptionInput ? { description: descriptionInput.value } : {})
           });
-          const gateway = this.dataGateway || (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway);
-          const cloudConfirmed = gateway && gateway.isOnline && gateway.cloudAdapter;
-          alert(cloudConfirmed
+          const syncMessage = result.syncStatus === 'SYNCED'
             ? 'Catch price and menu details saved to the shared menu.'
-            : 'Catch price and menu details saved on this device and queued for sync when online.');
+            : result.syncStatus === 'QUEUED'
+              ? 'Catch price and menu details saved on this device and queued for sync when online.'
+              : 'Catch price and menu details saved on this device. Cloud sync is not currently available.';
+          alert(syncMessage);
           this.updateContent();
         } catch (error) {
           btn.disabled = false;

@@ -31,21 +31,27 @@ test('menu model exposes catch-priced items and rejects zero or invalid prices',
   assert.match(model, /async updateMarketPrice\(id, price, fields = \{\}\)/);
   assert.match(model, /normalizedPrice <= 0/);
   assert.match(model, /MARKET_PRICE_ITEM_CODES/);
-  assert.match(model, /dg\.cloudAdapter\.update\('kitchen_menu_items', item\.itemCode, nextItem\)/);
+  assert.doesNotMatch(model, /dg\.cloudAdapter\.update\('kitchen_menu_items'/);
+  assert.match(model, /await dg\.update\('kitchen_menu_items', item\.itemCode, savedItem\)/);
+  assert.match(model, /const syncStatus = queuedJob/);
   assert.match(model, /const updateKey = record\.itemCode \|\| record\.id/);
   assert.match(model, /dg\.update\('kitchen_menu_items', updateKey, record\)/);
   assert.match(model, /saveItem\(nextItem, \{ sync: false \}\)/);
   assert.match(supabaseClient, /tableName === 'kitchen_menu_items'[\s\S]*item_code=eq\.\$\{id\}/);
 });
 
-test('menu item updates never fall through to an insert when Supabase updates zero rows', () => {
+test('all zero-row PATCH updates fail without falling through to an insert', () => {
   assert.match(
     supabaseClient,
-    /if \(tableName === 'kitchen_menu_items'\) \{[\s\S]*success: false[\s\S]*No kitchen menu item was updated/
+    /if \(Array\.isArray\(data\) && data\.length === 0\)[\s\S]*A PATCH that matched zero rows is never an INSERT/
   );
   assert.match(
     supabaseClient,
-    /if \(Array\.isArray\(data\) && data\.length === 0\)[\s\S]*if \(tableName === 'kitchen_menu_items'\)/
+    /refusing PATCH-to-INSERT fallback/
+  );
+  assert.doesNotMatch(
+    supabaseClient,
+    /return this\.createRecord\(tableName, \{ \.\.\.patch/
   );
 });
 
@@ -54,8 +60,8 @@ test('queued kitchen menu updates replay by canonical itemCode, including older 
     new URL('../businessos/platform/data/dataGateway.js', import.meta.url),
     'utf8'
   );
-  assert.match(gateway, /_ent\(job\) === 'kitchen_menu_items'[\s\S]*patch\.itemCode \|\| patch\.item_code/);
-  assert.match(gateway, /_ent\(job\) === 'kitchen_menu_items'[\s\S]*rawPatch\.itemCode \|\| rawPatch\.item_code/);
+  assert.match(gateway, /_ent === 'kitchen_menu_items'[\s\S]*patch\.itemCode \|\| patch\.item_code/);
+  assert.match(gateway, /_ent === 'kitchen_menu_items'[\s\S]*rawPatch\.itemCode \|\| rawPatch\.item_code/);
 });
 
 test('Supabase menu columns override stale values in the JSONB mirror on reads', () => {
@@ -72,7 +78,9 @@ test('Chef Menu Master exposes a dedicated catch pricing tab wired to the menu m
   assert.match(menuView, /data-tab="catch-pricing"/);
   assert.match(menuView, /renderCatchPricingTab\(tenantId\)/);
   assert.match(menuView, /kitchenMenuModel\.getMarketPricedItems\(tenantId\)/);
-  assert.match(menuView, /await kitchenMenuModel\.updateMarketPrice\(itemId, price/);
+  assert.match(menuView, /const result = await kitchenMenuModel\.updateMarketPrice\(itemId, price/);
+  assert.match(menuView, /result\.syncStatus === 'SYNCED'/);
+  assert.doesNotMatch(menuView, /gateway\.isOnline && gateway\.cloudAdapter/);
   assert.match(menuView, /inp-catch-name/);
   assert.match(menuView, /inp-catch-description/);
   assert.match(menuView, /Today's Catch \/ Dish Name/);

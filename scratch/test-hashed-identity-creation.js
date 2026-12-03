@@ -61,10 +61,37 @@ async function main() {
   check('createIdentity stores NO plaintext pin', !('pin' in identity) && !('pinDisplay' in identity) && !('adminPin' in identity));
   check('stored identity row has no plaintext PIN field', !('pin' in created[0].record) && !('pinDisplay' in created[0].record));
 
-  // 4. resetPin re-hashes the new PIN onto the identity (no plaintext write).
+  // 4. resetPin uses the authenticated server function and updates only the local hash mirror.
+  // This test runs in Node, so provide the same persisted-token contract as the browser.
+  const originalWindow = globalThis.window;
+  const originalFetch = globalThis.fetch;
+  const testToken = 'test-session-token';
+  globalThis.window = {
+    localStorage: {
+      getItem(key) {
+        return key === 'anchor_access_token'
+          ? JSON.stringify({ token: testToken, expiresAt: new Date(Date.now() + 60000).toISOString() })
+          : null;
+      },
+      removeItem() {}
+    }
+  };
+  globalThis.fetch = async (url, options) => {
+    check('resetPin calls the staff PIN reset function', String(url).endsWith('/staff-pin-reset'));
+    check('resetPin sends the restored session token', options.headers.Authorization === `Bearer ${testToken}`);
+    check('resetPin sends the requested identity and PIN', JSON.parse(options.body).identityId === identity.id && JSON.parse(options.body).newPin === '111111');
+    return { ok: true, status: 200, json: async () => ({ success: true }) };
+  };
+  stubGw.localAdapter = {
+    update(collection, id, patch) {
+      updated.push({ collection, id, patch });
+    }
+  };
   await model.resetPin(identity.id, '111111');
+  globalThis.window = originalWindow;
+  globalThis.fetch = originalFetch;
   const resetPatch = updated.find((u) => u.id === identity.id);
-  check('resetPin issues an update', !!resetPatch);
+  check('resetPin updates the local identity mirror after server success', !!resetPatch && resetPatch.collection === 'identities');
   check('resetPin patch carries a hashed pin_hash', resetPatch && SHA256_RE.test(resetPatch.patch.pinHash));
   check('resetPin patch has NO plaintext pin', resetPatch && !('pin' in resetPatch.patch) && !('newPin' in resetPatch.patch));
   check('resetPin hash equals hashPin of the new PIN', resetPatch && resetPatch.patch.pinHash === (await hashPin('111111')));
