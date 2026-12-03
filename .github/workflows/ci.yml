@@ -51,6 +51,9 @@ jobs:
       - name: Archived floor visibility regression tests
         run: npm run test:archive-visibility
 
+      - name: Tenant profile persistence regression tests
+        run: npm run test:tenant-profile
+
       - name: Catch pricing regression tests
         run: npm run test:catch-pricing
 
