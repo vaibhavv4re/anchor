@@ -1088,7 +1088,7 @@ export function formatRecordForTable(entityName, job) {
     };
   }
 
-  return p;
+  throw new Error(`NO_RECORD_PROJECTION_FOR_ENTITY:${entityName}`);
 }
 
 /**
