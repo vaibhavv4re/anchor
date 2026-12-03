@@ -33,6 +33,9 @@ jobs:
       - name: Offline sync projection regression tests
         run: npm run test:offline-projections
 
+      - name: Offline failure and auth recovery tests
+        run: npm run test:offline-failures
+
       - name: ES-module parse check (all businessos/ + restaurantos/ sources)
         run: node scratch/ci_check.js
 
