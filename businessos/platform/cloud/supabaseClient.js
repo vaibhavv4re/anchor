@@ -504,6 +504,17 @@ export function formatRecordForTable(entityName, job) {
     };
   }
 
+  if (entityName === 'inventory_requests' || entityName === 'stock_requisitions') {
+    return {
+      id: p.id || p.requestNumber || p.request_number || ('ireq-' + Math.random().toString(36).substring(2, 9)),
+      tenant_id: job.tenantId || p.tenantId || p.tenant_id || '',
+      request_number: p.requestNumber || p.request_number || '',
+      department: p.department || '',
+      status: p.status || 'PENDING',
+      data: p
+    };
+  }
+
   if (entityName === 'stock_balances') {
     const rawData = p.data || p;
     const sanitizedData = (rawData && rawData.data && typeof rawData.data === 'object') ? { ...rawData.data, ...rawData } : { ...rawData };
@@ -1632,6 +1643,10 @@ export function formatPatchForTable(entityName, patch) {
     copyIfPresent('supplierName', 'supplier_name'); copyIfPresent('amount', 'amount', v => parseFloat(v) || 0);
     copyIfPresent('paymentMethod', 'payment_method'); copyIfPresent('referenceUtr', 'reference_utr');
     copyIfPresent('paymentDate', 'payment_date'); copyIfPresent('paidBy', 'paid_by');
+    copyIfPresent('status', 'status'); result.data = { ...(p.data || p) };
+  } else if (entityName === 'inventory_requests' || entityName === 'stock_requisitions') {
+    copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('requestNumber', 'request_number'); copyIfPresent('department', 'department');
     copyIfPresent('status', 'status'); result.data = { ...(p.data || p) };
   } else if (entityName === 'session_audit_logs') {
     copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
