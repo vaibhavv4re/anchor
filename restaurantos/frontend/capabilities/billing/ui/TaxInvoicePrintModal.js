@@ -11,14 +11,15 @@
 import { printHtmlDocument } from '../../../shared/printing/standardPrint.js';
 import { sessionProjectionService } from '../../../../../businessos/platform/session/sessionProjectionService.js';
 import { billRevisionModel } from '../../../../../businessos/platform/billing/billRevisionModel.js';
-import { invoiceModel } from '../../../../../businessos/platform/billing/invoiceModel.js';
+import { invoiceModel, buildSplitInvoicePrintDocuments } from '../../../../../businessos/platform/billing/invoiceModel.js';
 import { paymentModel } from '../../../../../businessos/platform/billing/paymentModel.js';
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
 
 export class TaxInvoicePrintModal {
-  constructor({ sessionId, revisionIndex = null, onClose = null, onIssueSplit = null, provisional = false }) {
+  constructor({ sessionId, revisionIndex = null, invoiceId = null, onClose = null, onIssueSplit = null, provisional = false }) {
     this.sessionId = sessionId;
     this.revisionIndex = revisionIndex;
+    this.invoiceId = invoiceId;
     this.onClose = onClose;
     this.provisional = provisional;
     // Official invoice callers may still provide this callback; provisional
@@ -73,7 +74,10 @@ export class TaxInvoicePrintModal {
     const proj = sessionProjectionService.getSessionProjection(this.sessionId);
     const revisions = billRevisionModel.getRevisionsForSession(this.sessionId);
     const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
-    const allInvoices = invoiceModel.getAllInvoicesForSession(this.sessionId);
+    const sessionInvoices = invoiceModel.getAllInvoicesForSession(this.sessionId);
+    const allInvoices = this.invoiceId
+      ? sessionInvoices.filter(i => i.id === this.invoiceId || i.invoiceNumber === this.invoiceId || i.invoice_number === this.invoiceId)
+      : sessionInvoices;
     const barInv = allInvoices.find(i => i.billClass === 'BAR') || null;
     const invoice = allInvoices.find(i => i.billClass === 'FOOD') || allInvoices.find(i => i.billClass !== 'BAR') || allInvoices[0] || null;
     const payment = paymentModel.getPaymentForSession(this.sessionId);
@@ -122,7 +126,9 @@ export class TaxInvoicePrintModal {
     return { restaurantName, gstin, fssai, address, phone, tableNo, tableCode, waiterName, items, grossSales, discountsTotal, discountRecords, taxableAmount, taxLines, charges, serviceCharge, grandTotal, fiscalSections, invoiceNo, isPaid,
       barInvoiceNo: barInv ? barInv.invoiceNumber : null,
       settlementId: (invoice && (invoice.settlementId || invoice.correlationId)) || (barInv && barInv.correlationId) || null,
-      hasIssuedInvoice: !!invoice || !!barInv };
+      hasIssuedInvoice: sessionInvoices.length > 0,
+      invoices: allInvoices,
+      selectedInvoiceId: this.invoiceId };
   }
 
   /** Section grouping of line items for the item table. */
@@ -241,6 +247,15 @@ export class TaxInvoicePrintModal {
     const container = this.modalEl.querySelector('#invoice-docs');
     if (!container) return;
     const m = this._readModel();
+
+    // Issued FOOD/GST and BAR/VAT records are separate fiscal documents.
+    // An invoice-register reprint passes one ID and therefore prints one record.
+    const splitDocuments = buildSplitInvoicePrintDocuments(m.invoices, m);
+    if (!this.provisional && splitDocuments.length) {
+      this._mixedPending = false;
+      container.innerHTML = splitDocuments.map(doc => this._buildDoc(doc)).join('');
+      return;
+    }
 
     const sections = m.fiscalSections || [];
     const barSec = sections.find(s => s && s.section === 'BAR' && Array.isArray(s.items) && s.items.length);
