@@ -45,6 +45,9 @@ jobs:
       - name: Standard print rendering tests
         run: npm run test:printing
 
+      - name: Provisional customer copy fiscal breakdown tests
+        run: npm run test:customer-copy-fiscal
+
       - name: Waiter session retention regression tests
         run: npm run test:waiter-session
 
