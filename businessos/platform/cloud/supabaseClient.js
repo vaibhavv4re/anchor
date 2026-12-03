@@ -142,7 +142,7 @@ export class SupabaseClient {
       return { success: true, data: resultData };
     } catch (e) {
       console.warn(`[SupabaseClient] updateRecord caught error for ${tableName}:${id}`, e.message);
-      return { success: false, status: e.status || e.statusCode, error: e.message };
+      return { success: false, status: e.status || e.statusCode || 400, error: e.message };
     }
   }
 
@@ -161,7 +161,7 @@ export class SupabaseClient {
       const data = await resp.json();
       return { success: true, data: Array.isArray(data) ? data[0] : data };
     } catch (e) {
-      return { success: false, error: e.message };
+      return { success: false, status: e.status || e.statusCode || 400, error: e.message };
     }
   }
 
