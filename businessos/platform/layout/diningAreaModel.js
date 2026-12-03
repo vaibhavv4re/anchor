@@ -28,12 +28,12 @@ class DiningAreaModel {
       displayOrder: a.displayOrder || idx + 1,
       isActive: a.status ? (a.status === 'OPEN' || a.status === 'ACTIVE') : true,
       tenantId: a.tenantId || a.tenant_id
-    }));
+    })).filter(area => area.isActive);
   }
 
   getArea(areaId) {
     const areas = this.getAllAreas();
-    return areas.find(a => a.id === areaId) || areas[0] || null;
+    return areas.find(a => a.id === areaId) || null;
   }
 }
 
