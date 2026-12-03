@@ -30,6 +30,8 @@ export class DataGateway {
     // a slow periodic sweep re-drives QUEUED/PENDING/ERROR with backoff.
     this._flushInFlight = false;
     this._flushTimer = null;
+    // A 401 means the session JWT is no longer accepted. Pause replay until PIN auth.
+    this._authPaused = false;
     this.MAX_JOB_ATTEMPTS = 8;
     this.FLUSH_INTERVAL_MS = 30000;
 
@@ -119,7 +121,7 @@ export class DataGateway {
     const journal = offlineStore.getCollection('offline_journal') || [];
     const stateOf = j => j.syncState || j.sync_state || 'QUEUED';
     const retryable = j => ['QUEUED', 'PENDING', 'ERROR'].includes(stateOf(j));
-    const pendingJobs = journal.filter(retryable);
+    const pendingJobs = journal.filter(j => retryable(j) || ['AUTH_REQUIRED', 'DEAD', 'CONFLICT'].includes(stateOf(j)));
 
     const nowMs = Date.now();
     let oldestMs = 0;
@@ -136,6 +138,8 @@ export class DataGateway {
 
     return {
       pending: pendingJobs.length,
+      retryable: journal.filter(retryable).length,
+      attention: journal.filter(j => ['AUTH_REQUIRED', 'DEAD', 'CONFLICT'].includes(stateOf(j))).length,
       oldestJobAgeMs: oldestMs ? (nowMs - oldestMs) : 0,
       lastError
     };
@@ -177,7 +181,7 @@ export class DataGateway {
     }
 
     const pendingJobs = (offlineStore.getCollection('offline_journal') || [])
-      .filter(j => j.syncState === 'QUEUED' || j.syncState === 'PENDING' || j.sync_state === 'PENDING');
+      .filter(j => ['QUEUED', 'PENDING', 'ERROR', 'AUTH_REQUIRED', 'DEAD', 'CONFLICT'].includes(j.syncState || j.sync_state || 'QUEUED'));
 
     if (connectivityManager && typeof connectivityManager.setPendingSyncCount === 'function') {
       connectivityManager.setPendingSyncCount(pendingJobs.length);
@@ -188,6 +192,7 @@ export class DataGateway {
 
   async flushOfflineQueue() {
     if (!this.isOnline || !this.cloudAdapter) return { flushed: 0, failed: 0 };
+    if (this._authPaused) return { flushed: 0, failed: 0, paused: 'AUTH_REQUIRED' };
     // Concurrency guard: the periodic timer and reconnect/hydrate can overlap.
     if (this._flushInFlight) return { flushed: 0, failed: 0, skipped: 'IN_FLIGHT' };
     this._flushInFlight = true;
@@ -218,7 +223,7 @@ export class DataGateway {
 
       if (pendingJobs.length === 0) {
         if (connectivityManager && typeof connectivityManager.setPendingSyncCount === 'function') {
-          connectivityManager.setPendingSyncCount(journal.filter(j => ['QUEUED','PENDING','ERROR'].includes(_state(j))).length);
+          connectivityManager.setPendingSyncCount(journal.filter(j => ['QUEUED','PENDING','ERROR','AUTH_REQUIRED','DEAD','CONFLICT'].includes(_state(j))).length);
         }
         return { flushed: 0, failed: 0 };
       }
@@ -280,23 +285,37 @@ export class DataGateway {
           }
           job.attempts = (parseInt(job.attempts, 10) || 0) + 1;
           job.lastError = err && err.message ? err.message : String(err);
-          // Persist cross-cycle exponential backoff (cap 5 min).
+          const status = err && (err.status || err.statusCode);
+          if (status === 401) {
+            job.syncState = 'AUTH_REQUIRED';
+            job.nextRetryAt = null;
+            job.authRequiredAt = new Date().toISOString();
+            this._authPaused = true;
+            console.warn('[DataGateway] Sync paused: authentication is required before queued changes can be replayed.');
+            break;
+          }
+          if (status && status >= 400 && status < 500 && status !== 429) {
+            job.syncState = 'DEAD';
+            job.nextRetryAt = null;
+            job.deadLetteredAt = new Date().toISOString();
+            job.failureClass = 'PERMANENT_4XX';
+            console.error(`[DataGateway] Offline job ${job.jobId} moved to DEAD for ${_ent(job)}: ${job.lastError}`);
+            reportNonFatal(new Error(`Offline job DEAD: ${job.lastError}`), {
+              scope: 'dataGateway.flushOfflineQueue', jobId: job.jobId,
+              entityName: _ent(job), recordId: _rowId(job), attempts: job.attempts,
+              fingerprint: 'sync-DEAD'
+            });
+            continue;
+          }
           const backoff = Math.min(300000, 1000 * Math.pow(2, job.attempts));
           job.nextRetryAt = new Date(Date.now() + backoff).toISOString();
-          // On exhaustion escalate UPDATE failures to CONFLICT (surfaced, not dropped).
           job.syncState = (job.attempts >= this.MAX_JOB_ATTEMPTS && _type(job) === 'UPDATE')
-            ? 'CONFLICT'
-            : 'ERROR';
-          console.warn(`[DataGateway] Offline job ${job.jobId} (${_type(job)} ${_ent(job)}) attempt ${job.attempts} failed; will retry. ${job.lastError}`);
-          // Stage 4: surface the escalation to observability once attempts are
-          // exhausted (still queued/retrying otherwise stays console-only).
+            ? 'CONFLICT' : 'ERROR';
+          console.warn(`[DataGateway] Offline job ${job.jobId} (${_type(job)} ${_ent(job)}) attempt ${job.attempts} failed; retry scheduled. ${job.lastError}`);
           if (job.attempts >= this.MAX_JOB_ATTEMPTS) {
             reportNonFatal(new Error(`Offline job ${job.syncState}: ${job.lastError}`), {
-              scope: 'dataGateway.flushOfflineQueue',
-              jobId: job.jobId,
-              entityName: _ent(job),
-              recordId: _rowId(job),
-              attempts: job.attempts,
+              scope: 'dataGateway.flushOfflineQueue', jobId: job.jobId,
+              entityName: _ent(job), recordId: _rowId(job), attempts: job.attempts,
               fingerprint: `sync-${job.syncState}`
             });
           }
@@ -305,7 +324,7 @@ export class DataGateway {
 
       offlineStore.setCollection('offline_journal', journal);
 
-      const remaining = journal.filter(j => ['QUEUED', 'PENDING', 'ERROR', 'CONFLICT'].includes(_state(j))).length;
+      const remaining = journal.filter(j => ['QUEUED', 'PENDING', 'ERROR', 'CONFLICT', 'AUTH_REQUIRED', 'DEAD'].includes(_state(j))).length;
       if (connectivityManager && typeof connectivityManager.setPendingSyncCount === 'function') {
         connectivityManager.setPendingSyncCount(remaining);
       }
@@ -317,6 +336,24 @@ export class DataGateway {
     } finally {
       this._flushInFlight = false;
     }
+  }
+
+  /**
+   * Resume replay after a successful PIN login. Existing AUTH_REQUIRED payloads
+   * are retained and returned to QUEUED without changing their business data.
+   */
+  async resumeAfterAuthentication() {
+    this._authPaused = false;
+    const journal = offlineStore.getCollection('offline_journal') || [];
+    journal.forEach(job => {
+      if ((job.syncState || job.sync_state) === 'AUTH_REQUIRED') {
+        job.syncState = 'QUEUED';
+        job.nextRetryAt = null;
+        job.lastError = null;
+      }
+    });
+    offlineStore.setCollection('offline_journal', journal);
+    return this.flushOfflineQueue();
   }
 
   /**
@@ -561,7 +598,7 @@ export class DataGateway {
     const _ent = j => j.entityName || j.entity_name;
     journal.forEach(j => {
       if (_ent(j) !== collection) return;
-      if (!['QUEUED', 'PENDING', 'ERROR', 'CONFLICT'].includes(_state(j))) return;
+      if (!['QUEUED', 'PENDING', 'ERROR', 'CONFLICT', 'AUTH_REQUIRED', 'DEAD'].includes(_state(j))) return;
       const p = j.payload || {};
       const id = p.id || (p.patch && p.patch.id) || p.sessionId || p.session_id || p.revisionId || p.paymentId || p.invoiceNumber;
       if (id) ids.add(id);
@@ -618,7 +655,8 @@ export class DataGateway {
     if (connectivityManager && typeof connectivityManager.notifySyncComplete === 'function') {
       connectivityManager.notifySyncComplete({
         success: hasSuccess,
-        timestamp: hasSuccess ? new Date().toISOString() : null
+        timestamp: hasSuccess ? new Date().toISOString() : null,
+        pendingCount: this.getSyncStatus().pending
       });
     }
     return results;
@@ -695,7 +733,7 @@ export class DataGateway {
           if (cloudData.length === 0 && localList.length > 0) {
             console.warn(`[DataGateway] collection=${collection} cloud returned 0 rows but ${localList.length} local rows exist - preserving local cache (possible RLS/auth/provisioning gap).`);
             if (connectivityManager && typeof connectivityManager.notifySyncComplete === 'function') {
-              connectivityManager.notifySyncComplete({ success: true, timestamp: new Date().toISOString() });
+              connectivityManager.notifySyncComplete({ success: true, timestamp: new Date().toISOString(), pendingCount: this.getSyncStatus().pending });
             }
             return localList;
           }
@@ -710,7 +748,8 @@ export class DataGateway {
           if (connectivityManager && typeof connectivityManager.notifySyncComplete === 'function') {
             connectivityManager.notifySyncComplete({
               success: true,
-              timestamp: new Date().toISOString()
+              timestamp: new Date().toISOString(),
+              pendingCount: this.getSyncStatus().pending
             });
           }
           console.log(`[DataGateway] collection=${collection} tenant=${tenantId || 'GLOBAL'} mode=ONLINE adapter=SUPABASE rows=${mergedData.length} cacheUsed=false`);
@@ -777,6 +816,10 @@ export class DataGateway {
   }
 
   async create(collection, record) {
+    if (collection === 'offline_journal') {
+      if (this.localAdapter) this.localAdapter.create(collection, record);
+      return record;
+    }
     if (this.localAdapter) {
       this.localAdapter.create(collection, record);
     }
@@ -801,6 +844,10 @@ export class DataGateway {
   }
 
   async update(collection, id, patch) {
+    if (collection === 'offline_journal') {
+      if (this.localAdapter) this.localAdapter.update(collection, id, patch);
+      return patch;
+    }
     if (this.localAdapter) {
       this.localAdapter.update(collection, id, patch);
     }
@@ -821,6 +868,10 @@ export class DataGateway {
   }
 
   async delete(collection, id) {
+    if (collection === 'offline_journal') {
+      if (this.localAdapter) this.localAdapter.delete(collection, id);
+      return true;
+    }
     if (this.localAdapter) {
       this.localAdapter.delete(collection, id);
     }

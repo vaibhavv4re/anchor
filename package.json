@@ -16,6 +16,9 @@
     "test:printing": "node --experimental-default-type=module --test tests/standardPrinting.test.js",
     "test:waiter-session": "node --experimental-default-type=module --test tests/waiterSessionRetention.test.js",
     "test:catch-pricing": "node --experimental-default-type=module --test tests/catchPricing.test.js",
-    "test:offline-replay": "node --experimental-default-type=module --test tests/dataGatewayOfflineReplay.test.js"
+    "test:offline-replay": "node --experimental-default-type=module --test tests/dataGatewayOfflineReplay.test.js",
+    "test:offline-projections": "node --experimental-default-type=module --test tests/offlineSyncProjection.test.js",
+    "test:offline-sync": "npm run test:offline-replay && npm run test:offline-projections && npm run test:offline-failures",
+    "test:offline-failures": "node --experimental-default-type=module --test tests/offlineSyncFailureHandling.test.js"
   }
 }

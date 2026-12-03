@@ -40,14 +40,18 @@ test('menu model exposes catch-priced items and rejects zero or invalid prices',
   assert.match(supabaseClient, /tableName === 'kitchen_menu_items'[\s\S]*item_code=eq\.\$\{id\}/);
 });
 
-test('menu item updates never fall through to an insert when Supabase updates zero rows', () => {
+test('all zero-row PATCH updates fail without falling through to an insert', () => {
   assert.match(
     supabaseClient,
-    /if \(tableName === 'kitchen_menu_items'\) \{[\s\S]*success: false[\s\S]*No kitchen menu item was updated/
+    /if \(Array\.isArray\(data\) && data\.length === 0\)[\s\S]*A PATCH that matched zero rows is never an INSERT/
   );
   assert.match(
     supabaseClient,
-    /if \(Array\.isArray\(data\) && data\.length === 0\)[\s\S]*if \(tableName === 'kitchen_menu_items'\)/
+    /refusing PATCH-to-INSERT fallback/
+  );
+  assert.doesNotMatch(
+    supabaseClient,
+    /return this\.createRecord\(tableName, \{ \.\.\.patch/
   );
 });
 

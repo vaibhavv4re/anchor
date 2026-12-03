@@ -112,3 +112,27 @@ test('DataGateway queues an offline menu UPDATE with the canonical itemCode', as
   assert.equal(queued[0][2].id, 'MENU-IRC-004');
   assert.equal(queued[0][2].patch.sellingPrice, 415);
 });
+
+
+test('offline_journal remains device-local and never creates recursive sync jobs', async () => {
+  const cloudCalls = [];
+  const gateway = Object.create(DataGateway.prototype);
+  gateway.isOnline = true;
+  gateway.localAdapter = {
+    create(collection, record) { cloudCalls.push(['local-create', collection, record]); },
+    update(collection, id, patch) { cloudCalls.push(['local-update', collection, id, patch]); },
+    delete(collection, id) { cloudCalls.push(['local-delete', collection, id]); }
+  };
+  gateway.cloudAdapter = {
+    async create(...args) { cloudCalls.push(['cloud-create', ...args]); },
+    async update(...args) { cloudCalls.push(['cloud-update', ...args]); },
+    async delete(...args) { cloudCalls.push(['cloud-delete', ...args]); }
+  };
+  gateway._recordOfflineMutation = () => { throw new Error('journal must not enqueue itself'); };
+
+  await gateway.create('offline_journal', { jobId: 'job-a' });
+  await gateway.update('offline_journal', 'job-a', { syncState: 'SYNCED' });
+  await gateway.delete('offline_journal', 'job-a');
+
+  assert.deepEqual(cloudCalls.map(call => call[0]), ['local-create', 'local-update', 'local-delete']);
+});

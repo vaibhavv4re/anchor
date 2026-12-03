@@ -265,6 +265,11 @@ export class AuthEngine {
       this._persistSession(session);
       this._resetLockTimeout();
       this._publishAuthenticated(session);
+      // A successful PIN login is the only event that resumes a queue paused
+      // after JWT rejection. Keep queued payloads intact across re-auth.
+      if (this.dataGateway && typeof this.dataGateway.resumeAfterAuthentication === 'function') {
+        this.dataGateway.resumeAfterAuthentication().catch(err => console.warn('[AuthEngine] Offline sync resume deferred:', err.message));
+      }
       return { success: true, session, workspace };
     } catch (e) {
       // Network / runtime failure reaching the Edge Function. The caller treats
