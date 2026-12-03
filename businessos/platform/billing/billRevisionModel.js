@@ -283,6 +283,51 @@ class BillRevisionModel {
   }
 
   /**
+   * Submit the waiter's edited copy of a recalled bill as a new immutable
+   * revision. The recalled snapshot remains in the ledger for audit/history.
+   */
+  resubmitRecalledRevision({ sessionId, items = [], waiterId = 'emp-waiter', waiterName = 'Staff', tenantId = null } = {}) {
+    if (!sessionId) return { success: false, error: 'SESSION_REQUIRED' };
+    const latest = this.getLatestRevisionForSession(sessionId, tenantId);
+    if (!latest || String(latest.revisionStatus || latest.status || '').toUpperCase() !== 'RECALLED') {
+      return { success: false, error: 'NO_RECALLED_BILL_TO_EDIT' };
+    }
+    if (String(latest.invoiceStatus || '').toUpperCase() === 'ISSUED' || latest.invoiceNumber) {
+      return { success: false, error: 'ISSUED_INVOICE_CANNOT_BE_EDITED' };
+    }
+    if (String(latest.paymentStatus || '').toUpperCase() !== 'UNPAID') {
+      return { success: false, error: 'PAID_OR_PARTIALLY_PAID_BILL_CANNOT_BE_EDITED' };
+    }
+
+    const revisedItems = (Array.isArray(items) ? items : [])
+      .filter(item => item && !['CANCELLED', 'VOIDED'].includes(String(item.itemStatus || item.status || '').toUpperCase()))
+      .map(item => {
+        const quantity = Number(item.quantity || item.qty || 0);
+        const price = Number(item.price || item.unitPrice || item.sellingPrice || 0);
+        if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(price) || price < 0) {
+          throw new Error('INVALID_REVISED_BILL_ITEM');
+        }
+        return { ...item, quantity, price, lineTotal: Math.round(price * quantity * 100) / 100 };
+      });
+    if (!revisedItems.length) return { success: false, error: 'BILL_MUST_HAVE_AT_LEAST_ONE_ITEM' };
+
+    const subtotal = revisedItems.reduce((sum, item) => sum + item.lineTotal, 0);
+    const revision = this.createRevision({
+      sessionId,
+      tableNumber: latest.tableNumber,
+      tableCode: latest.tableCode,
+      items: revisedItems,
+      subtotal,
+      discountRecords: latest.discountRecords || [],
+      waiterId,
+      waiterName,
+      tenantId: tenantId || latest.tenantId || latest.tenant_id,
+      includeServiceCharge: latest.serviceChargeApplied !== false
+    });
+    return { success: true, revision };
+  }
+
+  /**
    * Mark latest revision recalled by Cashier.
    * STRICT GUARD: Cannot recall if tax invoice is already ISSUED.
    */
