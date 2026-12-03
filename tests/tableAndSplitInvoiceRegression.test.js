@@ -20,6 +20,17 @@ test('configured table code is the shared display label', () => {
   assert.equal(getTableDisplayLabel({ tableNumber: 2 }), 'T-02');
   const codeOnly = [{ tableCode: 'OD-T-10' }, { tableCode: 'OD-T-02' }];
   assert.deepEqual(codeOnly.sort(compareTableSequence).map(t => t.tableCode), ['OD-T-02', 'OD-T-10']);
+
+  // The visible suffix must win when the internal/global table number differs.
+  const mixedKeys = [
+    { tableNumber: 3, tableCode: 'AC-T-08' },
+    { tableNumber: 1, tableCode: 'AC-T-02' },
+    { tableNumber: 2, tableCode: 'AC-T-01' },
+    { tableNumber: 4, tableCode: 'AC-T-10' }
+  ];
+  assert.deepEqual(mixedKeys.sort(compareTableSequence).map(t => t.tableCode), [
+    'AC-T-01', 'AC-T-02', 'AC-T-08', 'AC-T-10'
+  ]);
 });
 
 test('split invoice totals allocate bill-level service charge exactly once', () => {
