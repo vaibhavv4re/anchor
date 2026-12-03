@@ -1,11 +1,10 @@
 /**
  * Capability Group 5 - Official Tax Invoice Browser Print Modal
  * Generates an official GST Tax Invoice print preview populated dynamically from TenantModel config & InvoiceModel.
- * One consolidated guest slip (Food + Bar fiscal sections, one grand total).
- * For a mixed Food+Bar bill the first print commits the linked FOOD(GST) +
- * BAR(VAT) invoice pair via the injected onIssueSplit callback (idempotent),
- * so the slip always carries both real invoice numbers while the settlement
- * stays single. Previewing/toggling never consumes invoice numbers.
+ * Provisional customer copies remain consolidated. Issued mixed bills print
+ * separate FOOD(GST) and BAR(VAT) documents from their immutable invoice records.
+ * The settlement and payment remain single; invoice-register reprints can target
+ * one fiscal document without duplicating the other section.
  */
 
 import { printHtmlDocument } from '../../../shared/printing/standardPrint.js';
@@ -66,9 +65,8 @@ export class TaxInvoicePrintModal {
 
   /**
    * Gather the authoritative bill data once. The engine's fiscalSections drive
-   * the Food(GST)/Bar(VAT) grouping; the UI never re-classifies any line.
-   * A mixed settlement stores two linked invoice records; the FOOD/GST record
-   * is the display anchor and the BAR/VAT number rides along as a cross-ref.
+   * the provisional consolidated preview; issued split invoices are rendered
+   * from their own immutable FOOD/BAR records.
    */
   _readModel() {
     const proj = sessionProjectionService.getSessionProjection(this.sessionId);
