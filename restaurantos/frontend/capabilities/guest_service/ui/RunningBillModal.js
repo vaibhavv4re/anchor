@@ -16,6 +16,7 @@ export class RunningBillModal {
     this.onAddMore = onAddMore;
     this.onBillFinalized = onBillFinalized;
     this.modalEl = null;
+    this.editableItems = null;
   }
 
   render() {
@@ -37,7 +38,24 @@ export class RunningBillModal {
       return;
     }
 
+    const latestRevision = billRevisionModel.getLatestRevisionForSession(this.sessionId);
+    const isRecalled = proj.status === SessionMilestones.WAITER_REVISION_REQUIRED
+      || String(latestRevision && (latestRevision.revisionStatus || latestRevision.status) || '').toUpperCase() === 'RECALLED';
+    const canEditRecalled = !!(isRecalled && latestRevision
+      && String(latestRevision.invoiceStatus || '').toUpperCase() !== 'ISSUED'
+      && !latestRevision.invoiceNumber
+      && String(latestRevision.paymentStatus || 'UNPAID').toUpperCase() === 'UNPAID');
     const isFinalized = proj.status === SessionMilestones.BILL_GENERATED || proj.billStatus === 'GENERATED';
+    if (canEditRecalled && !Array.isArray(this.editableItems)) {
+      this.editableItems = (proj.itemizedList || []).map(item => ({ ...item, quantity: Number(item.quantity || 1), price: Number(item.price || 0), lineTotal: Number(item.price || 0) * Number(item.quantity || 1) }));
+    }
+    if (!canEditRecalled) this.editableItems = null;
+    const displayedItems = canEditRecalled ? this.editableItems : (proj.itemizedList || []);
+    let displayTotals = proj;
+    if (canEditRecalled) {
+      try { displayTotals = billRevisionModel.previewRevisionTax({ items: displayedItems, discountRecords: latestRevision.discountRecords || [] }, latestRevision.serviceChargeApplied !== false, latestRevision.tenantId || latestRevision.tenant_id); }
+      catch (error) { console.warn('[RunningBillModal] Recalled bill preview failed:', error); }
+    }
 
     this.modalEl.innerHTML = `
       <div class="card animate-fade-in" style="max-width:540px; width:92%; max-height:90vh; display:flex; flex-direction:column; padding:0; overflow:hidden; background:var(--bg-surface-1); border:1px solid var(--border-subtle); box-shadow:var(--shadow-xl);">
@@ -46,7 +64,7 @@ export class RunningBillModal {
         <div style="background:var(--bg-surface-2); padding:16px 20px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
           <div>
             <div style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">
-              ANCHOR RESTAURANT OS • ${isFinalized ? 'OFFICIAL TAX INVOICE' : 'RUNNING BILL SUMMARY'}
+              ANCHOR RESTAURANT OS • ${canEditRecalled ? 'RECALLED BILL — EDITING' : (isFinalized ? 'OFFICIAL TAX INVOICE' : 'RUNNING BILL SUMMARY')}
             </div>
             <h2 style="font-size:1.4rem; margin:2px 0 0; color:var(--text-primary);">
               Table ${proj.tableNumber} Service <span style="font-size:0.85rem; color:var(--text-muted); font-weight:400;">(${proj.tableCode})</span>
@@ -81,6 +99,11 @@ export class RunningBillModal {
             </div>
           </div>
 
+          ${canEditRecalled ? `
+            <div class="card" style="background:#f59e0b15; border:1px solid #f59e0b; padding:10px 14px; border-radius:6px; font-size:0.85rem; color:var(--text-primary); font-weight:700;">
+              🟡 Cashier recalled this bill. Adjust quantities or remove lines below, then resend the revised bill for cashier review. Add new items using Add More Items.
+            </div>
+          ` : ''}
           ${isFinalized ? `
             <div class="card" style="background:#10b98115; border:1px solid #10b981; padding:10px 14px; border-radius:6px; font-size:0.85rem; color:#10b981; font-weight:700; display:flex; align-items:center; gap:8px;">
               <span>✅</span> Bill Finalised & Dispatched to Cashier Station! (PAYMENT PENDING)
@@ -95,36 +118,23 @@ export class RunningBillModal {
             
             ${(proj.itemizedList && proj.itemizedList.length > 0) ? `
               <table style="width:100%; border-collapse:collapse; font-size:0.85rem;">
-                <thead>
-                  <tr style="border-bottom:2px solid var(--border-subtle); text-align:left; color:var(--text-secondary); font-size:0.75rem;">
-                    <th style="padding:6px 4px;">Item</th>
-                    <th style="padding:6px 4px; text-align:center;">Qty</th>
-                    <th style="padding:6px 4px; text-align:right;">Price</th>
-                    <th style="padding:6px 4px; text-align:right;">Amount</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${proj.itemizedList.map(item => `
+                <thead><tr style="border-bottom:2px solid var(--border-subtle); text-align:left; color:var(--text-secondary); font-size:0.75rem;">
+                  <th style="padding:6px 4px;">Item</th><th style="padding:6px 4px; text-align:center;">Qty</th><th style="padding:6px 4px; text-align:right;">Price</th><th style="padding:6px 4px; text-align:right;">Amount</th>
+                  ${canEditRecalled ? '<th style="padding:6px 4px; text-align:right;">Edit</th>' : ''}
+                </tr></thead><tbody>
+                  ${displayedItems.map((item, index) => `
                     <tr style="border-bottom:1px solid var(--border-subtle);">
-                      <td style="padding:8px 4px;">
-                        <div style="font-weight:600;">${item.name}</div>
-                        <span class="badge" style="font-size:0.65rem; padding:1px 4px; opacity:0.8;">
-                          ${item.status}
-                        </span>
-                      </td>
-                      <td style="padding:8px 4px; text-align:center; font-weight:700;">
-                        ${item.quantity}
-                      </td>
-                      <td style="padding:8px 4px; text-align:right; color:var(--text-secondary);">
-                        ₹${item.price.toFixed(2)}
-                      </td>
-                      <td style="padding:8px 4px; text-align:right; font-weight:700;">
-                        ₹${item.lineTotal.toFixed(2)}
-                      </td>
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
+                      <td style="padding:8px 4px;"><div style="font-weight:600;">${item.name || item.itemName}</div>${item.status ? `<span class="badge" style="font-size:0.65rem;">${item.status}</span>` : ''}</td>
+                      <td style="padding:8px 4px; text-align:center; font-weight:700;">${item.quantity}</td>
+                      <td style="padding:8px 4px; text-align:right;">₹${Number(item.price || 0).toFixed(2)}</td>
+                      <td style="padding:8px 4px; text-align:right; font-weight:700;">₹${Number(item.lineTotal || 0).toFixed(2)}</td>
+                      ${canEditRecalled ? `<td style="padding:6px 4px; text-align:right; white-space:nowrap;">
+                        <button type="button" class="btn-recalled-qty-minus" data-index="${index}" aria-label="Decrease quantity">−</button>
+                        <button type="button" class="btn-recalled-qty-plus" data-index="${index}" aria-label="Increase quantity">+</button>
+                        <button type="button" class="btn-recalled-remove" data-index="${index}" aria-label="Remove item" style="color:#ef4444;">✕</button>
+                      </td>` : ''}
+                    </tr>`).join('')}
+                </tbody></table>
             ` : `
               <div style="text-align:center; padding:20px; color:var(--text-muted); font-size:0.85rem;">
                 No items have been confirmed for this table yet.
@@ -136,17 +146,17 @@ export class RunningBillModal {
           <div style="background:var(--bg-surface-2); padding:14px; border-radius:6px; border:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:6px; font-size:0.9rem;">
             <div style="display:flex; justify-content:space-between;">
               <span style="color:var(--text-muted);">Items Subtotal:</span>
-              <strong>₹${(proj.subtotal || 0).toFixed(2)}</strong>
+              <strong>₹${Number(displayTotals.grossSales || displayTotals.subtotal || displayTotals.taxableAmount || 0).toFixed(2)}</strong>
             </div>
             ${(() => {
-              const secs = (proj.fiscalSections || []).filter(s => s && Array.isArray(s.items) && s.items.length > 0);
+              const secs = (displayTotals.fiscalSections || []).filter(s => s && Array.isArray(s.items) && s.items.length > 0);
               if (secs.length === 0) {
                 return `
                   <div style="display:flex; justify-content:space-between; font-size:0.8rem; color:var(--text-secondary);">
-                    <span>CGST:</span><span>₹${(proj.cgstAmount || 0).toFixed(2)}</span>
+                    <span>CGST:</span><span>₹${(displayTotals.cgstAmount || 0).toFixed(2)}</span>
                   </div>
                   <div style="display:flex; justify-content:space-between; font-size:0.8rem; color:var(--text-secondary);">
-                    <span>SGST:</span><span>₹${(proj.sgstAmount || 0).toFixed(2)}</span>
+                    <span>SGST:</span><span>₹${(displayTotals.sgstAmount || 0).toFixed(2)}</span>
                   </div>`;
               }
               return secs.map(s => {
@@ -176,7 +186,7 @@ export class RunningBillModal {
             })()}
             <div style="border-top:1px dashed var(--border-subtle); margin-top:4px; padding-top:8px; display:flex; justify-content:space-between; font-size:1.1rem; font-weight:800; color:var(--accent-primary);">
               <span>Grand Total:</span>
-              <span>₹${(proj.grandTotal || 0).toFixed(2)}</span>
+              <span>₹${(displayTotals.grandTotal || 0).toFixed(2)}</span>
             </div>
           
             <!-- TABLE LIFECYCLE & CASHIER CONTROLS STRIP (FOR FINALIZED BILLS) -->
@@ -216,7 +226,9 @@ export class RunningBillModal {
               🖨️ Print Slip
             </button>
 
-            ${!isFinalized ? `
+            ${canEditRecalled ? `
+              <button id="btn-resubmit-recalled-bill" class="btn-primary" style="padding:8px 16px; font-weight:700; font-size:0.9rem; background:var(--accent-primary);" ${displayedItems.length === 0 ? 'disabled' : ''}>↗ Resend Revised Bill for Review</button>
+            ` : (!isFinalized ? `
               <button id="btn-finalise-cashier" class="btn-primary" style="padding:8px 16px; font-weight:700; font-size:0.9rem; background:var(--accent-primary);">
                 🧾 Finalise & Send to Cashier →
               </button>
@@ -232,6 +244,43 @@ export class RunningBillModal {
     `;
 
     this.bindEvents(proj);
+  }
+
+  _changeRecalledQuantity(index, delta) {
+    if (!Array.isArray(this.editableItems) || !this.editableItems[index]) return;
+    const item = this.editableItems[index], quantity = Number(item.quantity || 1) + delta;
+    if (quantity <= 0) this.editableItems.splice(index, 1);
+    else { item.quantity = quantity; item.lineTotal = Math.round(Number(item.price || 0) * quantity * 100) / 100; }
+    this.updateContent();
+  }
+
+  _resubmitRecalledBill(proj) {
+    const latest = billRevisionModel.getLatestRevisionForSession(this.sessionId), waiter = proj.waiter || {};
+    let result;
+    try {
+      result = billRevisionModel.resubmitRecalledRevision({
+        sessionId: this.sessionId, items: this.editableItems || [],
+        waiterId: waiter.id || (latest && latest.waiterId) || 'emp-waiter',
+        waiterName: waiter.name || (latest && latest.waiterName) || 'Staff',
+        tenantId: proj.tenantId || (latest && latest.tenantId)
+      });
+    } catch (error) { alert('Could not submit revised bill: ' + error.message); return; }
+    if (!result || !result.success) { alert('Could not submit revised bill: ' + ((result && result.error) || 'UNKNOWN_ERROR')); return; }
+    const transition = sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.BILL_GENERATED, waiter.id || 'WAITER');
+    if (!transition || !transition.success) { alert('Revised bill created, but session transition failed: ' + ((transition && transition.error) || 'UNKNOWN_ERROR')); return; }
+    tableStateMachine.transitionTableState(proj.tableNumber, PhysicalTableStates.PAYMENT_PENDING);
+    platformEventBus.publish('bill:finalized', {
+      sessionId: this.sessionId, tableNumber: proj.tableNumber, tableCode: proj.tableCode,
+      billNumber: result.revision.billNumber, revisionNumber: result.revision.revisionNumber,
+      subtotal: result.revision.subtotal, grandTotal: result.revision.grandTotal,
+      itemizedList: this.editableItems, waiterName: waiter.name || 'Staff', timestamp: new Date().toISOString()
+    });
+    const dg = (typeof window !== 'undefined' && window.__APP__ && window.__APP__.platform) ? window.__APP__.platform.dataGateway : null;
+    if (dg && typeof dg.flushOfflineQueue === 'function') dg.flushOfflineQueue().catch(() => {});
+    alert('Revised bill (Revision ' + result.revision.revisionNumber + ') sent back to Cashier for review.');
+    this.modalEl.remove();
+    if (this.onBillFinalized) this.onBillFinalized(result.revision);
+    if (this.onClose) this.onClose();
   }
 
   bindEvents(proj) {
@@ -262,6 +311,14 @@ export class RunningBillModal {
         if (this.onAddMore) this.onAddMore();
       });
     }
+
+    if (this.editableItems) {
+      this.modalEl.querySelectorAll('.btn-recalled-qty-plus').forEach(button => button.addEventListener('click', () => this._changeRecalledQuantity(Number(button.dataset.index), 1)));
+      this.modalEl.querySelectorAll('.btn-recalled-qty-minus').forEach(button => button.addEventListener('click', () => this._changeRecalledQuantity(Number(button.dataset.index), -1)));
+      this.modalEl.querySelectorAll('.btn-recalled-remove').forEach(button => button.addEventListener('click', () => { this.editableItems.splice(Number(button.dataset.index), 1); this.updateContent(); }));
+    }
+    const resubmitBtn = this.modalEl.querySelector('#btn-resubmit-recalled-bill');
+    if (resubmitBtn) resubmitBtn.addEventListener('click', () => this._resubmitRecalledBill(proj));
 
     const printBtn = this.modalEl.querySelector('#btn-print-slip');
     if (printBtn) {
