@@ -181,7 +181,7 @@ export class DataGateway {
     }
 
     const pendingJobs = (offlineStore.getCollection('offline_journal') || [])
-      .filter(j => j.syncState === 'QUEUED' || j.syncState === 'PENDING' || j.sync_state === 'PENDING');
+      .filter(j => ['QUEUED', 'PENDING', 'ERROR', 'AUTH_REQUIRED', 'DEAD', 'CONFLICT'].includes(j.syncState || j.sync_state || 'QUEUED'));
 
     if (connectivityManager && typeof connectivityManager.setPendingSyncCount === 'function') {
       connectivityManager.setPendingSyncCount(pendingJobs.length);
@@ -223,7 +223,7 @@ export class DataGateway {
 
       if (pendingJobs.length === 0) {
         if (connectivityManager && typeof connectivityManager.setPendingSyncCount === 'function') {
-          connectivityManager.setPendingSyncCount(journal.filter(j => ['QUEUED','PENDING','ERROR'].includes(_state(j))).length);
+          connectivityManager.setPendingSyncCount(journal.filter(j => ['QUEUED','PENDING','ERROR','AUTH_REQUIRED','DEAD','CONFLICT'].includes(_state(j))).length);
         }
         return { flushed: 0, failed: 0 };
       }
@@ -598,7 +598,7 @@ export class DataGateway {
     const _ent = j => j.entityName || j.entity_name;
     journal.forEach(j => {
       if (_ent(j) !== collection) return;
-      if (!['QUEUED', 'PENDING', 'ERROR', 'CONFLICT'].includes(_state(j))) return;
+      if (!['QUEUED', 'PENDING', 'ERROR', 'CONFLICT', 'AUTH_REQUIRED', 'DEAD'].includes(_state(j))) return;
       const p = j.payload || {};
       const id = p.id || (p.patch && p.patch.id) || p.sessionId || p.session_id || p.revisionId || p.paymentId || p.invoiceNumber;
       if (id) ids.add(id);
