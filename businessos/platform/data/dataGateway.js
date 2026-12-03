@@ -286,7 +286,7 @@ export class DataGateway {
           job.attempts = (parseInt(job.attempts, 10) || 0) + 1;
           job.lastError = err && err.message ? err.message : String(err);
           const status = err && (err.status || err.statusCode);
-          if (status === 401 || status === 403) {
+          if (status === 401) {
             job.syncState = 'AUTH_REQUIRED';
             job.nextRetryAt = null;
             job.authRequiredAt = new Date().toISOString();
