@@ -12,7 +12,7 @@ export function compareTableSequence(a = {}, b = {}) {
   // suffix, so it must only be a fallback when a code has no number.
   const numberFor = table => {
     const code = String(table.tableCode || table.table_code || '');
-    const suffix = code.match(/(\\d+)\\s*$/);
+    const suffix = code.match(/(\d+)\s*$/);
     if (suffix) return Number(suffix[1]);
     const raw = table.tableNumber ?? table.table_number;
     const n = Number(raw);
