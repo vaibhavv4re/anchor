@@ -642,7 +642,11 @@ export class ActiveSessionView {
     if (!this.sessionId) return;
     const modal = new RunningBillModal({
       sessionId: this.sessionId,
-      onClose: () => {}
+      onClose: () => {},
+      onAddMore: () => {
+        const menuEl = this.container && this.container.querySelector('#menu-browser-mount');
+        if (menuEl) menuEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     });
     const modalEl = modal.render();
     document.body.appendChild(modalEl);
