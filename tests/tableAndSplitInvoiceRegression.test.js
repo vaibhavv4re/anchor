@@ -18,6 +18,8 @@ test('floor tables sort in natural numeric sequence', () => {
 test('configured table code is the shared display label', () => {
   assert.equal(getTableDisplayLabel({ tableNumber: 1, tableCode: 'OD-T-01' }), 'OD-T-01');
   assert.equal(getTableDisplayLabel({ tableNumber: 2 }), 'T-02');
+  const codeOnly = [{ tableCode: 'OD-T-10' }, { tableCode: 'OD-T-02' }];
+  assert.deepEqual(codeOnly.sort(compareTableSequence).map(t => t.tableCode), ['OD-T-02', 'OD-T-10']);
 });
 
 test('split invoice totals allocate bill-level service charge exactly once', () => {
