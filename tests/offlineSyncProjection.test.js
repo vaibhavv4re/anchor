@@ -44,3 +44,10 @@ test('unknown UPDATE entity fails closed instead of sending raw camelCase column
     /NO_PATCH_PROJECTION_FOR_ENTITY:unmapped_entity/
   );
 });
+
+test('unknown CREATE entity fails closed instead of raw camelCase passthrough', () => {
+  assert.throws(
+    () => formatRecordForTable('unmapped_entity', { tenantId: 'tenant-test', payload: { tenantId: 'tenant-test', someField: 'value' } }),
+    /NO_RECORD_PROJECTION_FOR_ENTITY:unmapped_entity/
+  );
+});
