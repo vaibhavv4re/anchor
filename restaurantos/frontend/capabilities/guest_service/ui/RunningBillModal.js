@@ -236,7 +236,7 @@ export class RunningBillModal {
               <button id="btn-done-bill" class="btn-primary" style="padding:8px 16px; font-weight:700; font-size:0.9rem;">
                 Done / Close
               </button>
-            `}
+            `)}
           </div>
         </div>
 
