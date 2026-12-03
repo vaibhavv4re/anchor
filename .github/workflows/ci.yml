@@ -69,10 +69,28 @@ jobs:
         # client, and (c) leaves empty values so runtimeConfig uses its defaults.
         run: |
           env -u SUPABASE_URL -u SUPABASE_ANON_KEY -u AUTH_MODE -u WRITES_MODE node scratch/inject_runtime_env.js
-          if grep -q 'service_role' restaurantos/frontend/config/runtime-env.js; then
-            echo "ERROR: injector leaked a service_role key into runtime-env.js"; exit 1;
-          fi
-          echo "injector smoke test: clean."
+          node <<'NODE'
+          const fs = require('fs');
+          const source = fs.readFileSync('restaurantos/frontend/config/runtime-env.js', 'utf8');
+          const match = source.match(/Object\\.assign\\(window\\.__APP_ENV__, ([\\s\\S]*?)\\);\\s*$/);
+          if (!match) throw new Error('runtime-env.js does not contain the expected config object');
+          const env = JSON.parse(match[1]);
+          const allowed = new Set(['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'AUTH_MODE', 'WRITES_MODE']);
+          for (const key of Object.keys(env)) {
+            if (!allowed.has(key)) throw new Error('Unexpected runtime config key: ' + key);
+            const token = env[key];
+            if (typeof token !== 'string' || token.split('.').length !== 3) continue;
+            try {
+              const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString('utf8'));
+              if (payload && payload.role === 'service_role') {
+                throw new Error('Injector leaked a privileged database credential through ' + key);
+              }
+            } catch (error) {
+              if (String(error.message).includes('privileged database credential')) throw error;
+            }
+          }
+          console.log('injector smoke test: runtime config keys and JWT roles are clean.');
+          NODE
 
   # Test scripts default to the PRODUCTION project via runtimeConfig. Repointing
   # them at a STAGING project is done purely with env vars (Stage 4 isolation),
