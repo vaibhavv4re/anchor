@@ -719,7 +719,7 @@ export class CashierWorkspaceView {
                   <td style="padding:12px 16px; font-weight:600;">${i.cashierName}</td>
                   <td style="padding:12px 16px; text-align:right; color:var(--text-muted);">${new Date(i.issuedAt || i.created_at || i.createdAt || Date.now()).toLocaleDateString([], { month:'short', day:'numeric' })} ${new Date(i.issuedAt || i.created_at || i.createdAt || Date.now()).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })}</td>
                   <td style="padding:12px 16px; text-align:center;">
-                    <button class="btn-secondary btn-reprint-invoice" data-session-id="${i.sessionId}" style="padding:4px 8px; font-size:0.75rem; font-weight:700;">🖨 Reprint</button>
+                    <button class="btn-secondary btn-reprint-invoice" data-session-id="${i.sessionId}" data-invoice-id="${i.id}" style="padding:4px 8px; font-size:0.75rem; font-weight:700;">🖨 Reprint</button>
                   </td>
                 </tr>
               `).join('') : `
@@ -933,6 +933,7 @@ export class CashierWorkspaceView {
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier Desk') : 'Cashier Desk';
         const modal = new TaxInvoicePrintModal({
           sessionId: sid,
+          invoiceId: btn.dataset.invoiceId || null,
           onClose: () => {},
           // Sessions issued before auto-split may still be single-doc; printing
           // a mixed one commits the linked FOOD/BAR pair idempotently.

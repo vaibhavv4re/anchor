@@ -303,8 +303,7 @@ export class ActiveSessionView {
         <div>
           <div style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">ACTIVE GUEST SERVICE SESSION</div>
           <h2 style="font-size:1.75rem; margin-top:2px; display:flex; align-items:center; gap:10px;">
-            <span>🍽️ Table ${projection.tableNumber}</span>
-            <span style="font-size:0.85rem; font-weight:400; color:var(--text-muted);">(${projection.tableCode})</span>
+            <span>🍽️ Table ${projection.tableCode || projection.tableNumber}</span>
             <span class="badge ${projection.status === SessionMilestones.CLOSED ? 'badge-secondary' : 'badge-success'}" style="font-size:0.75rem;">
               ${projection.status}
             </span>

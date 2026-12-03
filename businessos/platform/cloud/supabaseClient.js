@@ -1147,6 +1147,28 @@ export function formatPatchForTable(entityName, patch) {
     copyIfPresent('adminName', 'admin_name');
     copyIfPresent('adminPin', 'admin_pin');
     copyIfPresent('profileVersion', 'profile_version');
+
+    // Tenant profile sections are stored in the JSONB snapshot. The Admin
+    // workspace sends section objects at the top level, so merge those changed
+    // sections into data instead of re-writing the stale data object unchanged.
+    const profileSections = [
+      'identity', 'contact', 'address', 'compliance', 'regional',
+      'branding', 'preferences', 'billing', 'receipts'
+    ];
+    const profileData = { ...(p.data && typeof p.data === 'object' ? p.data : {}) };
+    for (const key of profileSections) {
+      if (p[key] !== undefined) profileData[key] = p[key];
+    }
+    if (p.name !== undefined) profileData.name = p.name;
+    if (p.legalName !== undefined) profileData.legalName = p.legalName;
+    if (p.profileVersion !== undefined) profileData.profileVersion = p.profileVersion;
+    if (p.lastUpdated !== undefined) profileData.lastUpdated = p.lastUpdated;
+    delete profileData.data;
+    delete profileData.admin_pin;
+    delete profileData.adminPin;
+    delete profileData.pin;
+    delete profileData.pinDisplay;
+    result.data = profileData;
   } else if (entityName === 'suppliers') {
     copyIfPresent('id', 'id');
     copyIfPresent('tenantId', 'tenant_id');

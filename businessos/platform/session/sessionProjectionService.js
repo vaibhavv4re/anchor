@@ -8,7 +8,7 @@ import { sessionModel } from './sessionModel.js';
 import { orderModel } from '../ordering/orderModel.js';
 import { offlineStore } from '../offline_store/offlineStore.js';
 import { platformEventBus } from '../events/platformEvents.js';
-import { tableMasterModel } from '../layout/tableMasterModel.js';
+import { tableMasterModel, getTableDisplayLabel } from '../layout/tableMasterModel.js';
 import { tenantModel } from '../tenant/tenantModel.js';
 import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 import { menuMasterModel } from '../ordering/menuMasterModel.js';
@@ -311,9 +311,14 @@ class SessionProjectionService {
       guestScript = `Order confirmed and queued in kitchen.`;
     }
 
-    const master = tableMasterModel.getTableMaster(session.tableCode || session.table_code || session.tableNumber);
-    const canonicalTableCode = session.tableCode || session.table_code || (master ? master.tableCode : `T-${String(session.tableNumber || 1).padStart(2, '0')}`);
-    const canonicalTableNum = session.tableNumber || (master ? master.tableNumber : null);
+    // Resolve through the stable master ID before falling back to the numeric snapshot.
+    const master = tableMasterModel.getTableMaster(session.tableId || session.table_id)
+      || tableMasterModel.getTableMaster(session.tableCode || session.table_code)
+      || tableMasterModel.getTableMaster(session.tableNumber || session.table_number);
+    const canonicalTableCode = getTableDisplayLabel(master)
+      || session.tableCode || session.table_code
+      || `T-${String(session.tableNumber || session.table_number || 1).padStart(2, '0')}`;
+    const canonicalTableNum = master ? master.tableNumber : (session.tableNumber || session.table_number || null);
 
     // Cancellation workflow buckets for the waiter tablet (amber REQUESTED chips,
     // struck CANCELLED rows, hold awareness).

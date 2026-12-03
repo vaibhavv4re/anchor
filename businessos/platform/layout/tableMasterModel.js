@@ -6,6 +6,31 @@
 
 import { offlineStore } from '../offline_store/offlineStore.js';
 
+export function compareTableSequence(a = {}, b = {}) {
+  // The numeric suffix in the configured code is the visible floor number.
+  // tableNumber may be a legacy/global runtime key and can differ from that
+  // suffix, so it must only be a fallback when a code has no number.
+  const numberFor = table => {
+    const code = String(table.tableCode || table.table_code || '');
+    const suffix = code.match(/(\d+)\s*$/);
+    if (suffix) return Number(suffix[1]);
+    const raw = table.tableNumber ?? table.table_number;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : Number.POSITIVE_INFINITY;
+  };
+  const delta = numberFor(a) - numberFor(b);
+  if (Number.isFinite(delta) && delta !== 0) return delta;
+  return String(a.tableCode || a.table_code || a.tableNumber || '')
+    .localeCompare(String(b.tableCode || b.table_code || b.tableNumber || ''), undefined, {numeric:true,sensitivity:'base'});
+}
+
+export function getTableDisplayLabel(table = {}) {
+  const code = table.tableCode || table.table_code;
+  if (code) return String(code);
+  const number = table.tableNumber ?? table.table_number;
+  return number != null && number !== '' ? `T-${String(number).padStart(2,'0')}` : '';
+}
+
 class TableMasterModel {
   _getGatewayCollection() {
     if (typeof window !== 'undefined' && window.__APP__ && window.__APP__.platform && window.__APP__.platform.dataGateway) {
@@ -93,7 +118,7 @@ class TableMasterModel {
       });
     });
 
-    return result;
+    return result.sort(compareTableSequence);
   }
 
   getTablesByArea(areaId) {

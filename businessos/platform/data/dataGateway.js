@@ -844,27 +844,41 @@ export class DataGateway {
   }
 
   async update(collection, id, patch) {
+    const outcome = await this.updateWithStatus(collection, id, patch);
+    return outcome.record || patch;
+  }
+
+  /**
+   * Update a record and report whether the cloud acknowledged it or the change
+   * was only retained locally for later replay. Existing update() callers keep
+   * their historical return contract; UI flows that must report persistence
+   * truthfully should use this method.
+   *
+   * @returns {{ status: 'synced'|'queued'|'local', record: Object, error?: Error }}
+   */
+  async updateWithStatus(collection, id, patch) {
     if (collection === 'offline_journal') {
       if (this.localAdapter) this.localAdapter.update(collection, id, patch);
-      return patch;
+      return { status: 'local', record: patch };
     }
-    if (this.localAdapter) {
-      this.localAdapter.update(collection, id, patch);
-    }
+
+    if (this.localAdapter) this.localAdapter.update(collection, id, patch);
+
     if (this.isOnline && this.cloudAdapter) {
       try {
         const cloudRecord = await this.cloudAdapter.update(collection, id, patch);
-        return cloudRecord || patch;
+        return { status: 'synced', record: cloudRecord || patch };
       } catch (e) {
         console.warn(`[DataGateway] Cloud update failed for "${collection}:${id}", queuing offline job:`, e.message);
         this._recordOfflineMutation('UPDATE', collection, { id, patch }, patch.tenantId);
         this._scheduleFastFlush();
+        return { status: 'queued', record: patch, error: e };
       }
-    } else {
-      console.log(`[DataGateway] collection=${collection}:${id} mode=OFFLINE queuing offline UPDATE job`);
-      this._recordOfflineMutation('UPDATE', collection, { id, patch }, patch.tenantId);
     }
-    return patch;
+
+    console.log(`[DataGateway] collection=${collection}:${id} mode=OFFLINE queuing offline UPDATE job`);
+    this._recordOfflineMutation('UPDATE', collection, { id, patch }, patch.tenantId);
+    return { status: 'queued', record: patch };
   }
 
   async delete(collection, id) {

@@ -1243,8 +1243,17 @@ export class AdminWorkspaceView {
     patchPayload.profileVersion = (tenant.profileVersion || 1) + 1;
     patchPayload.lastUpdated = new Date().toISOString();
 
-    await gw.update('tenants', tenantId, patchPayload);
-    alert(`✅ Business Profile "${activeTab.toUpperCase()}" section saved directly to Supabase Cloud DB!`);
+    const saveResult = typeof gw.updateWithStatus === 'function'
+      ? await gw.updateWithStatus('tenants', tenantId, patchPayload)
+      : { status: 'unknown', record: await gw.update('tenants', tenantId, patchPayload) };
+
+    if (saveResult.status === 'synced') {
+      alert(`✅ Business Profile "${activeTab.toUpperCase()}" section saved to Supabase.`);
+    } else if (saveResult.status === 'queued') {
+      alert(`⚠️ Business Profile "${activeTab.toUpperCase()}" was saved on this device and queued for cloud sync. It is not confirmed in Supabase yet.`);
+    } else {
+      alert(`Business Profile "${activeTab.toUpperCase()}" save submitted. Cloud persistence could not be confirmed by this version of the data gateway.`);
+    }
     await this.render(mount, session);
   }
 
