@@ -339,7 +339,7 @@ export class DataGateway {
     // the same version semantics as the handleRealtimeEvent out-of-order guard.
     if (_type === 'UPDATE' && this.cloudAdapter && typeof this.cloudAdapter.getById === 'function') {
       const patch = payload.patch || payload;
-      const id = _ent(job) === 'kitchen_menu_items'
+      const id = _ent === 'kitchen_menu_items'
         ? (patch.itemCode || patch.item_code || payload.id || patch.id)
         : (payload.id || patch.id);
       const localVersion = this._extractVersion(patch);
@@ -368,7 +368,7 @@ export class DataGateway {
           const rawPatch = payload.patch || payload;
           // Menu UPDATE jobs must replay with the canonical item_code. Older
           // queued jobs may contain the local row id in payload.id.
-          const id = _ent(job) === 'kitchen_menu_items'
+          const id = _ent === 'kitchen_menu_items'
             ? (rawPatch.itemCode || rawPatch.item_code || payload.id || rawPatch.id)
             : (payload.id || rawPatch.id);
           const jobTenant = job.tenantId || job.tenant_id || (payload && (payload.tenantId || payload.tenant_id));
