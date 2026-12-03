@@ -11,7 +11,7 @@ export function compareTableSequence(a = {}, b = {}) {
     const raw = table.tableNumber ?? table.table_number;
     const n = Number(raw);
     if (Number.isFinite(n) && n > 0) return n;
-    const digits = String(table.tableCode || table.table_code || '').match(/\\d+/g);
+    const digits = String(table.tableCode || table.table_code || '').match(/\d+/g);
     return digits ? parseInt(digits.join(''), 10) : Number.POSITIVE_INFINITY;
   };
   const delta = numberFor(a) - numberFor(b);
