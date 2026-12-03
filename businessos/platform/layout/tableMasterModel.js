@@ -6,6 +6,27 @@
 
 import { offlineStore } from '../offline_store/offlineStore.js';
 
+export function compareTableSequence(a = {}, b = {}) {
+  const numberFor = table => {
+    const raw = table.tableNumber ?? table.table_number;
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0) return n;
+    const digits = String(table.tableCode || table.table_code || '').match(/\\d+/g);
+    return digits ? parseInt(digits.join(''), 10) : Number.POSITIVE_INFINITY;
+  };
+  const delta = numberFor(a) - numberFor(b);
+  if (Number.isFinite(delta) && delta !== 0) return delta;
+  return String(a.tableCode || a.table_code || a.tableNumber || '')
+    .localeCompare(String(b.tableCode || b.table_code || b.tableNumber || ''), undefined, {numeric:true,sensitivity:'base'});
+}
+
+export function getTableDisplayLabel(table = {}) {
+  const code = table.tableCode || table.table_code;
+  if (code) return String(code);
+  const number = table.tableNumber ?? table.table_number;
+  return number != null && number !== '' ? `T-${String(number).padStart(2,'0')}` : '';
+}
+
 class TableMasterModel {
   _getGatewayCollection() {
     if (typeof window !== 'undefined' && window.__APP__ && window.__APP__.platform && window.__APP__.platform.dataGateway) {
@@ -93,7 +114,7 @@ class TableMasterModel {
       });
     });
 
-    return result;
+    return result.sort(compareTableSequence);
   }
 
   getTablesByArea(areaId) {
