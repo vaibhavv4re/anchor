@@ -655,7 +655,8 @@ export class DataGateway {
     if (connectivityManager && typeof connectivityManager.notifySyncComplete === 'function') {
       connectivityManager.notifySyncComplete({
         success: hasSuccess,
-        timestamp: hasSuccess ? new Date().toISOString() : null
+        timestamp: hasSuccess ? new Date().toISOString() : null,
+        pendingCount: this.getSyncStatus().pending
       });
     }
     return results;
@@ -732,7 +733,7 @@ export class DataGateway {
           if (cloudData.length === 0 && localList.length > 0) {
             console.warn(`[DataGateway] collection=${collection} cloud returned 0 rows but ${localList.length} local rows exist - preserving local cache (possible RLS/auth/provisioning gap).`);
             if (connectivityManager && typeof connectivityManager.notifySyncComplete === 'function') {
-              connectivityManager.notifySyncComplete({ success: true, timestamp: new Date().toISOString() });
+              connectivityManager.notifySyncComplete({ success: true, timestamp: new Date().toISOString(), pendingCount: this.getSyncStatus().pending });
             }
             return localList;
           }
@@ -747,7 +748,8 @@ export class DataGateway {
           if (connectivityManager && typeof connectivityManager.notifySyncComplete === 'function') {
             connectivityManager.notifySyncComplete({
               success: true,
-              timestamp: new Date().toISOString()
+              timestamp: new Date().toISOString(),
+              pendingCount: this.getSyncStatus().pending
             });
           }
           console.log(`[DataGateway] collection=${collection} tenant=${tenantId || 'GLOBAL'} mode=ONLINE adapter=SUPABASE rows=${mergedData.length} cacheUsed=false`);
