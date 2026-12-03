@@ -27,11 +27,11 @@ jobs:
         with:
           node-version: '20'
 
-      - name: ES-module parse check (all businessos/ + restaurantos/ sources)
-        run: node scratch/ci_check.js
-
       - name: Offline replay entity regression tests
         run: npm run test:offline-replay
+
+      - name: ES-module parse check (all businessos/ + restaurantos/ sources)
+        run: node scratch/ci_check.js
 
       - name: Fiscal classification regression tests
         run: node --experimental-default-type=module --test tests/taxConfigurationModel.test.js
