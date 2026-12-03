@@ -11,6 +11,54 @@ import { tenantModel } from '../tenant/tenantModel.js';
 import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 import { runtimeConfig } from '../cloud/runtimeConfig.js';
 
+const roundInvoiceMoney = value => Math.round((Number(value) || 0) * 100) / 100;
+
+export function calculateSplitInvoiceTotals(foodSection = {}, barSection = {}, serviceChargeAmount = 0) {
+  const foodSectionTotal = Number(foodSection.sectionTotal) || 0;
+  const barSectionTotal = Number(barSection.sectionTotal) || 0;
+  const alreadyInFood = Number(foodSection.serviceChargeAmount) || 0;
+  const additionalCharge = Math.max(0, (Number(serviceChargeAmount) || 0) - alreadyInFood);
+  const foodGrandTotal = roundInvoiceMoney(foodSectionTotal + additionalCharge);
+  const barGrandTotal = roundInvoiceMoney(barSectionTotal);
+  return {
+    foodGrandTotal,
+    barGrandTotal,
+    combinedGrandTotal: roundInvoiceMoney(foodGrandTotal + barGrandTotal),
+    foodServiceChargeAmount: roundInvoiceMoney(alreadyInFood + additionalCharge)
+  };
+}
+
+export function buildSplitInvoicePrintDocuments(invoices = [], fallback = {}) {
+  return (Array.isArray(invoices) ? invoices : [])
+    .filter(invoice => invoice && (invoice.billClass === 'FOOD' || invoice.billClass === 'BAR'))
+    .map(invoice => ({
+      name: invoice.restaurantName || fallback.restaurantName || 'Anchor Bistro & Cafe',
+      gstin: invoice.gstin || fallback.gstin || '',
+      fssai: invoice.fssaiLicense || fallback.fssai || '',
+      address: invoice.address || fallback.address || '',
+      phone: invoice.phone || fallback.phone || '',
+      title: invoice.documentTitle || (invoice.billClass === 'BAR' ? 'BAR BILL (EXCISE VAT)' : 'TAX INVOICE (RESTAURANT)'),
+      invoiceNo: invoice.invoiceNumber || invoice.invoice_number || '—',
+      isDraft: false,
+      tableNo: invoice.tableNumber ?? fallback.tableNo,
+      tableCode: invoice.tableCode || fallback.tableCode || '',
+      waiterName: invoice.waiterName || fallback.waiterName || 'Staff',
+      isPaid: !!fallback.isPaid,
+      sections: [],
+      items: Array.isArray(invoice.items) ? invoice.items : [],
+      grossSales: Number(invoice.grossSales ?? invoice.subtotal ?? 0) || 0,
+      discountsTotal: Number(invoice.discountsTotal || 0) || 0,
+      discountRecords: [],
+      taxableAmount: Number(invoice.taxableAmount ?? 0) || 0,
+      taxLines: Array.isArray(invoice.taxLines) ? invoice.taxLines : [],
+      charges: Array.isArray(invoice.charges) ? invoice.charges : [],
+      serviceCharge: Number(invoice.serviceChargeAmount || 0) || 0,
+      docTotal: Number(invoice.grandTotal ?? invoice.sectionTotal ?? 0) || 0,
+      barInvoiceNo: null,
+      settlementId: invoice.settlementId || invoice.correlationId || fallback.settlementId || null
+    }));
+}
+
 class InvoiceModel {
   constructor() {
     this._initSeedData();
@@ -190,7 +238,18 @@ class InvoiceModel {
     const primaryTenant = tenantModel.getPrimaryTenant() || {};
     const barCfg = taxConfigurationModel.getBarBillingConfig(targetTenantId);
     const settlementId = rev.correlationId || ('SETTLE-' + Math.floor(10000 + Math.random() * 90000));
-    const combinedGrandTotal = Math.round(((foodSec.sectionTotal || 0) + (barSec.sectionTotal || 0)) * 100) / 100;
+    const serviceChargeAmount = Number(rev.serviceChargeAmount || 0)
+      || (Array.isArray(rev.charges) ? rev.charges : [])
+        .filter(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE')
+        .reduce((sum, charge) => sum + (Number(charge.amount) || 0), 0);
+    const splitTotals = calculateSplitInvoiceTotals(foodSec, barSec, serviceChargeAmount);
+    const combinedGrandTotal = splitTotals.combinedGrandTotal;
+    const foodCharges = [...(foodSec.charges || [])];
+    const billServiceCharge = (Array.isArray(rev.charges) ? rev.charges : [])
+      .find(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE');
+    if (serviceChargeAmount > 0 && !foodCharges.some(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE')) {
+      foodCharges.push(billServiceCharge || { type: 'SERVICE_CHARGE', rate: Number(rev.serviceChargePercent) || 0, amount: serviceChargeAmount });
+    }
 
     const baseMeta = {
       tenantId: targetTenantId, tenant_id: targetTenantId,
@@ -210,10 +269,10 @@ class InvoiceModel {
       financialYear: foodSeq.financialYear, invoiceSeries: foodSeq.invoiceSeries,
       invoiceSequence: foodSeq.invoiceSequence, invoiceNumber: foodSeq.invoiceNumber, invoice_number: foodSeq.invoiceNumber,
       items: foodSec.items,
-      grossSales: foodSec.subtotal, discountsTotal: foodSec.discounts || 0, discountRecords: rev.discountRecords || [],
-      taxableAmount: foodSec.taxableAmount, taxLines: foodSec.taxLines || [], charges: foodSec.charges || [],
+      grossSales: foodSec.subtotal, discountsTotal: foodSec.discounts || 0, discountRecords: [],
+      taxableAmount: foodSec.taxableAmount, taxLines: foodSec.taxLines || [], charges: foodCharges,
       cgstAmount: foodSec.cgstAmount, sgstAmount: foodSec.sgstAmount, igstAmount: foodSec.igstAmount, vatAmount: 0,
-      serviceChargeAmount: foodSec.serviceChargeAmount || 0, sectionTotal: foodSec.sectionTotal, grandTotal: foodSec.sectionTotal,
+      serviceChargeAmount: splitTotals.foodServiceChargeAmount, sectionTotal: splitTotals.foodGrandTotal, grandTotal: splitTotals.foodGrandTotal,
       restaurantName: primaryTenant.name || 'Anchor Bistro & Cafe',
       gstin: primaryTenant.gstin || '29AAAAA0000A1Z5', fssaiLicense: primaryTenant.fssaiLicense || '',
       address: primaryTenant.address || '', phone: primaryTenant.phone || '',
@@ -237,7 +296,7 @@ class InvoiceModel {
       grossSales: barSec.subtotal, discountsTotal: barSec.discounts || 0, discountRecords: [],
       taxableAmount: barSec.taxableAmount, taxLines: barSec.taxLines || [], charges: barSec.charges || [],
       cgstAmount: 0, sgstAmount: 0, igstAmount: 0, vatAmount: barSec.vatAmount,
-      serviceChargeAmount: 0, sectionTotal: barSec.sectionTotal, grandTotal: barSec.sectionTotal,
+      serviceChargeAmount: 0, sectionTotal: splitTotals.barGrandTotal, grandTotal: splitTotals.barGrandTotal,
       restaurantName: (barCfg.separateExciseLicence && barCfg.licenceName) ? barCfg.licenceName : (primaryTenant.name || 'Anchor Bistro & Cafe'),
       gstin: (barCfg.separateExciseLicence && barCfg.gstin) ? barCfg.gstin : (primaryTenant.gstin || '29AAAAA0000A1Z5'),
       exciseLicenceNumber: barCfg.separateExciseLicence ? (barCfg.licenceNumber || '') : '',
