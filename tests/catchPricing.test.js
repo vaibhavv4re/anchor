@@ -54,8 +54,8 @@ test('queued kitchen menu updates replay by canonical itemCode, including older 
     new URL('../businessos/platform/data/dataGateway.js', import.meta.url),
     'utf8'
   );
-  assert.match(gateway, /_ent\(job\) === 'kitchen_menu_items'[\s\S]*patch\.itemCode \|\| patch\.item_code/);
-  assert.match(gateway, /_ent\(job\) === 'kitchen_menu_items'[\s\S]*rawPatch\.itemCode \|\| rawPatch\.item_code/);
+  assert.match(gateway, /_ent === 'kitchen_menu_items'[\s\S]*patch\.itemCode \|\| patch\.item_code/);
+  assert.match(gateway, /_ent === 'kitchen_menu_items'[\s\S]*rawPatch\.itemCode \|\| rawPatch\.item_code/);
 });
 
 test('Supabase menu columns override stale values in the JSONB mirror on reads', () => {
