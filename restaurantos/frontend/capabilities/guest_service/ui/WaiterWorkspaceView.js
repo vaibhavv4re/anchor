@@ -10,6 +10,7 @@
  */
 
 import { tableProjectionService } from '../../../../../businessos/platform/table_state/tableProjectionService.js';
+import { compareTableSequence } from '../../../../../businessos/platform/layout/tableMasterModel.js';
 import { tableStateMachine } from '../../../../../businessos/platform/table_state/tableStateMachine.js';
 import { sessionModel } from '../../../../../businessos/platform/session/sessionModel.js';
 import { sessionProjectionService } from '../../../../../businessos/platform/session/sessionProjectionService.js';
@@ -126,7 +127,7 @@ export class WaiterWorkspaceView {
     // different identity alias, or was created by another terminal/role.
     // Waiter assignment is descriptive metadata, not an eligibility filter.
     const allSessions = sessionModel.getAllSessions(tenantId) || [];
-    return allSessions.filter(s => s && String(s.status || '').toUpperCase() !== 'CLOSED');
+    return allSessions.filter(s => s && String(s.status || '').toUpperCase() !== 'CLOSED').sort(compareTableSequence);
   }
 
   updateWorkspaceShell(waiterName, waiterId, tenantId, session) {
@@ -407,6 +408,7 @@ export class WaiterWorkspaceView {
               const proj = sessionProjectionService.getSessionProjection(s.id, tenantId);
               const runtime = tableStateMachine.getTableRuntimeState(s.tableNumber, tenantId);
               const physicalState = runtime ? runtime.currentState : s.status;
+              const tableDisplayLabel = (proj && proj.tableCode) || s.tableCode || s.table_code || `T-${String(s.tableNumber || s.table_number || 1).padStart(2, '0')}`;
 
               const readyCount = proj ? proj.readyItems.length : 0;
               const prepCount = proj ? proj.preparingItems.length : 0;
@@ -423,10 +425,10 @@ export class WaiterWorkspaceView {
                 : (prepCount > 0 ? '🔥 IN KITCHEN' : '👤 GUESTS SEATED'))));
 
               return `
-                <div class="card btn-open-waiter-session" data-session-id="${s.id}" style="background:var(--bg-surface-1); border:1px solid var(--border-subtle); padding:16px; border-radius:8px; cursor:pointer; transition:transform 0.15s ease;" title="Click to open Table ${s.tableNumber} console">
+                <div class="card btn-open-waiter-session" data-session-id="${s.id}" style="background:var(--bg-surface-1); border:1px solid var(--border-subtle); padding:16px; border-radius:8px; cursor:pointer; transition:transform 0.15s ease;" title="Click to open Table ${tableDisplayLabel} console">
                   <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                     <div style="font-size:1.15rem; font-weight:800; color:var(--text-main);">
-                      🍽️ Table ${s.tableNumber}
+                      🍽️ Table ${tableDisplayLabel}
                     </div>
                     <span class="badge ${statusBadgeClass}" style="font-size:0.7rem; font-weight:800;">
                       ${badgeLabel}
