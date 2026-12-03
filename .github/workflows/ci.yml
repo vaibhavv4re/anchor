@@ -48,6 +48,9 @@ jobs:
       - name: Waiter session retention regression tests
         run: npm run test:waiter-session
 
+      - name: Archived floor visibility regression tests
+        run: npm run test:archive-visibility
+
       - name: Catch pricing regression tests
         run: npm run test:catch-pricing
 
