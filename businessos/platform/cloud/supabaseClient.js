@@ -128,32 +128,21 @@ export class SupabaseClient {
       
       const data = await resp.json();
       if (Array.isArray(data) && data.length === 0) {
-        // Menu edits are updates to canonical rows, never creates. A zero-row
-        // response can mean the item_code did not match or tenant RLS rejected
-        // the write; report that explicitly rather than attempting a duplicate.
-        if (tableName === 'kitchen_menu_items') {
-          return {
-            success: false,
-            status: resp.status,
-            error: `No kitchen menu item was updated using ${filterKey}. Check item_code and the authenticated tenant session.`
-          };
-        }
-        // An UPDATE that matches no identity must never fall through to INSERT.
-        if (tableName === 'identities') {
-          return { success: false, error: 'No matching identity row was updated.' };
-        }
-        if (tableName === 'inventory' && !patch.itemCode && !patch.item_code && !patch.itemName && !patch.item_name) {
-          return { success: true, data: patch };
-        }
-        const resolvedTenant = patch.tenantId || patch.tenant_id || this._resolveSessionTenantId();
-        return this.createRecord(tableName, { ...patch, ...(resolvedTenant ? { tenantId: resolvedTenant } : {}) });
+        // A PATCH that matched zero rows is never an INSERT. Replaying a
+        // partial patch as a create can silently manufacture incomplete business
+        // records and hide ordering/identity bugs. Keep it visible to the journal.
+        return {
+          success: false,
+          status: 404,
+          error: `No row matched UPDATE ${tableName} using ${filterKey}; refusing PATCH-to-INSERT fallback.`
+        };
       }
 
       const resultData = Array.isArray(data) && data.length > 0 ? data[0] : patch;
       return { success: true, data: resultData };
     } catch (e) {
       console.warn(`[SupabaseClient] updateRecord caught error for ${tableName}:${id}`, e.message);
-      return { success: false, error: e.message };
+      return { success: false, status: e.status || e.statusCode, error: e.message };
     }
   }
 
@@ -1568,13 +1557,13 @@ export function formatPatchForTable(entityName, patch) {
     result.updated_at = new Date().toISOString();
     result.data = { ...(p.data || p) };
   } else {
-    Object.keys(p).forEach(k => {
-      result[k] = p[k];
-    });
+    // Unknown entity schemas must fail closed. Raw camelCase passthrough is
+    // guaranteed to produce PostgREST column errors and can bypass projection.
+    throw new Error(`NO_PATCH_PROJECTION_FOR_ENTITY:${entityName}`);
   }
 
   if (Object.keys(result).length === 0) {
-    return { ...p };
+    throw new Error(`EMPTY_PATCH_PROJECTION_FOR_ENTITY:${entityName}`);
   }
 
   return result;
