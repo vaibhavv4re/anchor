@@ -72,9 +72,11 @@ jobs:
           node <<'NODE'
           const fs = require('fs');
           const source = fs.readFileSync('restaurantos/frontend/config/runtime-env.js', 'utf8');
-          const match = source.match(/Object\\.assign\\(window\\.__APP_ENV__, ([\\s\\S]*?)\\);\\s*$/);
-          if (!match) throw new Error('runtime-env.js does not contain the expected config object');
-          const env = JSON.parse(match[1]);
+          const marker = 'Object.assign(window.__APP_ENV__, ';
+          const start = source.indexOf(marker);
+          const end = source.lastIndexOf(');');
+          if (start < 0 || end < start) throw new Error('runtime-env.js does not contain the expected config object');
+          const env = JSON.parse(source.slice(start + marker.length, end));
           const allowed = new Set(['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'AUTH_MODE', 'WRITES_MODE']);
           for (const key of Object.keys(env)) {
             if (!allowed.has(key)) throw new Error('Unexpected runtime config key: ' + key);
