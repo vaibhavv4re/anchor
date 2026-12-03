@@ -31,7 +31,9 @@ test('menu model exposes catch-priced items and rejects zero or invalid prices',
   assert.match(model, /async updateMarketPrice\(id, price, fields = \{\}\)/);
   assert.match(model, /normalizedPrice <= 0/);
   assert.match(model, /MARKET_PRICE_ITEM_CODES/);
-  assert.match(model, /dg\.cloudAdapter\.update\('kitchen_menu_items', item\.itemCode, nextItem\)/);
+  assert.doesNotMatch(model, /dg\.cloudAdapter\.update\('kitchen_menu_items'/);
+  assert.match(model, /await dg\.update\('kitchen_menu_items', item\.itemCode, savedItem\)/);
+  assert.match(model, /const syncStatus = queuedJob/);
   assert.match(model, /const updateKey = record\.itemCode \|\| record\.id/);
   assert.match(model, /dg\.update\('kitchen_menu_items', updateKey, record\)/);
   assert.match(model, /saveItem\(nextItem, \{ sync: false \}\)/);
@@ -72,7 +74,9 @@ test('Chef Menu Master exposes a dedicated catch pricing tab wired to the menu m
   assert.match(menuView, /data-tab="catch-pricing"/);
   assert.match(menuView, /renderCatchPricingTab\(tenantId\)/);
   assert.match(menuView, /kitchenMenuModel\.getMarketPricedItems\(tenantId\)/);
-  assert.match(menuView, /await kitchenMenuModel\.updateMarketPrice\(itemId, price/);
+  assert.match(menuView, /const result = await kitchenMenuModel\.updateMarketPrice\(itemId, price/);
+  assert.match(menuView, /result\.syncStatus === 'SYNCED'/);
+  assert.doesNotMatch(menuView, /gateway\.isOnline && gateway\.cloudAdapter/);
   assert.match(menuView, /inp-catch-name/);
   assert.match(menuView, /inp-catch-description/);
   assert.match(menuView, /Today's Catch \/ Dish Name/);
