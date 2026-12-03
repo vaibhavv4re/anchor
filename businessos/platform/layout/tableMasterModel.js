@@ -7,12 +7,16 @@
 import { offlineStore } from '../offline_store/offlineStore.js';
 
 export function compareTableSequence(a = {}, b = {}) {
+  // The numeric suffix in the configured code is the visible floor number.
+  // tableNumber may be a legacy/global runtime key and can differ from that
+  // suffix, so it must only be a fallback when a code has no number.
   const numberFor = table => {
+    const code = String(table.tableCode || table.table_code || '');
+    const suffix = code.match(/(\\d+)\\s*$/);
+    if (suffix) return Number(suffix[1]);
     const raw = table.tableNumber ?? table.table_number;
     const n = Number(raw);
-    if (Number.isFinite(n) && n > 0) return n;
-    const digits = String(table.tableCode || table.table_code || '').match(/\d+/g);
-    return digits ? parseInt(digits.join(''), 10) : Number.POSITIVE_INFINITY;
+    return Number.isFinite(n) && n > 0 ? n : Number.POSITIVE_INFINITY;
   };
   const delta = numberFor(a) - numberFor(b);
   if (Number.isFinite(delta) && delta !== 0) return delta;
