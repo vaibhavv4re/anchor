@@ -30,6 +30,9 @@ jobs:
       - name: Offline replay entity regression tests
         run: npm run test:offline-replay
 
+      - name: Offline sync projection regression tests
+        run: npm run test:offline-projections
+
       - name: ES-module parse check (all businessos/ + restaurantos/ sources)
         run: node scratch/ci_check.js
 
