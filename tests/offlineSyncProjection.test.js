@@ -7,8 +7,7 @@ test('storage_locations CREATE projection excludes the non-existent status colum
     tenantId: 'tenant-test',
     payload: { id: 'loc-test', tenantId: 'tenant-test', locationCode: 'LOC-1', locationName: 'Main Store', status: 'ACTIVE' }
   });
-  assert.equal(row.location_code, undefined);
-  assert.equal(row.location_code, undefined);
+  assert.equal(row.location_code, 'LOC-1');
   assert.equal(row.location_name, 'Main Store');
   assert.equal(row.storage_type, 'Store');
   assert.equal(Object.hasOwn(row, 'status'), false);
