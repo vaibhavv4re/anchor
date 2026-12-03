@@ -47,7 +47,7 @@ export class WaiterWorkspaceView {
     // Phase 6: authoritative cloud fetch on mount so a fresh browser/tab sees
     // persisted table_sessions + orders without waiting for the boot hydrate.
     if (this.dataGateway && typeof this.dataGateway.refreshForWorkspace === 'function') {
-      this.dataGateway.refreshForWorkspace('waiter', ['table_sessions', 'orders'], tenantId);
+      await this.dataGateway.refreshForWorkspace('waiter', ['table_sessions', 'orders', 'dining_areas', 'tables_master'], tenantId);
     }
     this.updateWorkspaceShell(waiterName, waiterId, tenantId, session);
 
