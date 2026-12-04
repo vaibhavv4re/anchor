@@ -360,15 +360,23 @@ export class KitchenMenuView {
                   File: <code>${this.importFileName}</code> • ${k.totalCategories} Categories, ${k.foodTotal} Food Dishes, ${k.barTotal} Bar Drinks, ${a.parsedPayload.recipesGrouped.length} Recipes.
                 </div>
               </div>
-              <div style="display:flex; gap:10px;">
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button class="btn-secondary btn-export-preimport-snapshot" style="padding:10px 16px; font-weight:600;">
+                  📥 Download Current Full Menu Snapshot
+                </button>
                 <button class="btn-secondary btn-cancel-workbook-import" style="padding:10px 18px; font-weight:600;">
                   ✕ Cancel / Re-upload
                 </button>
                 <button class="btn-primary btn-commit-workbook-import" ${!a.valid ? 'disabled style="opacity:0.5; cursor:not-allowed;"' : ''} style="padding:10px 22px; font-weight:700; background:var(--status-success);">
-                  🚀 Commit & Synchronize Menu
+                  🧪 Apply to Local Menu Only
                 </button>
               </div>
             </div>
+          </div>
+
+          <div class="card" style="background:var(--bg-surface-1); padding:var(--space-md); border:1px solid var(--border-subtle);">
+            <div style="font-weight:700; margin-bottom:4px;">📋 Manual verification workbook</div>
+            <p style="font-size:0.85rem; color:var(--text-muted); margin:0;">Download the current live menu snapshot before importing. It contains all active food and bar items, one row per variant, parent and variant AC / Non-AC prices, and the associated recipe and inventory references. Review it in Excel alongside the proposed import.</p>
           </div>
 
           <!-- KPI Summary Strip -->
@@ -410,11 +418,20 @@ export class KitchenMenuView {
                 <div style="font-size:0.8rem; color:var(--text-muted); margin-top:4px;">Prices, variants, or categories updated</div>
               </div>
               <div style="padding:14px; background:var(--bg-surface-2); border-radius:6px; border-left:3px solid #6b7280;">
-                <div style="font-weight:700; color:var(--text-muted);">📦 Omissions to Archive: ${d.toArchiveCount}</div>
-                <div style="font-size:0.8rem; color:var(--text-muted); margin-top:4px;">Zero hard-deletes; moved to ARCHIVED to protect past sales ledger</div>
+                <div style="font-weight:700; color:var(--text-muted);">📦 Omitted active items: ${d.toArchiveCount}</div>
+                <div style="font-size:0.8rem; color:var(--text-muted); margin-top:4px;">Not archived unless you explicitly approve below</div>
               </div>
             </div>
           </div>
+
+          ${d.toArchiveCount > 0 ? `
+            <div class="card" style="background:var(--bg-surface-1); padding:var(--space-md); border:1px solid var(--border-subtle);">
+              <label style="display:flex; gap:10px; align-items:flex-start; font-size:0.875rem;">
+                <input type="checkbox" id="chk-archive-omitted-items" style="margin-top:3px;">
+                <span><strong>Explicitly approve archiving ${d.toArchiveCount} omitted active item(s).</strong><br><span style="color:var(--text-muted);">Leave unchecked to preserve every omitted item. Archived items are soft-archived; no menu records are physically deleted.</span></span>
+              </label>
+            </div>
+          ` : ''}
 
           ${v.errors.length > 0 ? `
             <div class="card" style="background:rgba(239, 68, 68, 0.08); border:1px solid var(--status-danger); padding:var(--space-md);">
@@ -1321,6 +1338,24 @@ export class KitchenMenuView {
       });
     }
 
+    // Download the current active menu snapshot for manual line-by-line verification.
+    const snapshotBtn = this.container.querySelector('.btn-export-preimport-snapshot');
+    if (snapshotBtn) {
+      snapshotBtn.addEventListener('click', async () => {
+        try {
+          snapshotBtn.disabled = true;
+          const original = snapshotBtn.innerHTML;
+          snapshotBtn.innerHTML = '⏳ Preparing snapshot...';
+          await masterMenuWorkbookService.exportMasterWorkbook(tenantId, { fileName: 'Anchor_Current_Menu_Verification_Snapshot.xlsx' });
+          snapshotBtn.disabled = false;
+          snapshotBtn.innerHTML = original;
+        } catch (err) {
+          alert(`Snapshot export failed: ${err.message}`);
+          snapshotBtn.disabled = false;
+        }
+      });
+    }
+
     // Cancel / Re-upload Workbook
     const cancelWbBtn = this.container.querySelector('.btn-cancel-workbook-import');
     if (cancelWbBtn) {
@@ -1338,8 +1373,9 @@ export class KitchenMenuView {
         if (!this.workbookAnalysis || !this.workbookAnalysis.valid) return;
         try {
           commitWbBtn.disabled = true;
-          commitWbBtn.innerHTML = '⏳ Synchronizing...';
-          const res = await masterMenuWorkbookService.commitImport(this.workbookAnalysis, tenantId);
+          commitWbBtn.innerHTML = '⏳ Applying locally...';
+          const archiveOmitted = Boolean(this.container.querySelector('#chk-archive-omitted-items')?.checked);
+          const res = await masterMenuWorkbookService.commitImport(this.workbookAnalysis, tenantId, { archiveOmitted });
           alert(`🎉 ${res.message}`);
           this.workbookAnalysis = null;
           this.importFileName = '';
@@ -1348,7 +1384,7 @@ export class KitchenMenuView {
         } catch (err) {
           alert(`Commit failed: ${err.message}`);
           commitWbBtn.disabled = false;
-          commitWbBtn.innerHTML = '🚀 Commit & Synchronize Menu';
+          commitWbBtn.innerHTML = '🧪 Apply to Local Menu Only';
         }
       });
     }
