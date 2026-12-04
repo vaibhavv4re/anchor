@@ -156,10 +156,6 @@ async function runTests() {
   const storedMenu = offlineStore.getCollection('kitchen_menu_items', TENANT_ID);
   const archivedDish = storedMenu.find(i => i.itemCode === 'MENU-OLD-999');
   assert.notEqual(archivedDish.lifecycleStatus, 'ARCHIVED', 'Omitted dish must remain active unless archive is explicitly approved');
-  await masterMenuWorkbookService.commitImport(analysis, TENANT_ID, { archiveOmitted: true });
-  const explicitlyArchived = offlineStore.getCollection('kitchen_menu_items', TENANT_ID).find(i => i.itemCode === 'MENU-OLD-999');
-  assert.equal(explicitlyArchived.lifecycleStatus, 'ARCHIVED', 'Explicitly approved omission must be soft-archived, never hard-deleted');
-
   const updatedSoup = storedMenu.find(i => i.itemCode === 'MENU-SOU-001');
   assert.equal(updatedSoup.sellingPrice, 250, 'Updated price must persist');
   assert.equal(updatedSoup.sellingPriceAC, 250, 'Parent AC price must persist');
@@ -173,6 +169,10 @@ async function runTests() {
   const storedRecipes = offlineStore.getCollection('recipes', TENANT_ID);
   const soupRecipe = storedRecipes.find(r => r.menuItemCode === 'MENU-SOU-001');
   assert.equal(soupRecipe.version, 'v1.1', 'Modified recipe must bump revision to v1.1');
+
+  await masterMenuWorkbookService.commitImport(analysis, TENANT_ID, { archiveOmitted: true });
+  const explicitlyArchived = offlineStore.getCollection('kitchen_menu_items', TENANT_ID).find(i => i.itemCode === 'MENU-OLD-999');
+  assert.equal(explicitlyArchived.lifecycleStatus, 'ARCHIVED', 'Explicitly approved omission must be soft-archived, never hard-deleted');
 
   const barDrink = storedMenu.find(i => i.itemCode === 'RC-BAR-201');
   assert.equal(barDrink.linkedInventorySku, 'BAR0099', 'Dynamic Bar SKU must persist');
