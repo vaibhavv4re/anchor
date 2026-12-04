@@ -88,7 +88,7 @@ class RecipeModel {
    * @returns {Array<Object>}
    */
   getAll(tenantId = null, filters = {}) {
-    const rawList = offlineStore.getCollection('recipes', tenantId) || [];
+    const rawList = (menuReviewStore.isActive(tenantId) ? menuReviewStore.getCollection('recipes', tenantId) : offlineStore.getCollection('recipes', tenantId)) || [];
     return rawList.filter(recipe => {
       if (tenantId && recipe.tenantId && recipe.tenantId !== tenantId) return false;
       if (filters.status && recipe.status !== filters.status) return false;
