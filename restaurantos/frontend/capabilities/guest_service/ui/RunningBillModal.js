@@ -53,7 +53,7 @@ export class RunningBillModal {
     const displayedItems = canEditRecalled ? this.editableItems : (proj.itemizedList || []);
     let displayTotals = proj;
     if (canEditRecalled) {
-      try { displayTotals = billRevisionModel.previewRevisionTax({ items: displayedItems, discountRecords: latestRevision.discountRecords || [] }, latestRevision.serviceChargeApplied !== false, latestRevision.tenantId || latestRevision.tenant_id); }
+      try { displayTotals = billRevisionModel.previewRevisionTax({ items: displayedItems, discountRecords: latestRevision.discountRecords || [] }, false, latestRevision.tenantId || latestRevision.tenant_id); }
       catch (error) { console.warn('[RunningBillModal] Recalled bill preview failed:', error); }
     }
 
@@ -344,7 +344,9 @@ export class RunningBillModal {
             items: proj.itemizedList,
             subtotal: proj.subtotal,
             waiterId: proj.waiter ? proj.waiter.id : 'emp-waiter',
-            waiterName: proj.waiter ? proj.waiter.name : 'Staff'
+            waiterName: proj.waiter ? proj.waiter.name : 'Staff',
+            includeServiceCharge: false,
+            billingSource: 'WAITER'
           });
         } catch (err) {
           alert(`⚠️ Bill generation blocked: ${err.message}`);

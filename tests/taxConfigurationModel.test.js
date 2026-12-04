@@ -114,6 +114,9 @@ test('mixed food, mocktail and liquor bill separates fiscal sections and applies
   assert.equal(result.charges[0].amount, 15);
   assert.equal(result.fiscalSections.find(section => section.section === 'FOOD').serviceChargeAmount, 0);
   assert.equal(result.fiscalSections.find(section => section.section === 'BAR').serviceChargeAmount, 0);
+  assert.equal(result.cgstAmount, 5);
+  assert.equal(result.sgstAmount, 5);
+  assert.equal(result.grandTotal, 335);
   assert.equal(result.lineTaxes[2].taxCategoryCode, 'ALCOHOL_SPIRITS');
   assert.equal(result.lineTaxes[2].taxType, 'LIQUOR_VAT');
 });
@@ -142,4 +145,24 @@ test('custom liquor VAT categories are included in the bill-level service charge
   assert.equal(result.serviceChargeAmount, 10);
   assert.equal(result.charges.length, 1);
   assert.equal(result.charges[0].amount, 10);
+});
+
+
+test('service charge is absent by default and never attracts GST even with legacy config enabled', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  config.serviceCharge.isGstApplicableOnServiceCharge = true;
+  const items = [
+    { itemCode: 'FOOD-1', category: 'BREADS', price: 100, quantity: 1 },
+    { itemCode: 'LIQ-1', category: 'SINGLE MALT', price: 100, quantity: 1 }
+  ];
+  const waiterPreview = model.computeBillTax({ config, items });
+  assert.equal(waiterPreview.serviceChargeAmount, 0);
+  assert.equal(waiterPreview.grandTotal, 220);
+
+  const cashierPreview = model.computeBillTax({ config, items, includeServiceCharge: true });
+  assert.equal(cashierPreview.serviceChargeAmount, 10);
+  assert.equal(cashierPreview.cgstAmount, 2.5);
+  assert.equal(cashierPreview.sgstAmount, 2.5);
+  assert.equal(cashierPreview.vatAmount, 10);
+  assert.equal(cashierPreview.grandTotal, 230);
 });

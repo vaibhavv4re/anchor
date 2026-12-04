@@ -386,7 +386,9 @@ class InvoiceModel {
         items,
         subtotal,
         waiterId: sess ? (sess.assignedWaiterId || 'emp-waiter') : 'emp-waiter',
-        waiterName: 'Staff'
+        waiterName: 'Staff',
+        includeServiceCharge: true,
+        billingSource: 'CASHIER'
       });
     }
 
