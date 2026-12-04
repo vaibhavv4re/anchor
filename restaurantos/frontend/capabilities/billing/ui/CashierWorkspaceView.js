@@ -19,6 +19,7 @@ import { TaxInvoicePrintModal } from './TaxInvoicePrintModal.js';
 import { accountingProjectionService } from '../../../../../businessos/platform/accounting/accountingProjectionService.js';
 import { CashRegisterPanel } from '../../common/ui/CashRegisterPanel.js';
 import { CashierEmergencyBillModal } from './CashierEmergencyBillModal.js';
+import { CashierBillEditModal } from './CashierBillEditModal.js';
 
 export class CashierWorkspaceView {
   constructor(deps = {}) {
@@ -645,9 +646,12 @@ export class CashierWorkspaceView {
               </button>
             </div>
           ` : `
-            <button id="btn-cashier-recall" class="btn-secondary" style="padding:10px 16px; font-weight:700; color:var(--status-warning); border-color:var(--status-warning);">
-              ↩ Recall to Waiter
-            </button>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button id="btn-cashier-edit-bill" class="btn-secondary" style="padding:10px 14px;font-weight:700;">✎ Edit Bill</button>
+              <button id="btn-cashier-recall" class="btn-secondary" style="padding:10px 16px; font-weight:700; color:var(--status-warning); border-color:var(--status-warning);">
+                ↩ Recall to Waiter
+              </button>
+            </div>
             <div style="display:flex; gap:10px;">
               <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 16px; font-weight:700;">
                 🖨️ Print Customer Copy
@@ -1047,6 +1051,27 @@ export class CashierWorkspaceView {
       auditBtn.addEventListener('click', () => {
         if (!this.selectedSessionId) return;
         this.openAuditTrailModal(this.selectedSessionId);
+      });
+    }
+
+    const editBillBtn = this.container.querySelector('#btn-cashier-edit-bill');
+    if (editBillBtn) {
+      editBillBtn.addEventListener('click', () => {
+        if (!this.selectedSessionId) return;
+        const mount = this.container.querySelector('#cashier-modal-mount');
+        if (!mount) return;
+        const modal = new CashierBillEditModal({
+          sessionId: this.selectedSessionId,
+          onClose: () => modal.root && modal.root.remove(),
+          onSaved: (session) => {
+            const user = this.authEngine ? this.authEngine.getCurrentSession() : null;
+            this.updateContent(user);
+            const printModal = new TaxInvoicePrintModal({sessionId:session.id,provisional:true,onClose:()=>{}});
+            const target = this.container.querySelector('#cashier-modal-mount');
+            if (target) target.appendChild(printModal.render());
+          }
+        });
+        mount.appendChild(modal.render());
       });
     }
 
