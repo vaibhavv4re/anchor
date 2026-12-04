@@ -38,8 +38,8 @@ globalThis.window = {
       dataGateway: {
         isOnline: true,
         cloudAdapter: {
-          async getById(collection, id) {
-            return cloud.get(collection + ':' + id) || null;
+          async getCollection(collection) {
+            return { success: true, data: [...cloud.entries()].filter(([key]) => key.startsWith(collection + ':')).map(([, value]) => value) };
           },
           async create(collection, record) {
             cloud.set(collection + ':' + (record.itemCode || record.id || record.categoryCode), structuredClone(record));
