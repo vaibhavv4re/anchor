@@ -33,6 +33,9 @@ function setupSeedData() {
       itemName: 'Kokum Soup',
       category: 'SOUPS',
       sellingPrice: 200,
+      sellingPriceAC: 220,
+      sellingPriceNonAC: 210,
+      variants: [{ variantId: 'soup-half-v1', variantCode: 'HALF', variantName: 'Half', name: 'Half', price: 120, sellingPrice: 120, sellingPriceAC: 130, sellingPriceNonAC: 125, servingSize: 150, servingUnit: 'ML', recipeId: 'recipe-half', inventorySku: 'RM0002', bomMode: 'DERIVED', scalingFactor: 0.5, customNote: 'keep-me' }],
       routing: 'KITCHEN_LINE',
       lifecycleStatus: 'ACTIVE',
       tenantId: TENANT_ID
@@ -79,6 +82,11 @@ async function runTests() {
   const exported = masterMenuWorkbookService.generateWorkbookData(TENANT_ID);
   assert.ok(exported.categories.length >= 2, 'Should export categories');
   assert.equal(exported.foodMenu.length, 2, 'Should export 2 food items');
+  assert.equal(exported.foodMenu.find(i => i['Item Code'] === 'MENU-SOU-001')['Selling Price AC'], 220, 'Should export parent AC price');
+  assert.equal(exported.foodMenu.find(i => i['Item Code'] === 'MENU-SOU-001')['Selling Price Non-AC'], 210, 'Should export parent Non-AC price');
+  assert.equal(exported.menuVariants.length, 1, 'Should export one structured variant row');
+  assert.equal(exported.menuVariants[0]['Variant ID'], 'soup-half-v1', 'Should export stable variant ID');
+  assert.match(exported.menuVariants[0]['Variant Data JSON'], /keep-me/, 'Should preserve extra variant metadata in JSON');
   assert.equal(exported.recipesBom.length, 1, 'Should export 1 recipe BOM line');
   assert.equal(exported.inventoryRef.length, 3, 'Should export 3 master inventory items');
   console.log('  ✅ PASS: Live 5-tab workbook data generation');
@@ -123,6 +131,9 @@ async function runTests() {
         'Base Selling Price': 400
       }
     ],
+    menuVariants: [
+      { 'Item Code': 'MENU-SOU-001', 'Domain': 'FOOD', 'Variant ID': 'soup-half-v1', 'Variant Code': 'HALF', 'Variant Name': 'Half', 'Base Selling Price': 125, 'AC Selling Price': 135, 'Non-AC Selling Price': 128, 'Serving Size': 150, 'Serving Unit': 'ML', 'Portion Size': 'Half bowl', 'SKU': 'HALF', 'Availability Status': 'AVAILABLE', 'Recipe ID': 'recipe-half', 'Inventory SKU': 'RM0002', 'BOM Mode': 'DERIVED', 'Scaling Factor': 0.5, '86 Status': 'NO', 'Variant Data JSON': JSON.stringify({ variantId: 'soup-half-v1', customNote: 'keep-me' }) }
+    ],
     recipesBom: [
       { 'Menu Item Code': 'MENU-SOU-001', 'Recipe Code': 'RCP-SOU-1', 'Ingredient Item Code': 'RM0002', 'Recipe Quantity': 200, 'Recipe UOM': 'ML', 'Prep Wastage %': 0 },
       { 'Menu Item Code': 'MENU-CHK-002', 'Recipe Code': 'RCP-CHK-2', 'Ingredient Item Code': 'RM0001', 'Recipe Quantity': 250, 'Recipe UOM': 'G', 'Prep Wastage %': 10 }
@@ -133,7 +144,8 @@ async function runTests() {
   assert.equal(analysis.valid, true, `Valid workbook should pass. Errors: ${analysis.validation.errors.join('; ')}`);
   assert.equal(analysis.diff.toCreateCount, 3, 'Should detect 3 new items (2 food + 1 bar)');
   assert.equal(analysis.diff.toUpdateCount, 1, 'Should detect 1 updated item (MENU-SOU-001)');
-  assert.equal(analysis.diff.toArchiveCount, 1, 'Should detect 1 omitted item to archive (MENU-OLD-999)');
+  assert.equal(analysis.diff.toArchiveCount, 1, 'Should detect 1 omitted item as archive candidate (MENU-OLD-999)');
+  assert.equal(analysis.parsedPayload.archiveApprovalRequired, true, 'Omissions should require explicit archive approval');
   assert.equal(analysis.kpis.foodMissing, 1, 'Should detect 1 food dish missing recipe (MENU-NEW-003)');
   console.log('  ✅ PASS: Pre-Import Diff, Coverage & Costing Analysis');
 
@@ -143,10 +155,20 @@ async function runTests() {
 
   const storedMenu = offlineStore.getCollection('kitchen_menu_items', TENANT_ID);
   const archivedDish = storedMenu.find(i => i.itemCode === 'MENU-OLD-999');
-  assert.equal(archivedDish.lifecycleStatus, 'ARCHIVED', 'Omitted dish must be soft-archived, never hard-deleted');
+  assert.notEqual(archivedDish.lifecycleStatus, 'ARCHIVED', 'Omitted dish must remain active unless archive is explicitly approved');
+  await masterMenuWorkbookService.commitImport(analysis, TENANT_ID, { archiveOmitted: true });
+  const explicitlyArchived = offlineStore.getCollection('kitchen_menu_items', TENANT_ID).find(i => i.itemCode === 'MENU-OLD-999');
+  assert.equal(explicitlyArchived.lifecycleStatus, 'ARCHIVED', 'Explicitly approved omission must be soft-archived, never hard-deleted');
 
   const updatedSoup = storedMenu.find(i => i.itemCode === 'MENU-SOU-001');
   assert.equal(updatedSoup.sellingPrice, 250, 'Updated price must persist');
+  assert.equal(updatedSoup.sellingPriceAC, 250, 'Parent AC price must persist');
+  const halfVariant = updatedSoup.variants.find(v => v.variantId === 'soup-half-v1');
+  assert.ok(halfVariant, 'Existing variant ID must remain stable');
+  assert.equal(halfVariant.price, 125, 'Variant base price must update');
+  assert.equal(halfVariant.sellingPriceAC, 135, 'Variant AC price must update');
+  assert.equal(halfVariant.sellingPriceNonAC, 128, 'Variant Non-AC price must update');
+  assert.equal(halfVariant.customNote, 'keep-me', 'Unmodeled variant metadata must be preserved');
 
   const storedRecipes = offlineStore.getCollection('recipes', TENANT_ID);
   const soupRecipe = storedRecipes.find(r => r.menuItemCode === 'MENU-SOU-001');
