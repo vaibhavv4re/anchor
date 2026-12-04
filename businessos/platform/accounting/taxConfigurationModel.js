@@ -121,7 +121,8 @@ export class TaxConfigurationModel {
         enabled: true,
         rate: 5.0,
         calculationBasis: 'ENTIRE_BILL',
-        isGstApplicableOnServiceCharge: true,
+        isGstApplicableOnServiceCharge: false, // Legacy compatibility only; GST is never applied to service charge.
+
         accountCode: '2150'
       },
       // Bar / excise bill identity. By default the bar is billed under the SAME
@@ -606,20 +607,7 @@ export class TaxConfigurationModel {
       ? Math.round(serviceChargeEligibleBase * (scRate / 100) * 100) / 100
       : 0;
 
-    // Optional GST on the service-charge component (at the standard food rule).
-    if (serviceChargeAmount > 0 && sc.isGstApplicableOnServiceCharge) {
-      const foodRule = cfg.taxRules.find(r => r.code === 'GST-FOOD-5' && r.status === 'ACTIVE') || cfg.taxRules.find(r => r.taxType === 'GST');
-      const t = this._computeRuleTax(foodRule, serviceChargeAmount, isIntraState);
-      cgstAmount = Math.round((cgstAmount + t.cgstAmount) * 100) / 100;
-      sgstAmount = Math.round((sgstAmount + t.sgstAmount) * 100) / 100;
-      igstAmount = Math.round((igstAmount + t.igstAmount) * 100) / 100;
-      // Keep GST on the service-charge component in the FOOD tax summary;
-      // the service-charge principal itself remains a single bill-level charge.
-      sections.FOOD.cgstAmount = Math.round((sections.FOOD.cgstAmount + t.cgstAmount) * 100) / 100;
-      sections.FOOD.sgstAmount = Math.round((sections.FOOD.sgstAmount + t.sgstAmount) * 100) / 100;
-      sections.FOOD.igstAmount = Math.round((sections.FOOD.igstAmount + t.igstAmount) * 100) / 100;
-      sections.FOOD.totalTax = Math.round((sections.FOOD.totalTax + t.totalTax) * 100) / 100;
-    }
+    // Service charge is separate from the taxable base; no GST is calculated on it.
     // Service charge is a single bill-level charge, not a FOOD or BAR section item.
     // It is returned once in `charges` and included once in `grandTotal`.
 

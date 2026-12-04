@@ -17,14 +17,25 @@ export function calculateSplitInvoiceTotals(foodSection = {}, barSection = {}, s
   const foodSectionTotal = Number(foodSection.sectionTotal) || 0;
   const barSectionTotal = Number(barSection.sectionTotal) || 0;
   const alreadyInFood = Number(foodSection.serviceChargeAmount) || 0;
-  const additionalCharge = Math.max(0, (Number(serviceChargeAmount) || 0) - alreadyInFood);
-  const foodGrandTotal = roundInvoiceMoney(foodSectionTotal + additionalCharge);
-  const barGrandTotal = roundInvoiceMoney(barSectionTotal);
+  const alreadyInBar = Number(barSection.serviceChargeAmount) || 0;
+  const additionalCharge = Math.max(0, (Number(serviceChargeAmount) || 0) - alreadyInFood - alreadyInBar);
+  const foodBase = Math.max(0, Number(foodSection.taxableAmount ?? foodSection.subtotal) || 0);
+  const barBase = Math.max(0, Number(barSection.taxableAmount ?? barSection.subtotal) || 0);
+  const combinedBase = foodBase + barBase;
+  const foodAdditional = combinedBase > 0
+    ? roundInvoiceMoney(additionalCharge * (foodBase / combinedBase))
+    : additionalCharge;
+  const barAdditional = roundInvoiceMoney(additionalCharge - foodAdditional);
+  const foodServiceChargeAmount = roundInvoiceMoney(alreadyInFood + foodAdditional);
+  const barServiceChargeAmount = roundInvoiceMoney(alreadyInBar + barAdditional);
+  const foodGrandTotal = roundInvoiceMoney(foodSectionTotal + foodAdditional);
+  const barGrandTotal = roundInvoiceMoney(barSectionTotal + barAdditional);
   return {
     foodGrandTotal,
     barGrandTotal,
     combinedGrandTotal: roundInvoiceMoney(foodGrandTotal + barGrandTotal),
-    foodServiceChargeAmount: roundInvoiceMoney(alreadyInFood + additionalCharge)
+    foodServiceChargeAmount,
+    barServiceChargeAmount
   };
 }
 
@@ -247,8 +258,12 @@ class InvoiceModel {
     const foodCharges = [...(foodSec.charges || [])];
     const billServiceCharge = (Array.isArray(rev.charges) ? rev.charges : [])
       .find(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE');
-    if (serviceChargeAmount > 0 && !foodCharges.some(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE')) {
-      foodCharges.push(billServiceCharge || { type: 'SERVICE_CHARGE', rate: Number(rev.serviceChargePercent) || 0, amount: serviceChargeAmount });
+    if (splitTotals.foodServiceChargeAmount > 0 && !foodCharges.some(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE')) {
+      foodCharges.push({ type: 'SERVICE_CHARGE', rate: Number(rev.serviceChargePercent) || 0, amount: splitTotals.foodServiceChargeAmount });
+    }
+    const barCharges = [...(barSec.charges || [])];
+    if (splitTotals.barServiceChargeAmount > 0 && !barCharges.some(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE')) {
+      barCharges.push({ type: 'SERVICE_CHARGE', rate: Number(rev.serviceChargePercent) || 0, amount: splitTotals.barServiceChargeAmount });
     }
 
     const baseMeta = {
@@ -294,9 +309,9 @@ class InvoiceModel {
       invoiceSequence: barSeq.invoiceSequence, invoiceNumber: barSeq.invoiceNumber, invoice_number: barSeq.invoiceNumber,
       items: barSec.items,
       grossSales: barSec.subtotal, discountsTotal: barSec.discounts || 0, discountRecords: [],
-      taxableAmount: barSec.taxableAmount, taxLines: barSec.taxLines || [], charges: barSec.charges || [],
+      taxableAmount: barSec.taxableAmount, taxLines: barSec.taxLines || [], charges: barCharges,
       cgstAmount: 0, sgstAmount: 0, igstAmount: 0, vatAmount: barSec.vatAmount,
-      serviceChargeAmount: 0, sectionTotal: splitTotals.barGrandTotal, grandTotal: splitTotals.barGrandTotal,
+      serviceChargeAmount: splitTotals.barServiceChargeAmount, sectionTotal: splitTotals.barGrandTotal, grandTotal: splitTotals.barGrandTotal,
       restaurantName: (barCfg.separateExciseLicence && barCfg.licenceName) ? barCfg.licenceName : (primaryTenant.name || 'Anchor Bistro & Cafe'),
       gstin: (barCfg.separateExciseLicence && barCfg.gstin) ? barCfg.gstin : (primaryTenant.gstin || '29AAAAA0000A1Z5'),
       exciseLicenceNumber: barCfg.separateExciseLicence ? (barCfg.licenceNumber || '') : '',
@@ -386,7 +401,9 @@ class InvoiceModel {
         items,
         subtotal,
         waiterId: sess ? (sess.assignedWaiterId || 'emp-waiter') : 'emp-waiter',
-        waiterName: 'Staff'
+        waiterName: 'Staff',
+        includeServiceCharge: true,
+        billingSource: 'CASHIER'
       });
     }
 

@@ -462,8 +462,13 @@ export class CashierWorkspaceView {
         </div>`;
       }).join('');
 
+      const billChargeRows = (charges || [])
+        .filter(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE' && Number(charge.amount) > 0)
+        .map(charge => row(`Service Charge (${Number(charge.rate) || 0}%)`, money(charge.amount), 'var(--text-secondary)', true))
+        .join('');
       return `
         ${sectionCards}
+        ${billChargeRows ? `<div class="card" style="background:var(--bg-surface-2); padding:12px 16px; border:1px solid var(--border-subtle);"><div style="font-weight:800; margin-bottom:6px;">Bill-level charges</div>${billChargeRows}</div>` : ''}
         <div class="card" style="background:var(--bg-surface-2); padding:16px; border:1px solid var(--border-subtle);">
           <div style="display:flex; justify-content:space-between; align-items:center; max-width:360px; margin-left:auto;">
             <span style="font-size:1.25rem; font-weight:800; color:var(--accent-primary);">GRAND TOTAL</span>
@@ -526,7 +531,7 @@ export class CashierWorkspaceView {
     // Keep these declarations ahead of taxableAmount/taxLines to avoid a TDZ ReferenceError.
     const storedServiceChargeChoice = this._serviceChargeChoices.has(sessionId)
       ? this._serviceChargeChoices.get(sessionId)
-      : !(activeRev && activeRev.serviceChargeApplied === false);
+      : true; // Cashier review is where service charge is included by default.
     const serviceChargeLocked = Boolean(invoice || (activeRev && activeRev.invoiceStatus === 'ISSUED'));
     const taxPreview = activeRev && !serviceChargeLocked
       ? billRevisionModel.previewRevisionTax(activeRev, storedServiceChargeChoice)

@@ -753,10 +753,19 @@ export class KitchenMenuView {
     const isEdit = Boolean(item);
     const hasVariants = item ? Boolean(item.hasVariants || (Array.isArray(item.variants) && item.variants.length > 0)) : false;
     
-    const initialVariants = (item && Array.isArray(item.variants) && item.variants.length > 0) ? item.variants : [
-      { variantId: `var-${Date.now()}-1`, variantName: 'Half', price: (item ? item.sellingPrice : 250), sku: `${item ? item.itemCode : 'MENU-101'}-HALF`, portionSize: '1/2 Portion', bomMode: 'INDEPENDENT', scalingFactor: 1.0, is86: false },
-      { variantId: `var-${Date.now()}-2`, variantName: 'Full', price: (item ? Math.round((item.sellingPrice || 300) * 1.6) : 450), sku: `${item ? item.itemCode : 'MENU-101'}-FULL`, portionSize: 'Full Portion', bomMode: 'DERIVED', scalingFactor: 1.65, is86: false }
-    ];
+    const initialVariants = (item && Array.isArray(item.variants) && item.variants.length > 0)
+      ? item.variants.map(v => ({
+          ...v,
+          variantId: v.variantId || v.id || v.variantCode || `var-${item.id}-${v.servingSize || v.name || 'variant'}`,
+          variantName: v.variantName || v.name || (v.servingSize ? `${v.servingSize} ${v.servingUnit || 'ml'}` : 'Standard'),
+          price: v.price ?? v.sellingPrice ?? item.sellingPrice ?? 0,
+          sku: v.sku || v.variantCode || v.linkedInventorySku || '',
+          portionSize: v.portionSize || v.portion_size || (v.servingSize ? `${v.servingSize} ${v.servingUnit || 'ml'}` : '')
+        }))
+      : [
+          { variantId: `var-${Date.now()}-1`, variantName: 'Half', price: (item ? item.sellingPrice : 250), sku: `${item ? item.itemCode : 'MENU-101'}-HALF`, portionSize: '1/2 Portion', bomMode: 'INDEPENDENT', scalingFactor: 1.0, is86: false },
+          { variantId: `var-${Date.now()}-2`, variantName: 'Full', price: (item ? Math.round((item.sellingPrice || 300) * 1.6) : 450), sku: `${item ? item.itemCode : 'MENU-101'}-FULL`, portionSize: 'Full Portion', bomMode: 'DERIVED', scalingFactor: 1.65, is86: false }
+        ];
 
     return `
       <div class="animate-fade-in" style="display:flex; flex-direction:column; gap:var(--space-lg);">
@@ -805,6 +814,10 @@ export class KitchenMenuView {
                   <label style="display:block; font-size:0.8rem; font-weight:700; margin-bottom:4px;">Master Base Price (₹) *</label>
                   <input type="number" id="inp-editor-price" value="${item ? item.sellingPrice : 350}" required style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-app); color:var(--text-primary); box-sizing:border-box;">
                 </div>
+              </div>
+              <div class="grid grid-cols-2 gap-md">
+                <div><label style="display:block; font-size:0.8rem; font-weight:700; margin-bottom:4px;">AC Price (₹)</label><input type="number" min="0" step="0.01" id="inp-editor-price-ac" value="${item && item.sellingPriceAC != null ? item.sellingPriceAC : ''}" placeholder="Optional — falls back to base" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-app); color:var(--text-primary); box-sizing:border-box;"></div>
+                <div><label style="display:block; font-size:0.8rem; font-weight:700; margin-bottom:4px;">Non-AC Price (₹)</label><input type="number" min="0" step="0.01" id="inp-editor-price-non-ac" value="${item && item.sellingPriceNonAC != null ? item.sellingPriceNonAC : ''}" placeholder="Optional — falls back to base" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-app); color:var(--text-primary); box-sizing:border-box;"></div>
               </div>
 
               <div class="grid grid-cols-4 gap-md">
@@ -869,7 +882,7 @@ export class KitchenMenuView {
                 <thead>
                   <tr style="border-bottom:2px solid var(--border-subtle); text-align:left; color:var(--text-secondary); font-size:0.75rem;">
                     <th style="padding:8px 6px;">Variant Name</th>
-                    <th style="padding:8px 6px; width:120px;">Price (₹)</th>
+                    <th style="padding:8px 6px; width:110px;">Base (₹)</th><th style="padding:8px 6px; width:110px;">AC (₹)</th><th style="padding:8px 6px; width:110px;">Non-AC (₹)</th>
                     <th style="padding:8px 6px; width:120px;">Variant SKU</th>
                     <th style="padding:8px 6px; width:140px;">Portion Specs</th>
                     <th style="padding:8px 6px; width:140px;">BOM Mode</th>
@@ -881,13 +894,13 @@ export class KitchenMenuView {
                 </thead>
                 <tbody id="tbody-variants-list">
                   ${initialVariants.map((v, idx) => `
-                    <tr class="variant-row" data-v-id="${v.variantId || `var-${idx}`}" style="border-bottom:1px solid var(--border-subtle);">
+                    <tr class="variant-row" data-v-id="${v.variantId || v.id || `var-${idx}`}" style="border-bottom:1px solid var(--border-subtle);">
                       <td style="padding:8px 4px;">
                         <input type="text" class="v-inp-name" value="${v.variantName || ''}" placeholder="e.g. Half" required style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); font-weight:700; color:var(--text-primary); box-sizing:border-box;">
                       </td>
-                      <td style="padding:8px 4px;">
-                        <input type="number" class="v-inp-price" value="${v.price || 0}" required style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); font-weight:800; color:var(--accent-primary); box-sizing:border-box;">
-                      </td>
+                      <td style="padding:8px 4px;"><input type="number" class="v-inp-price" value="${v.price ?? v.sellingPrice ?? 0}" required style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); font-weight:800; color:var(--accent-primary); box-sizing:border-box;"></td>
+                      <td style="padding:8px 4px;"><input type="number" min="0" step="0.01" class="v-inp-price-ac" value="${v.sellingPriceAC ?? ''}" placeholder="—" style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); box-sizing:border-box;"></td>
+                      <td style="padding:8px 4px;"><input type="number" min="0" step="0.01" class="v-inp-price-non-ac" value="${v.sellingPriceNonAC ?? ''}" placeholder="—" style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); box-sizing:border-box;"></td>
                       <td style="padding:8px 4px;">
                         <input type="text" class="v-inp-sku" value="${v.sku || ''}" placeholder="SKU" style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); font-family:monospace; color:var(--text-muted); box-sizing:border-box;">
                       </td>
@@ -1043,9 +1056,9 @@ export class KitchenMenuView {
             <td style="padding:8px 4px;">
               <input type="text" class="v-inp-name" value="Variant ${vIdx}" required style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); font-weight:700; color:var(--text-primary); box-sizing:border-box;">
             </td>
-            <td style="padding:8px 4px;">
-              <input type="number" class="v-inp-price" value="300" required style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); font-weight:800; color:var(--accent-primary); box-sizing:border-box;">
-            </td>
+            <td style="padding:8px 4px;"><input type="number" class="v-inp-price" value="300" required style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); font-weight:800; color:var(--accent-primary); box-sizing:border-box;"></td>
+            <td style="padding:8px 4px;"><input type="number" min="0" step="0.01" class="v-inp-price-ac" placeholder="—" style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); box-sizing:border-box;"></td>
+            <td style="padding:8px 4px;"><input type="number" min="0" step="0.01" class="v-inp-price-non-ac" placeholder="—" style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); box-sizing:border-box;"></td>
             <td style="padding:8px 4px;">
               <input type="text" class="v-inp-sku" value="SKU-${vIdx}" style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); font-family:monospace; color:var(--text-muted); box-sizing:border-box;">
             </td>
@@ -1099,6 +1112,9 @@ export class KitchenMenuView {
           variantRows.forEach(row => {
             const vName = row.querySelector('.v-inp-name')?.value || '';
             const vPrice = parseFloat(row.querySelector('.v-inp-price')?.value) || 0;
+            const vPriceACRaw = row.querySelector('.v-inp-price-ac')?.value;
+            const vPriceNonACRaw = row.querySelector('.v-inp-price-non-ac')?.value;
+            const originalVariant = (this.editingItem?.variants || []).find(v => String(v.variantId || v.id || '') === String(row.dataset.vId)) || {};
             const vSku = row.querySelector('.v-inp-sku')?.value || '';
             const vPortion = row.querySelector('.v-inp-portion')?.value || '';
             const vMode = row.querySelector('.v-sel-mode')?.value || 'INDEPENDENT';
@@ -1107,10 +1123,14 @@ export class KitchenMenuView {
 
             if (vName.trim() !== '') {
               collectedVariants.push({
+                ...originalVariant,
                 variantId: row.dataset.vId || `var-${Math.random().toString(36).substring(2, 7)}`,
                 variantCode: vSku || `VAR-${vName.toUpperCase().replace(/\s+/g, '')}`,
                 variantName: vName.trim(),
                 price: vPrice,
+                sellingPrice: vPrice,
+                sellingPriceAC: vPriceACRaw === '' || vPriceACRaw === undefined ? null : Number(vPriceACRaw),
+                sellingPriceNonAC: vPriceNonACRaw === '' || vPriceNonACRaw === undefined ? null : Number(vPriceNonACRaw),
                 sku: vSku,
                 portionSize: vPortion,
                 bomMode: vMode,
@@ -1126,6 +1146,8 @@ export class KitchenMenuView {
             itemCode: this.container.querySelector('#inp-editor-code').value,
             itemName: this.container.querySelector('#inp-editor-name').value,
             sellingPrice: parseFloat(this.container.querySelector('#inp-editor-price').value) || 0,
+            sellingPriceAC: this.container.querySelector('#inp-editor-price-ac').value === '' ? null : Number(this.container.querySelector('#inp-editor-price-ac').value),
+            sellingPriceNonAC: this.container.querySelector('#inp-editor-price-non-ac').value === '' ? null : Number(this.container.querySelector('#inp-editor-price-non-ac').value),
             category: this.container.querySelector('#inp-editor-category').value.toUpperCase(),
             dietaryType: this.container.querySelector('#inp-editor-dietary').value,
             portionSize: this.container.querySelector('#inp-editor-portion').value,

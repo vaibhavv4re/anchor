@@ -305,7 +305,8 @@ class SessionProjectionService {
       items: itemizedList,
       discountRecords: [],
       isIntraState: true,
-      tenantId: targetTenantId
+      tenantId: targetTenantId,
+      includeServiceCharge: false
     });
     // Preserve the exact cashier revision totals/fiscal split for emergency
     // and cashier-edited bills; recomputation is only a fallback for older snapshots.

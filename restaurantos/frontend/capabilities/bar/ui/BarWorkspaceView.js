@@ -1549,7 +1549,9 @@ export class BarWorkspaceView {
                       <tr>
                         <th style="padding:12px 16px;">VARIANT NAME</th>
                         <th style="padding:12px 16px;">SERVING SIZE (ML)</th>
-                        <th style="padding:12px 16px;">SELLING PRICE (₹)</th>
+                        <th style="padding:12px 16px;">BASE PRICE (₹)</th>
+                        <th style="padding:12px 16px;">AC PRICE (₹)</th>
+                        <th style="padding:12px 16px;">NON-AC PRICE (₹)</th>
                         <th style="padding:12px 16px; text-align:right;">OPERATIONAL ACTION</th>
                       </tr>
                     </thead>
@@ -1564,7 +1566,13 @@ export class BarWorkspaceView {
                             <input type="number" class="input-var-ml" value="${v.servingSize || 30}" style="width:90px; padding:6px 10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-size:0.88rem;">
                           </td>
                           <td style="padding:10px 16px;">
-                            <input type="number" class="input-var-price" value="${v.sellingPrice || 0}" style="width:110px; padding:6px 10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:#10b981; font-weight:800; font-size:0.92rem;">
+                            <input type="number" class="input-var-price" value="${v.sellingPrice ?? v.price ?? 0}" style="width:100px; padding:6px 10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:#10b981; font-weight:800; font-size:0.92rem;">
+                          </td>
+                          <td style="padding:10px 16px;">
+                            <input type="number" min="0" step="0.01" class="input-var-price-ac" value="${v.sellingPriceAC ?? v.selling_price_ac ?? ''}" placeholder="Use base" style="width:100px; padding:6px 10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-size:0.9rem;">
+                          </td>
+                          <td style="padding:10px 16px;">
+                            <input type="number" min="0" step="0.01" class="input-var-price-non-ac" value="${v.sellingPriceNonAC ?? v.selling_price_non_ac ?? ''}" placeholder="Use base" style="width:100px; padding:6px 10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-size:0.9rem;">
                           </td>
                           <td style="padding:10px 16px; text-align:right;">
                             <button type="button" class="btn-secondary btn-delete-variant-row" style="padding:6px 12px; font-size:0.8rem; font-weight:700; border-color:#ef4444; color:#ef4444;">
@@ -2091,7 +2099,13 @@ export class BarWorkspaceView {
               <input type="number" class="input-var-ml" value="60" style="width:90px; padding:6px 10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-size:0.88rem;">
             </td>
             <td style="padding:10px 16px;">
-              <input type="number" class="input-var-price" value="0" style="width:110px; padding:6px 10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:#10b981; font-weight:800; font-size:0.92rem;">
+              <input type="number" class="input-var-price" value="0" style="width:100px; padding:6px 10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:#10b981; font-weight:800; font-size:0.92rem;">
+            </td>
+            <td style="padding:10px 16px;">
+              <input type="number" min="0" step="0.01" class="input-var-price-ac" value="" placeholder="Use base" style="width:100px; padding:6px 10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-size:0.9rem;">
+            </td>
+            <td style="padding:10px 16px;">
+              <input type="number" min="0" step="0.01" class="input-var-price-non-ac" value="" placeholder="Use base" style="width:100px; padding:6px 10px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-size:0.9rem;">
             </td>
             <td style="padding:10px 16px; text-align:right;">
               <button type="button" class="btn-secondary btn-delete-variant-row" style="padding:6px 12px; font-size:0.8rem; font-weight:700; border-color:#ef4444; color:#ef4444;">
@@ -2131,6 +2145,10 @@ export class BarWorkspaceView {
           const vName = tr.querySelector('.input-var-name').value.trim();
           const vMl = parseFloat(tr.querySelector('.input-var-ml').value) || 30;
           const vPrice = parseFloat(tr.querySelector('.input-var-price').value) || 0;
+          const acRaw = tr.querySelector('.input-var-price-ac')?.value ?? '';
+          const nonAcRaw = tr.querySelector('.input-var-price-non-ac')?.value ?? '';
+          const sellingPriceAC = acRaw.trim() === '' ? null : Number(acRaw);
+          const sellingPriceNonAC = nonAcRaw.trim() === '' ? null : Number(nonAcRaw);
           if (vName) {
             if (firstPrice === 0 && vPrice > 0) firstPrice = vPrice;
             newVariants.push({
@@ -2139,6 +2157,8 @@ export class BarWorkspaceView {
               servingSize: vMl,
               servingUnit: 'ML',
               sellingPrice: vPrice,
+              sellingPriceAC,
+              sellingPriceNonAC,
               availabilityStatus: 'AVAILABLE',
               productionArea: 'BAR',
               recipeId: null

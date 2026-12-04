@@ -66,6 +66,8 @@ export class SupabaseDataAdapter {
         if (item.item_name !== undefined && item.item_name !== null) item.itemName = item.item_name;
         if (item.description !== undefined && item.description !== null) item.description = item.description;
         if (item.selling_price !== undefined && item.selling_price !== null) item.sellingPrice = parseFloat(item.selling_price);
+        if (item.selling_price_ac !== undefined) item.sellingPriceAC = item.selling_price_ac === null ? null : parseFloat(item.selling_price_ac);
+        if (item.selling_price_non_ac !== undefined) item.sellingPriceNonAC = item.selling_price_non_ac === null ? null : parseFloat(item.selling_price_non_ac);
         if (item.tax_profile && !item.taxProfile) item.taxProfile = item.tax_profile;
         if (item.dietary_type && !item.dietaryType) item.dietaryType = item.dietary_type;
         if (item.portion_size && !item.portionSize) item.portionSize = item.portion_size;

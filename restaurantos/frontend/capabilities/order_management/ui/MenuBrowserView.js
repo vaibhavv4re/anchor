@@ -11,8 +11,22 @@
 
 import { menuMasterModel } from '../../../../../businessos/platform/ordering/menuMasterModel.js';
 
+// Resolve optional area pricing without converting an unset value to zero.
+// Legacy product/variant prices remain the compatibility fallback.
+export function resolveAreaSellingPrice(pricingMode, item, fallbackPrice) {
+  const mode = String(pricingMode || '').toUpperCase();
+  const candidate = mode === 'AC'
+    ? item?.sellingPriceAC ?? item?.selling_price_ac
+    : mode === 'NON_AC'
+      ? item?.sellingPriceNonAC ?? item?.selling_price_non_ac
+      : null;
+  if (candidate === null || candidate === undefined || candidate === '') return Number(fallbackPrice ?? 0);
+  const amount = Number(candidate);
+  return Number.isFinite(amount) && amount >= 0 ? amount : Number(fallbackPrice ?? 0);
+}
+
 export class MenuBrowserView {
-  constructor({ onSelectItem, draftItems = [], initialState = null, onStateChange = null } = {}) {
+  constructor({ onSelectItem, draftItems = [], initialState = null, onStateChange = null, pricingMode = null } = {}) {
     this.onSelectItem = onSelectItem || (() => {});
     this.draftItems = draftItems;
     // Navigation state can be restored by the host (e.g. ActiveSessionView) so a
@@ -22,6 +36,7 @@ export class MenuBrowserView {
     // Top-level navigation domain: 'FOOD' | 'BAR'. Keeps bar categories out of
     // the way while a waiter is taking a food order (and vice-versa).
     this.domain = (initialState && initialState.domain) || 'FOOD';
+    this.pricingMode = ['AC', 'NON_AC'].includes(String(pricingMode || '').toUpperCase()) ? String(pricingMode).toUpperCase() : null;
     this.onStateChange = onStateChange || null;
     this.container = null;
     this.currentItems = [];
@@ -174,6 +189,14 @@ export class MenuBrowserView {
     this.currentItems = this.searchQuery ? 
       menuMasterModel.searchItems(this.searchQuery, this.domain) : 
       menuMasterModel.getItemsByCategory(this.activeCategoryId, this.domain);
+    this.currentItems = this.currentItems.map(item => {
+      const price = resolveAreaSellingPrice(this.pricingMode, item, item.price);
+      const variants = (item.variants || []).map(variant => ({
+        ...variant,
+        price: resolveAreaSellingPrice(this.pricingMode, variant, variant.price)
+      }));
+      return { ...item, price, sellingPrice: price, variants };
+    });
 
     if (!this.currentItems || !this.currentItems.length) {
       return `
@@ -369,7 +392,7 @@ export class MenuBrowserView {
       }
 
       if (this.onSelectItem) {
-        this.onSelectItem(item);
+        this.onSelectItem({ ...item, pricingMode: this.pricingMode });
       }
     };
 
@@ -396,7 +419,8 @@ export class MenuBrowserView {
           name: `${baseItem.name} (${variantName})`,
           baseName: baseItem.name,
           price: variantPrice,
-          sellingPrice: variantPrice
+          sellingPrice: variantPrice,
+          pricingMode: this.pricingMode
         };
 
         const cardEl = vBtn.closest('.pos-item-card');
