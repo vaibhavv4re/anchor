@@ -27,7 +27,8 @@ class DiningAreaModel {
       color: a.color || (idx % 2 === 0 ? '#10b981' : '#3b82f6'),
       displayOrder: a.displayOrder || idx + 1,
       isActive: a.status ? (a.status === 'OPEN' || a.status === 'ACTIVE') : true,
-      tenantId: a.tenantId || a.tenant_id
+      tenantId: a.tenantId || a.tenant_id,
+      pricingMode: a.pricingMode || a.pricing_mode || a.data?.pricingMode || a.data?.pricing_mode || null
     })).filter(area => area.isActive);
   }
 
