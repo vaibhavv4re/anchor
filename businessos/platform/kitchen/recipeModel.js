@@ -11,6 +11,7 @@
  */
 
 import { offlineStore } from '../offline_store/offlineStore.js';
+import { menuReviewStore } from './menuReviewStore.js';
 import { kitchenMenuModel } from './kitchenMenuModel.js';
 import { inventoryItemModel } from '../inventory/inventoryItemModel.js';
 
@@ -33,6 +34,7 @@ class RecipeModel {
    * @param {Object} recipe
    */
   _syncToCloud(op, recipe) {
+    if (menuReviewStore.isActive(recipe.tenantId || null)) return;
     const dg = this._getDataGateway();
     if (!dg) return;
 
@@ -111,7 +113,7 @@ class RecipeModel {
    * @returns {Object|null}
    */
   getById(id) {
-    const list = offlineStore.getCollection('recipes') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('recipes') : offlineStore.getCollection('recipes')) || [];
     return list.find(r => r.id === id) || null;
   }
 
@@ -122,7 +124,7 @@ class RecipeModel {
    * @returns {Object|null}
    */
   getActiveRecipeForMenuItem(menuItemId, variantId = null) {
-    const list = offlineStore.getCollection('recipes') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('recipes') : offlineStore.getCollection('recipes')) || [];
     const approved = list.filter(r => {
       if (r.menuItemId !== menuItemId || (r.status !== 'APPROVED' && r.status !== 'PUBLISHED')) return false;
       if (variantId) return r.variantId === variantId;
@@ -146,7 +148,7 @@ class RecipeModel {
    * @returns {Array<Object>}
    */
   getRevisionsForMenuItem(menuItemId, variantId = null) {
-    const list = offlineStore.getCollection('recipes') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('recipes') : offlineStore.getCollection('recipes')) || [];
     return list.filter(r => {
       if (r.menuItemId !== menuItemId) return false;
       if (variantId) return r.variantId === variantId;
@@ -160,7 +162,7 @@ class RecipeModel {
    * @returns {Object}
    */
   createRecipe(data) {
-    const list = offlineStore.getCollection('recipes') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('recipes') : offlineStore.getCollection('recipes')) || [];
     const now = new Date().toISOString();
     const recipeId = data.id || `rcp-${Math.random().toString(36).substring(2, 9)}`;
     const recipeCode = data.recipeCode || `RCP-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -196,7 +198,7 @@ class RecipeModel {
     };
 
     list.push(newRecipe);
-    offlineStore.setCollection('recipes', list);
+    if (menuReviewStore.isActive()) menuReviewStore.setCollection('recipes', list); else offlineStore.setCollection('recipes', list);
     this._syncToCloud('create', newRecipe);
     return newRecipe;
   }
@@ -209,7 +211,7 @@ class RecipeModel {
    * @returns {Object}
    */
   updateRecipe(id, updates) {
-    const list = offlineStore.getCollection('recipes') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('recipes') : offlineStore.getCollection('recipes')) || [];
     const idx = list.findIndex(r => r.id === id);
     if (idx === -1) throw new Error(`Recipe ${id} not found.`);
 
@@ -231,7 +233,7 @@ class RecipeModel {
     updated.ingredients = costAnalysis.lines;
 
     list[idx] = updated;
-    offlineStore.setCollection('recipes', list);
+    if (menuReviewStore.isActive()) menuReviewStore.setCollection('recipes', list); else offlineStore.setCollection('recipes', list);
     this._syncToCloud('update', updated);
     return updated;
   }
@@ -355,7 +357,7 @@ class RecipeModel {
    * @returns {Object}
    */
   submitRecipe(recipeId) {
-    const list = offlineStore.getCollection('recipes') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('recipes') : offlineStore.getCollection('recipes')) || [];
     const recipe = list.find(r => r.id === recipeId);
     if (!recipe) throw new Error(`Recipe ${recipeId} not found.`);
     if (recipe.status === 'APPROVED' || recipe.status === 'PUBLISHED') {
@@ -366,7 +368,7 @@ class RecipeModel {
 
     recipe.status = 'SUBMITTED';
     recipe.updatedAt = new Date().toISOString();
-    offlineStore.setCollection('recipes', list);
+    if (menuReviewStore.isActive()) menuReviewStore.setCollection('recipes', list); else offlineStore.setCollection('recipes', list);
     this._syncToCloud('update', recipe);
     return recipe;
   }
@@ -383,11 +385,11 @@ class RecipeModel {
     recipe.approvedBy = approvedBy;
     recipe.publishedAt = new Date().toISOString();
     
-    const list = offlineStore.getCollection('recipes') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('recipes') : offlineStore.getCollection('recipes')) || [];
     const idx = list.findIndex(r => r.id === recipeId);
     if (idx !== -1) {
       list[idx] = recipe;
-      offlineStore.setCollection('recipes', list);
+      if (menuReviewStore.isActive()) menuReviewStore.setCollection('recipes', list); else offlineStore.setCollection('recipes', list);
     }
     this._syncToCloud('update', recipe);
     return recipe;
@@ -427,7 +429,7 @@ class RecipeModel {
    * @returns {Object}
    */
   approveRecipe(recipeId, options = {}) {
-    const list = offlineStore.getCollection('recipes') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('recipes') : offlineStore.getCollection('recipes')) || [];
     const recipe = list.find(r => r.id === recipeId);
     if (!recipe) throw new Error(`Recipe ${recipeId} not found.`);
 
@@ -469,18 +471,18 @@ class RecipeModel {
       });
 
       // Update menu item recipe pointer (PD-024)
-      const menuList = offlineStore.getCollection('kitchen_menu_items') || [];
+      const menuList = (menuReviewStore.isActive() ? menuReviewStore.getCollection('kitchen_menu_items') : offlineStore.getCollection('kitchen_menu_items')) || [];
       const menuItem = menuList.find(m => m.id === recipe.menuItemId || m.itemCode === recipe.menuItemCode);
       if (menuItem) {
         menuItem.recipeId = recipe.id;
         menuItem.updatedAt = now;
-        offlineStore.setCollection('kitchen_menu_items', menuList);
+        if (menuReviewStore.isActive()) menuReviewStore.setCollection('kitchen_menu_items', menuList); else offlineStore.setCollection('kitchen_menu_items', menuList);
         // Sync the updated menu item pointer to Supabase
-        kitchenMenuModel._syncToCloud('update', menuItem);
+        if (!menuReviewStore.isActive(recipe.tenantId || null)) kitchenMenuModel._syncToCloud('update', menuItem);
       }
     }
 
-    offlineStore.setCollection('recipes', list);
+    if (menuReviewStore.isActive()) menuReviewStore.setCollection('recipes', list); else offlineStore.setCollection('recipes', list);
     if (!options.skipCloudSync) {
       this._syncToCloud('update', recipe);
     }
