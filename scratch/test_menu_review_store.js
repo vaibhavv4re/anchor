@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { offlineStore } from '../businessos/platform/offline_store/offlineStore.js';
+import { menuReviewStore } from '../businessos/platform/kitchen/menuReviewStore.js';
+
+const tenantId = 'tenant-menu-review-test';
+const baselineItems = [{ id: 'menu-old', itemCode: 'MENU-OLD', itemName: 'Old Dish', tenantId }];
+const baselineRecipes = [{ id: 'recipe-old', recipeName: 'Old Recipe', ingredients: [], tenantId }];
+offlineStore.setCollection('kitchen_menu_items', baselineItems);
+offlineStore.setCollection('recipes', baselineRecipes);
+offlineStore.setCollection('menu_categories', []);
+
+menuReviewStore.begin({
+  tenantId,
+  menuItems: baselineItems,
+  categories: [],
+  recipes: baselineRecipes
+});
+
+const draftItems = [...baselineItems, {
+  id: 'menu-new', itemCode: 'MENU-NEW', itemName: 'New Dish', tenantId
+}];
+menuReviewStore.setCollection('kitchen_menu_items', draftItems, tenantId);
+assert.equal(offlineStore.getCollection('kitchen_menu_items').length, 1,
+  'staging must not mutate the live local menu collection');
+assert.equal(menuReviewStore.getCollection('kitchen_menu_items', tenantId).length, 2,
+  'review reads must return staged records');
+
+const operations = menuReviewStore.buildOperations();
+assert.equal(operations.filter(o => o.collection === 'kitchen_menu_items').length, 2);
+assert.equal(operations.find(o => o.key === 'MENU-NEW').op, 'CREATE');
+assert.equal(operations.find(o => o.key === 'MENU-OLD').op, 'UPDATE');
+
+const cloud = new Map();
+let firstCreate = true;
+globalThis.window = {
+  __APP__: {
+    platform: {
+      dataGateway: {
+        isOnline: true,
+        cloudAdapter: {
+          async getById(collection, id) {
+            return cloud.get(collection + ':' + id) || null;
+          },
+          async create(collection, record) {
+            cloud.set(collection + ':' + (record.itemCode || record.id || record.categoryCode), structuredClone(record));
+            if (collection === 'kitchen_menu_items' && record.itemCode === 'MENU-NEW' && firstCreate) {
+              firstCreate = false;
+              throw new Error('simulated timeout after server commit');
+            }
+            return record;
+          },
+          async update(collection, id, record) {
+            cloud.set(collection + ':' + id, structuredClone(record));
+            return record;
+          }
+        }
+      }
+    }
+  }
+};
+
+// Pre-existing cloud record for the old item means it must be updated, not duplicated.
+cloud.set('kitchen_menu_items:MENU-OLD', { ...baselineItems[0], sellingPrice: 100 });
+const result = await menuReviewStore.syncApproved();
+assert.equal(result.success, true, 'ambiguous create should be verified and recovered');
+assert.equal(result.counts.failed, 0);
+assert.equal(cloud.size, 2, 'retry recovery must not create a duplicate menu row');
+assert.equal(result.manifest.operations.every(o => o.status === 'SYNCED'), true);
+
+menuReviewStore.finish();
+assert.equal(offlineStore.getCollection('kitchen_menu_items').length, 2,
+  'successful sync promotes the reviewed snapshot to the normal local cache');
+assert.equal(menuReviewStore.isActive(tenantId), false);
+
+console.log('PASS: local isolation, deterministic operations, timeout-after-commit recovery, and promotion');
