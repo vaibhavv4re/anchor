@@ -126,7 +126,6 @@ export const menuReviewStore = {
         });
       });
     };
-    addCollection('menu_categories', x => x.categoryCode || x.category_code || x.code);
     addCollection('kitchen_menu_items', x => x.itemCode || x.item_code || x.id);
     addCollection('recipes', x => x.id);
     return operations;
