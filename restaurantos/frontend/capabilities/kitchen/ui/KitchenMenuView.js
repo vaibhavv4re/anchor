@@ -753,10 +753,19 @@ export class KitchenMenuView {
     const isEdit = Boolean(item);
     const hasVariants = item ? Boolean(item.hasVariants || (Array.isArray(item.variants) && item.variants.length > 0)) : false;
     
-    const initialVariants = (item && Array.isArray(item.variants) && item.variants.length > 0) ? item.variants : [
-      { variantId: `var-${Date.now()}-1`, variantName: 'Half', price: (item ? item.sellingPrice : 250), sku: `${item ? item.itemCode : 'MENU-101'}-HALF`, portionSize: '1/2 Portion', bomMode: 'INDEPENDENT', scalingFactor: 1.0, is86: false },
-      { variantId: `var-${Date.now()}-2`, variantName: 'Full', price: (item ? Math.round((item.sellingPrice || 300) * 1.6) : 450), sku: `${item ? item.itemCode : 'MENU-101'}-FULL`, portionSize: 'Full Portion', bomMode: 'DERIVED', scalingFactor: 1.65, is86: false }
-    ];
+    const initialVariants = (item && Array.isArray(item.variants) && item.variants.length > 0)
+      ? item.variants.map(v => ({
+          ...v,
+          variantId: v.variantId || v.id || v.variantCode || `var-${item.id}-${v.servingSize || v.name || 'variant'}`,
+          variantName: v.variantName || v.name || (v.servingSize ? `${v.servingSize} ${v.servingUnit || 'ml'}` : 'Standard'),
+          price: v.price ?? v.sellingPrice ?? item.sellingPrice ?? 0,
+          sku: v.sku || v.variantCode || v.linkedInventorySku || '',
+          portionSize: v.portionSize || v.portion_size || (v.servingSize ? `${v.servingSize} ${v.servingUnit || 'ml'}` : '')
+        }))
+      : [
+          { variantId: `var-${Date.now()}-1`, variantName: 'Half', price: (item ? item.sellingPrice : 250), sku: `${item ? item.itemCode : 'MENU-101'}-HALF`, portionSize: '1/2 Portion', bomMode: 'INDEPENDENT', scalingFactor: 1.0, is86: false },
+          { variantId: `var-${Date.now()}-2`, variantName: 'Full', price: (item ? Math.round((item.sellingPrice || 300) * 1.6) : 450), sku: `${item ? item.itemCode : 'MENU-101'}-FULL`, portionSize: 'Full Portion', bomMode: 'DERIVED', scalingFactor: 1.65, is86: false }
+        ];
 
     return `
       <div class="animate-fade-in" style="display:flex; flex-direction:column; gap:var(--space-lg);">

@@ -11,6 +11,20 @@
 
 import { menuMasterModel } from '../../../../../businessos/platform/ordering/menuMasterModel.js';
 
+// Resolve optional area pricing without converting an unset value to zero.
+// Legacy product/variant prices remain the compatibility fallback.
+export function resolveAreaSellingPrice(pricingMode, item, fallbackPrice) {
+  const mode = String(pricingMode || '').toUpperCase();
+  const candidate = mode === 'AC'
+    ? item?.sellingPriceAC ?? item?.selling_price_ac
+    : mode === 'NON_AC'
+      ? item?.sellingPriceNonAC ?? item?.selling_price_non_ac
+      : null;
+  if (candidate === null || candidate === undefined || candidate === '') return Number(fallbackPrice ?? 0);
+  const amount = Number(candidate);
+  return Number.isFinite(amount) && amount >= 0 ? amount : Number(fallbackPrice ?? 0);
+}
+
 export class MenuBrowserView {
   constructor({ onSelectItem, draftItems = [], initialState = null, onStateChange = null, pricingMode = null } = {}) {
     this.onSelectItem = onSelectItem || (() => {});
@@ -176,13 +190,11 @@ export class MenuBrowserView {
       menuMasterModel.searchItems(this.searchQuery, this.domain) : 
       menuMasterModel.getItemsByCategory(this.activeCategoryId, this.domain);
     this.currentItems = this.currentItems.map(item => {
-      const areaPrice = this.pricingMode === 'AC' ? item.sellingPriceAC : (this.pricingMode === 'NON_AC' ? item.sellingPriceNonAC : null);
-      const price = areaPrice !== null && areaPrice !== undefined && Number.isFinite(Number(areaPrice)) ? Number(areaPrice) : item.price;
-      const variants = (item.variants || []).map(variant => {
-        const variantAreaPrice = this.pricingMode === 'AC' ? variant.sellingPriceAC : (this.pricingMode === 'NON_AC' ? variant.sellingPriceNonAC : null);
-        const variantPrice = variantAreaPrice !== null && variantAreaPrice !== undefined && Number.isFinite(Number(variantAreaPrice)) ? Number(variantAreaPrice) : variant.price;
-        return { ...variant, price: variantPrice };
-      });
+      const price = resolveAreaSellingPrice(this.pricingMode, item, item.price);
+      const variants = (item.variants || []).map(variant => ({
+        ...variant,
+        price: resolveAreaSellingPrice(this.pricingMode, variant, variant.price)
+      }));
       return { ...item, price, sellingPrice: price, variants };
     });
 

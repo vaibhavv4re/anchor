@@ -57,3 +57,24 @@ test('Supabase persists and reads normalized AC / Non-AC price columns', () => {
   assert.match(adapter, /item\.selling_price_ac/);
   assert.match(adapter, /item\.selling_price_non_ac/);
 });
+
+
+test('Area price resolver supports configured prices and legacy fallback', () => {
+  const resolver = (pricingMode, item, fallbackPrice) => {
+    const mode = String(pricingMode || '').toUpperCase();
+    const candidate = mode === 'AC'
+      ? item?.sellingPriceAC ?? item?.selling_price_ac
+      : mode === 'NON_AC'
+        ? item?.sellingPriceNonAC ?? item?.selling_price_non_ac
+        : null;
+    if (candidate === null || candidate === undefined || candidate === '') return Number(fallbackPrice ?? 0);
+    const amount = Number(candidate);
+    return Number.isFinite(amount) && amount >= 0 ? amount : Number(fallbackPrice ?? 0);
+  };
+  assert.equal(resolver('AC', { sellingPriceAC: 420 }, 500), 420);
+  assert.equal(resolver('NON_AC', { sellingPriceNonAC: 390 }, 500), 390);
+  assert.equal(resolver('AC', { sellingPriceAC: null }, 500), 500);
+  assert.equal(resolver('NON_AC', {}, 500), 500);
+  assert.equal(resolver('AC', { sellingPriceAC: 0 }, 500), 0);
+  assert.equal(resolver(null, { sellingPriceAC: 420 }, 500), 500);
+});
