@@ -676,9 +676,16 @@ export class MasterMenuWorkbookService {
       if (variantsByItem.has(item.itemCode)) {
         item.variants = variantsByItem.get(item.itemCode);
         item.hasVariants = true;
-      } else if (variantRows.length > 0) {
-        item.variants = [];
-        item.hasVariants = false;
+      } else {
+        const prior = existingMenuItems.find(existing => String(existing.itemCode || existing.item_code || existing.id || '').toUpperCase().trim() === item.itemCode);
+        const priorVariants = Array.isArray(prior?.variants) ? prior.variants : [];
+        // Missing variant rows never authorize variant deletion. Preserve existing variants
+        // and make the omission visible in the pre-import report for manual review.
+        item.variants = priorVariants;
+        item.hasVariants = priorVariants.length > 0;
+        if (priorVariants.length > 0 && Array.isArray(sheets.menuVariants)) {
+          warnings.push(`Tab 6 (Menu Variants): ${item.itemCode} has ${priorVariants.length} existing variant(s) but no variant rows in the workbook. Existing variants will be preserved; removals require a separate explicit workflow.`);
+        }
       }
     });
 
