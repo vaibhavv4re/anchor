@@ -123,6 +123,7 @@ export const menuReviewStore = {
         const key = String(keyOf(record) || '');
         if (!key) throw new Error(`Cannot sync ${collection}: a record has no stable identity.`);
         const prior = beforeMap.get(key);
+        if (prior && JSON.stringify(prior) === JSON.stringify(record)) return;
         const op = prior ? 'UPDATE' : 'CREATE';
         const identity = collection === 'kitchen_menu_items'
           ? (record.itemCode || record.item_code || record.id)
