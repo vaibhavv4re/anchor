@@ -22,6 +22,7 @@ import { inventoryItemModel } from '../../../../../businessos/platform/inventory
 import { inventoryProjectionService } from '../../../../../businessos/platform/inventory/inventoryProjectionService.js';
 import { BarMenuImporter, ANCHOR_HARBOUR_64_MENU_ITEMS } from '../../../../../businessos/platform/kitchen/barMenuImporter.js';
 import { masterMenuWorkbookService } from '../../../../../businessos/platform/kitchen/masterMenuWorkbookService.js';
+import { menuReviewStore } from '../../../../../businessos/platform/kitchen/menuReviewStore.js';
 import { barConsumptionModel } from '../../../../../businessos/platform/kitchen/barConsumptionModel.js';
 import { resolveBarConsumption } from '../../../../../businessos/platform/bar/barConsumptionMapping.js';
 import { modifierGroupModel } from '../../../../../businessos/platform/kitchen/modifierGroupModel.js';
@@ -217,7 +218,7 @@ export class BarWorkspaceView {
     const recipes = this.getBarRecipes();
     const inventoryItems = this.getBarInventoryItems();
     const batches = productionBatchModel.getAllBatches ? productionBatchModel.getAllBatches() : [];
-    const barBatches = batches.filter(b => b.station === 'Bar Station' || (b.recipeName && b.recipeName.toLowerCase().includes('bar')));
+    const barBatches = batches.filter(b => b.station === 'Bar Station' || (b.recipeName && b.recipeName.toLowerCase().includes('bar')));\n    const menuReviewActive = menuReviewStore.isActive(user.tenantId || null);
 
     this.container.innerHTML = `
       <!-- TOP NAVIGATION BAR -->
@@ -242,7 +243,7 @@ export class BarWorkspaceView {
         </div>
       </header>
 
-      <!-- CANONICAL 7-TAB LEFT NAVIGATION STRIP -->
+      ${menuReviewActive ? `<div style="padding:10px 24px; background:rgba(245,158,11,0.10); border-bottom:1px solid var(--status-warning); font-size:0.85rem; font-weight:700;">🧪 MENU REVIEW MODE ACTIVE — Bar menu and recipe edits are being saved locally only. Use Kitchen → Menu Management → Review banner to sync or discard.</div>` : ''}\n\n      <!-- CANONICAL 7-TAB LEFT NAVIGATION STRIP -->
       <nav style="display:flex; gap:4px; padding:8px 24px 0; background:var(--bg-surface-1); border-bottom:1px solid var(--border-subtle); flex-shrink:0; overflow-x:auto;">
         <button class="tab-btn ${this.activeTab === 'today' ? 'active' : ''}" data-tab="today" style="padding:10px 16px; font-size:0.85rem; font-weight:800; border:none; border-bottom:3px solid ${this.activeTab === 'today' ? '#ec4899' : 'transparent'}; background:transparent; color:${this.activeTab === 'today' ? '#ec4899' : 'var(--text-muted)'}; cursor:pointer;">📊 Bar Today</button>
         <button class="tab-btn ${this.activeTab === 'menu' ? 'active' : ''}" data-tab="menu" style="padding:10px 16px; font-size:0.85rem; font-weight:800; border:none; border-bottom:3px solid ${this.activeTab === 'menu' ? '#ec4899' : 'transparent'}; background:transparent; color:${this.activeTab === 'menu' ? '#ec4899' : 'var(--text-muted)'}; cursor:pointer;">🍹 Menu &amp; 86 Control (${drinkItems.length})</button>
