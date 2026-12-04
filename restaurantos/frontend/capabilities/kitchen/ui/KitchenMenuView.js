@@ -997,6 +997,38 @@ export class KitchenMenuView {
 
   // Bind Full-Page Dish Editor Form Events
   bindEvents(tenantId) {
+    // Menu Review cloud writes are manager-triggered and resumable.
+    const syncReviewBtn = this.container.querySelector('#btn-menu-review-sync');
+    const retryReviewBtn = this.container.querySelector('#btn-menu-review-retry');
+    const discardReviewBtn = this.container.querySelector('#btn-menu-review-discard');
+    const runReviewSync = async (retry = false) => {
+      const btn = retry ? retryReviewBtn : syncReviewBtn;
+      if (!btn) return;
+      if (!confirm('This is the only action that writes the reviewed menu and recipes to Supabase. Continue?')) return;
+      btn.disabled = true;
+      btn.textContent = '⏳ Syncing…';
+      try {
+        const result = retry ? await menuReviewStore.retryFailed() : await menuReviewStore.syncApproved();
+        const counts = result.counts || {};
+        if (result.success) {
+          alert(`Sync completed: ${counts.synced || 0} records verified in Supabase. The reviewed snapshot is now active.`);
+          menuReviewStore.finish();
+        } else {
+          alert(`Sync incomplete: ${counts.synced || 0} synced, ${counts.failed || 0} failed, ${counts.pending || 0} pending. Retry is safe; successful items will be skipped.`);
+        }
+      } catch (error) {
+        alert(`Sync did not complete: ${error.message}. Your local review and retry manifest have been retained.`);
+      }
+      this.updateContent();
+    };
+    syncReviewBtn?.addEventListener('click', () => runReviewSync(false));
+    retryReviewBtn?.addEventListener('click', () => runReviewSync(true));
+    discardReviewBtn?.addEventListener('click', () => {
+      if (!confirm('Discard the local review and restore the original live menu view? No Supabase data will be changed.')) return;
+      menuReviewStore.discard();
+      this.updateContent();
+    });
+
     // Delegate catch-price saves from the persistent view container.
     // The tab body is replaced during renders, so transient button listeners are unsafe.
     if (this._catchPricingListenerContainer !== this.container) {
