@@ -45,8 +45,8 @@ test('Waiter session resolves pricing mode through table and dining area', () =>
 });
 
 test('POS resolves area-specific item and variant prices with legacy fallback', () => {
-  assert.match(menuBrowser, /this\.pricingMode === 'AC'/);
-  assert.match(menuBrowser, /this\.pricingMode === 'NON_AC'/);
+  assert.match(menuBrowser, /resolveAreaSellingPrice\(this\.pricingMode, item, item\.price\)/);
+  assert.match(menuBrowser, /resolveAreaSellingPrice\(this\.pricingMode, variant, variant\.price\)/);
   assert.match(menuBrowser, /return \{ \.\.\.item, price, sellingPrice: price, variants \}/);
   assert.match(menuBrowser, /pricingMode: this\.pricingMode/);
 });
