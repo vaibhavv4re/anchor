@@ -324,7 +324,7 @@ export class WaiterWorkspaceView {
     }
 
     if (this.activeSubView === 'floor') {
-      const floorView = new FloorViewerView();
+      const floorView = new FloorViewerView({ sortOutdoorSeries: true });
       mount.appendChild(floorView.render());
     } else if (this.activeSubView === 'service') {
       this.renderServiceQueueView(mount, waiterName, waiterId, tenantId, session);
