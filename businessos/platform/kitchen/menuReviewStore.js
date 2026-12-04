@@ -32,6 +32,9 @@ export const menuReviewStore = {
 
   begin({ tenantId, menuItems, categories, recipes, source = 'MASTER_WORKBOOK' }) {
     const existing = read(SESSION_KEY);
+    if (existing?.active && read(MANIFEST_KEY)?.sessionId === existing.id) {
+      throw new Error('A sync attempt has already started. Retry or discard this review before making further edits.');
+    }
     if (existing?.active && existing.tenantId !== tenantId) {
       throw new Error('A Menu Review session is already active for another tenant. Finish or discard it first.');
     }
@@ -68,6 +71,9 @@ export const menuReviewStore = {
     const s = read(SESSION_KEY);
     if (!s?.active || (tenantId && s.tenantId && tenantId !== s.tenantId)) {
       throw new Error('Menu Review is not active for this tenant.');
+    }
+    if (read(MANIFEST_KEY)?.sessionId === s.id) {
+      throw new Error('Menu Review is locked after sync starts. Retry the sync, or discard and re-import to change the draft.');
     }
     s.draft = { ...(s.draft || {}), [collection]: clone(data) };
     s.updatedAt = new Date().toISOString();
@@ -144,7 +150,7 @@ export const menuReviewStore = {
     const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
     const cloud = dg?.cloudAdapter;
     if (!dg || !cloud) throw new Error('Cloud connection is not initialized. Your review remains safely local.');
-    if (dg.isOnline === false) throw new Error('You appear to be offline. Reconnect before syncing; your review remains local.');
+    if (dg.isOnline !== true) throw new Error('Cloud connectivity is not confirmed. Reconnect and wait for Anchor to show online before syncing; your review remains local.');
 
     let manifest = read(MANIFEST_KEY);
     if (!manifest || manifest.sessionId !== s.id) {
@@ -158,6 +164,15 @@ export const menuReviewStore = {
       };
       write(MANIFEST_KEY, manifest);
     }
+
+    const lookupExisting = async (operation, tenantId) => {
+      if (typeof cloud.getCollection !== 'function') throw new Error('Cloud adapter cannot verify existing records safely. Sync has been stopped to prevent duplicates.');
+      const response = await cloud.getCollection(operation.collection, tenantId);
+      if (response?.success === false || response?.error) throw new Error(response.error || 'Unable to verify cloud records safely.');
+      const rows = Array.isArray(response) ? response : (Array.isArray(response?.data) ? response.data : null);
+      if (!rows) throw new Error('Cloud lookup returned an unverifiable response. No create was attempted.');
+      return rows.find(row => row.id === operation.key || row.itemCode === operation.key || row.item_code === operation.key) || null;
+    };
 
     const report = () => {
       const counts = { total: manifest.operations.length, synced: 0, failed: 0, pending: 0, verifying: 0 };
@@ -182,10 +197,7 @@ export const menuReviewStore = {
         const tenantId = s.tenantId;
         // Always inspect first. This handles a previous timeout after the server
         // committed but before the browser received its acknowledgement.
-        let existing = null;
-        if (typeof cloud.getById === 'function') {
-          existing = await cloud.getById(operation.collection, operation.key, tenantId);
-        }
+        const existing = await lookupExisting(operation, tenantId);
         if (existing) {
           await cloud.update(operation.collection, operation.key, { ...operation.record, tenantId });
         } else {
@@ -194,19 +206,15 @@ export const menuReviewStore = {
           } catch (createError) {
             // A duplicate-key response can mean the prior timed-out attempt
             // actually committed. Verify and update that exact stable identity.
-            const afterCreateError = typeof cloud.getById === 'function'
-              ? await cloud.getById(operation.collection, operation.key, tenantId)
-              : null;
+            const afterCreateError = await lookupExisting(operation, tenantId);
             if (!afterCreateError) throw createError;
             await cloud.update(operation.collection, operation.key, { ...operation.record, tenantId });
           }
         }
         // Acknowledgement is not enough for ambiguous CREATE outcomes: verify the
         // canonical row exists before marking the manifest operation complete.
-        if (typeof cloud.getById === 'function') {
-          const verified = await cloud.getById(operation.collection, operation.key, tenantId);
-          if (!verified) throw new Error('Write returned without a verifiable cloud record.');
-        }
+        const verified = await lookupExisting(operation, tenantId);
+        if (!verified) throw new Error('Write returned without a verifiable cloud record.');
         operation.status = 'SYNCED';
         operation.error = null;
         operation.syncedAt = new Date().toISOString();
