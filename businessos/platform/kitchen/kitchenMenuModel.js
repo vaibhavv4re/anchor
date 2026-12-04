@@ -10,6 +10,7 @@
  */
 
 import { offlineStore } from '../offline_store/offlineStore.js';
+import { menuReviewStore } from './menuReviewStore.js';
 import { ACTUAL_ANCHOR_MENU } from '../../../restaurantos/frontend/capabilities/kitchen/data/actualMenuData.js';
 
 export const BAR_CATEGORIES = new Set([
@@ -60,6 +61,7 @@ class KitchenMenuModel {
    * @param {Object} record
    */
   _syncToCloud(op, record) {
+    if (menuReviewStore.isActive(record.tenantId || null)) return;
     const dg = this._getDataGateway();
     if (!dg) return;
     // kitchen_menu_items is addressed by its canonical item_code in Supabase,
@@ -79,7 +81,7 @@ class KitchenMenuModel {
    */
   getAll(tenantId = null, filters = {}) {
     this.deduplicateMenuItems();
-    const rawList = offlineStore.getCollection('kitchen_menu_items', tenantId) || [];
+    const rawList = (menuReviewStore.isActive(tenantId) ? menuReviewStore.getCollection('kitchen_menu_items', tenantId) : offlineStore.getCollection('kitchen_menu_items', tenantId)) || [];
     const showArchived = filters.showArchived || false;
 
     return rawList.filter(item => {
@@ -221,7 +223,7 @@ class KitchenMenuModel {
    * @returns {Object|null}
    */
   getById(id) {
-    const list = offlineStore.getCollection('kitchen_menu_items') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('kitchen_menu_items') : offlineStore.getCollection('kitchen_menu_items')) || [];
     return list.find(i => i.id === id) || null;
   }
 
@@ -231,7 +233,7 @@ class KitchenMenuModel {
    * @returns {number} Number of duplicate records removed
    */
   deduplicateMenuItems() {
-    const list = offlineStore.getCollection('kitchen_menu_items') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('kitchen_menu_items') : offlineStore.getCollection('kitchen_menu_items')) || [];
     if (!list || list.length <= 1) return 0;
 
     // Fast check: only proceed if duplicates actually exist
@@ -288,7 +290,7 @@ class KitchenMenuModel {
     });
 
     if (removedCount > 0) {
-      offlineStore.setCollection('kitchen_menu_items', uniqueList);
+      if (menuReviewStore.isActive()) menuReviewStore.setCollection('kitchen_menu_items', uniqueList); else offlineStore.setCollection('kitchen_menu_items', uniqueList);
       // NOTE: Do NOT publish 'data:changed' here! deduplicateMenuItems() is called
       // by getAll() on every read. Publishing here triggers infinite re-render loops.
     }
@@ -301,7 +303,7 @@ class KitchenMenuModel {
    * @returns {Object}
    */
   saveItem(itemData, options = {}) {
-    const list = offlineStore.getCollection('kitchen_menu_items') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('kitchen_menu_items') : offlineStore.getCollection('kitchen_menu_items')) || [];
     const now = new Date().toISOString();
 
     let existingIndex = -1;
@@ -374,7 +376,7 @@ class KitchenMenuModel {
       if (options.sync !== false) this._syncToCloud('create', cleanedItem);
     }
 
-    offlineStore.setCollection('kitchen_menu_items', list);
+    if (menuReviewStore.isActive()) menuReviewStore.setCollection('kitchen_menu_items', list); else offlineStore.setCollection('kitchen_menu_items', list);
     if (typeof platformEventBus !== 'undefined') {
       platformEventBus.publish('data:changed', { collection: 'kitchen_menu_items', item: cleanedItem });
     }
@@ -385,12 +387,12 @@ class KitchenMenuModel {
    * Update item availability status (e.g. AVAILABLE / UNAVAILABLE)
    */
   updateItemStatus(id, newStatus) {
-    const list = offlineStore.getCollection('kitchen_menu_items') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('kitchen_menu_items') : offlineStore.getCollection('kitchen_menu_items')) || [];
     const item = list.find(i => i.id === id || i.itemCode === id);
     if (item) {
       item.availabilityStatus = newStatus;
       item.updatedAt = new Date().toISOString();
-      offlineStore.setCollection('kitchen_menu_items', list);
+      if (menuReviewStore.isActive()) menuReviewStore.setCollection('kitchen_menu_items', list); else offlineStore.setCollection('kitchen_menu_items', list);
       if (typeof platformEventBus !== 'undefined') {
         platformEventBus.publish('data:changed', { collection: 'kitchen_menu_items', item });
       }
@@ -410,7 +412,7 @@ class KitchenMenuModel {
    * @returns {Object|null}
    */
   updateVariantAvailability(itemId, variantId, newStatus, performedBy = 'Bartender', reason = 'OUT_OF_STOCK') {
-    const list = offlineStore.getCollection('kitchen_menu_items') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('kitchen_menu_items') : offlineStore.getCollection('kitchen_menu_items')) || [];
     const item = list.find(i => i.id === itemId || i.itemCode === itemId);
     if (!item) return null;
 
@@ -433,7 +435,7 @@ class KitchenMenuModel {
     item.availabilityStatus = hasAvailable ? 'AVAILABLE' : 'UNAVAILABLE_86';
     item.updatedAt = new Date().toISOString();
 
-    offlineStore.setCollection('kitchen_menu_items', list);
+    if (menuReviewStore.isActive()) menuReviewStore.setCollection('kitchen_menu_items', list); else offlineStore.setCollection('kitchen_menu_items', list);
     this._syncToCloud('update', item);
 
     if (typeof platformEventBus !== 'undefined') {
@@ -458,13 +460,13 @@ class KitchenMenuModel {
    * @returns {Object|null}
    */
   toggleAvailability(id, newStatus) {
-    const list = offlineStore.getCollection('kitchen_menu_items') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('kitchen_menu_items') : offlineStore.getCollection('kitchen_menu_items')) || [];
     const item = list.find(i => i.id === id);
     if (!item) return null;
 
     item.availabilityStatus = newStatus;
     item.updatedAt = new Date().toISOString();
-    offlineStore.setCollection('kitchen_menu_items', list);
+    if (menuReviewStore.isActive()) menuReviewStore.setCollection('kitchen_menu_items', list); else offlineStore.setCollection('kitchen_menu_items', list);
     this._syncToCloud('update', item);
     return item;
   }
@@ -475,13 +477,13 @@ class KitchenMenuModel {
    * @returns {Object|null}
    */
   archiveItem(id) {
-    const list = offlineStore.getCollection('kitchen_menu_items') || [];
+    const list = (menuReviewStore.isActive() ? menuReviewStore.getCollection('kitchen_menu_items') : offlineStore.getCollection('kitchen_menu_items')) || [];
     const item = list.find(i => i.id === id);
     if (!item) return null;
 
     item.lifecycleStatus = 'ARCHIVED';
     item.updatedAt = new Date().toISOString();
-    offlineStore.setCollection('kitchen_menu_items', list);
+    if (menuReviewStore.isActive()) menuReviewStore.setCollection('kitchen_menu_items', list); else offlineStore.setCollection('kitchen_menu_items', list);
     this._syncToCloud('update', item);
     return item;
   }
