@@ -140,7 +140,7 @@ export class FloorViewerView {
     if (this.sortOutdoorSeries && isOutdoorArea) {
       projections.sort((a, b) => {
         const parseSeries = value => {
-          const match = String(value || '').match(/^([A-Z]+)-(\\d+)$/i);
+          const match = String(value || '').match(/^([A-Z]+)-(\d+)$/i);
           return match
             ? { series: match[1].toUpperCase(), number: Number(match[2]) }
             : { series: '', number: Number.POSITIVE_INFINITY };
