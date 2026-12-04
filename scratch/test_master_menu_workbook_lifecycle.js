@@ -49,6 +49,16 @@ function setupSeedData() {
       routing: 'KITCHEN_LINE',
       lifecycleStatus: 'ACTIVE',
       tenantId: TENANT_ID
+    },
+    {
+      id: 'menu-archived-1',
+      itemCode: 'MENU-ARCH-001',
+      itemName: 'Archived Legacy Dish',
+      category: 'STARTERS',
+      sellingPrice: 100,
+      lifecycleStatus: 'ARCHIVED',
+      availabilityStatus: 'ARCHIVED',
+      tenantId: TENANT_ID
     }
   ], TENANT_ID);
 
@@ -85,6 +95,8 @@ async function runTests() {
   assert.equal(exported.foodMenu.find(i => i['Item Code'] === 'MENU-SOU-001')['Selling Price AC'], 220, 'Should export parent AC price');
   assert.equal(exported.foodMenu.find(i => i['Item Code'] === 'MENU-SOU-001')['Selling Price Non-AC'], 210, 'Should export parent Non-AC price');
   assert.equal(exported.menuVariants.length, 1, 'Should export one structured variant row');
+  assert.ok(!exported.foodMenu.some(i => i['Item Code'] === 'MENU-ARCH-001'), 'Archived items must not appear in the active export');
+  assert.match(exported.foodMenu.find(i => i['Item Code'] === 'MENU-SOU-001')['Menu Item Data JSON'], /menu-so-1/, 'Parent JSON should preserve complete source metadata');
   assert.equal(exported.menuVariants[0]['Variant ID'], 'soup-half-v1', 'Should export stable variant ID');
   assert.match(exported.menuVariants[0]['Variant Data JSON'], /keep-me/, 'Should preserve extra variant metadata in JSON');
   assert.equal(exported.recipesBom.length, 1, 'Should export 1 recipe BOM line');
@@ -139,6 +151,13 @@ async function runTests() {
       { 'Menu Item Code': 'MENU-CHK-002', 'Recipe Code': 'RCP-CHK-2', 'Ingredient Item Code': 'RM0001', 'Recipe Quantity': 250, 'Recipe UOM': 'G', 'Prep Wastage %': 10 }
     ]
   };
+
+  const archivedAttempt = await masterMenuWorkbookService.analyzeWorkbook({
+    categories: [{ 'Category Code': 'CAT-CHK', 'Category Name': 'CHICKEN' }],
+    foodMenu: [{ 'Item Code': 'MENU-ARCH-001', 'Item Name': 'Archived Legacy Dish', 'Category Code': 'CAT-CHK', 'Selling Price': 100 }],
+    barMenu: [], recipesBom: []
+  }, TENANT_ID);
+  assert.equal(archivedAttempt.valid, false, 'Archived items must be blocked from workbook reactivation');
 
   const analysis = await masterMenuWorkbookService.analyzeWorkbook(validSheets, TENANT_ID);
   assert.equal(analysis.valid, true, `Valid workbook should pass. Errors: ${analysis.validation.errors.join('; ')}`);
