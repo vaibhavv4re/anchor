@@ -177,7 +177,7 @@ export class CashierEmergencyBillModal {
       const session=sessionModel.createSession({tableNumber:table.tableNumber,guestCount:1,assignedWaiterId:employee.id,tenantId,guestNotes:'Cashier emergency/manual bill; no waiter order or kitchen ticket.'});
       sessionModel.updateSession(session.id,{assignedWaiterName:employee.name,createdByRole:'CASHIER',billingSource:'CASHIER_EMERGENCY',noKitchenProduction:true,noInventoryConsumption:true},tenantId);
       const items=this.items.map(i=>({...i,lineTotal:Math.round(i.price*i.quantity*100)/100,priceOverride:i.price!==i.originalPrice?{originalPrice:i.originalPrice,overriddenPrice:i.price,overriddenByRole:'CASHIER',overriddenAt:new Date().toISOString()}:null}));
-      const revision=billRevisionModel.createRevision({sessionId:session.id,tableNumber:table.tableNumber,tableCode:table.tableCode,items,subtotal:items.reduce((s,i)=>s+i.lineTotal,0),waiterId:employee.id,waiterName:employee.name,tenantId,correlationId:`CASHIER-MANUAL-${session.id}`});
+      const revision=billRevisionModel.createRevision({sessionId:session.id,tableNumber:table.tableNumber,tableCode:table.tableCode,items,subtotal:items.reduce((s,i)=>s+i.lineTotal,0),waiterId:employee.id,waiterName:employee.name,tenantId,correlationId:`CASHIER-MANUAL-${session.id}`,billingSource:'CASHIER_EMERGENCY',createdByRole:'CASHIER',createdById:this.selectedEmployeeId,createdByName:employee.name});
       const transition=sessionStateMachine.transitionMilestone(session.id,SessionMilestones.BILL_GENERATED,'CASHIER');
       if(!transition.success) throw new Error(`Bill snapshot saved, but table lifecycle transition failed: ${transition.error}. Do not create another bill; refresh and inspect session ${session.id}.`);
       this.root.remove();
