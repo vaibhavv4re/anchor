@@ -297,6 +297,12 @@ export class ActiveSessionView {
       return;
     }
 
+    const canCloseEmptySession = !projection.orderCount
+      && !(projection.itemizedList || []).length
+      && !(projection.tickets || []).length
+      && !(this.draftItems || []).length
+      && ['GUESTS_SEATED', 'ORDERS_STARTED', 'ORDERS_CONFIRMED', 'KITCHEN_UPDATES'].includes(String(projection.status || '').toUpperCase());
+
     this.container.innerHTML = `
       <!-- TOP SESSION HEADER -->
       <div class="session-header-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space-md); flex-wrap:wrap; gap:12px;">
@@ -407,11 +413,15 @@ export class ActiveSessionView {
             <button class="btn-primary" id="btn-close-session-settled-banner" style="background:#10b981; border-color:#10b981; font-weight:800; font-size:0.95rem; padding:10px 20px;">
               ✨ Close Session (Table ${projection.tableNumber} Paid)
             </button>
+          ` : (canCloseEmptySession ? `
+            <button class="btn-secondary" id="btn-close-empty-session" style="font-weight:800; font-size:0.9rem; padding:10px 18px; border-color:var(--status-warning); color:var(--status-warning);">
+              ✕ Close Empty Session & Free Table
+            </button>
           ` : `
             <button class="btn-primary" id="btn-finalise-bill-cashier" style="background:var(--status-danger); border-color:var(--status-danger); font-weight:800; font-size:0.9rem; padding:10px 18px;">
               🧾 Finalise Bill & Send to Cashier
             </button>
-          `}
+          `)}
         </div>
       </div>
     `;
@@ -614,6 +624,30 @@ export class ActiveSessionView {
         alert(`🧾 Bill for Table ${projection.tableNumber} (Revision ${rev.revisionNumber} - Total: ₹${(rev.grandTotal || 0).toFixed(2)}) finalised and sent to Cashier! Table status updated to PAYMENT PENDING.`);
         this.updateContent();
         this.openRunningBillModal();
+      });
+    }
+
+    const closeEmptySessionBtn = this.container.querySelector('#btn-close-empty-session');
+    if (closeEmptySessionBtn) {
+      closeEmptySessionBtn.addEventListener('click', () => {
+        const confirmed = window.confirm('Close this empty table session and make the table available again? This is allowed only when there are no draft items, orders, bills, invoices or payments.');
+        if (!confirmed) return;
+        const result = sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.CLOSED, 'WAITER');
+        if (!result || !result.success) {
+          alert((result && result.error) || 'This session can no longer be closed as empty. Refresh and review its activity.');
+          this.updateContent();
+          return;
+        }
+        this._clearDraft();
+        tableStateMachine.transitionTableState(projection.tableNumber, PhysicalTableStates.AVAILABLE, { sessionId: this.sessionId, actorId: 'WAITER' });
+        platformEventBus.publish('table:state:changed', {
+          tableNumber: projection.tableNumber,
+          newState: PhysicalTableStates.AVAILABLE,
+          sessionId: this.sessionId
+        });
+        alert(`Empty session closed. Table ${projection.tableNumber} is available again.`);
+        if (this.onClose) this.onClose();
+        else { this.sessionId = null; this.updateContent(); }
       });
     }
 
