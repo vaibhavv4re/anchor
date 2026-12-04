@@ -7,6 +7,7 @@ import { sessionModel } from './sessionModel.js';
 import { platformEventBus } from '../events/platformEvents.js';
 import { tableStateMachine, PhysicalTableStates } from '../table_state/tableStateMachine.js';
 import { billRevisionModel } from '../billing/billRevisionModel.js';
+import { offlineStore } from '../offline_store/offlineStore.js';
 
 export const SessionMilestones = Object.freeze({
   GUESTS_SEATED: 'GUESTS_SEATED',
@@ -32,6 +33,32 @@ const AllowedMilestoneTransitions = {
 
 class SessionStateMachine {
   /**
+   * Empty-session close is a guarded recovery action for a mistaken table tap.
+   * It must never discard an order, unsent waiter draft, bill revision, invoice,
+   * or payment. Paid sessions continue through the existing close lifecycle.
+   */
+  _getEmptySessionCloseBlocker(session) {
+    if (session.status === SessionMilestones.PAYMENT_RECEIVED) return null;
+    const id = session.id || session.sessionId;
+    const sameSession = row => row && (row.sessionId === id || row.session_id === id || row.sourceSessionId === id || row.data?.sessionId === id || row.data?.session_id === id);
+    const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
+    const rows = name => {
+      const local = offlineStore.getCollection(name) || [];
+      const cloud = dg?.getCachedCollection?.(name, session.tenantId || session.tenant_id) || [];
+      return [...local, ...cloud];
+    };
+    const drafts = offlineStore.getCollection('order_drafts') || {};
+    const draft = drafts && !Array.isArray(drafts) ? drafts[id] : null;
+    if (draft && Array.isArray(draft.items) && draft.items.length) return 'This session has unsent draft items. Remove them before closing the session.';
+    if (rows('orders').some(sameSession)) return 'This session already has an order. It cannot be closed as an empty session.';
+    if (rows('tickets').some(sameSession)) return 'This session already has kitchen/bar tickets. It cannot be closed as an empty session.';
+    if (billRevisionModel.getRevisionsForSession(id, session.tenantId || session.tenant_id || null).length) return 'This session has a bill revision. Use the normal billing and payment workflow.';
+    if (rows('invoices').some(sameSession)) return 'This session has an invoice and cannot be closed as empty.';
+    if (rows('payments').some(sameSession)) return 'This session has payment activity and cannot be closed as empty.';
+    return null;
+  }
+
+  /**
    * Advance session to a new operational milestone.
    */
   transitionMilestone(sessionId, newMilestone, actorId = 'SYSTEM') {
@@ -40,6 +67,10 @@ class SessionStateMachine {
 
     const currentMilestone = session.status;
     if (currentMilestone === newMilestone) return { success: true, session };
+    if (newMilestone === SessionMilestones.CLOSED) {
+      const blocker = this._getEmptySessionCloseBlocker(session);
+      if (blocker) return { success: false, error: blocker };
+    }
 
     const allowed = AllowedMilestoneTransitions[currentMilestone] || [];
     if (!allowed.includes(newMilestone)) {

@@ -57,6 +57,9 @@ jobs:
       - name: Recalled bill waiter editing regression tests
         run: npm run test:recalled-bill-editing
 
+      - name: Cashier emergency bill projection and empty-session close tests
+        run: npm run test:cashier-empty-session
+
       - name: Tenant profile persistence regression tests
         run: npm run test:tenant-profile
 
