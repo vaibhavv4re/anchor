@@ -29,7 +29,8 @@ export const TableStateThemeColors = Object.freeze({
 });
 
 export class FloorViewerView {
-  constructor() {
+  constructor(options = {}) {
+    this.sortOutdoorSeries = options.sortOutdoorSeries === true;
     const areas = diningAreaModel.getAllAreas();
     this.activeAreaId = areas.length > 0 ? areas[0].id : null;
     this.container = null;
@@ -129,6 +130,29 @@ export class FloorViewerView {
     if (!gridMount) return;
 
     const projections = tableProjectionService.getProjectionsByArea(this.activeAreaId);
+    const activeArea = diningAreaModel.getArea(this.activeAreaId);
+    const isOutdoorArea = String(activeArea?.code || '').toUpperCase() === 'OD'
+      || /outdoor/i.test(String(activeArea?.name || ''));
+
+    // Waiter-only presentation option: keep each outdoor series together
+    // (B, then C, then D), with numeric order inside each series.
+    // Admin and other floor views retain the existing projection order.
+    if (this.sortOutdoorSeries && isOutdoorArea) {
+      projections.sort((a, b) => {
+        const parseSeries = value => {
+          const match = String(value || '').match(/^([A-Z]+)-(\d+)$/i);
+          return match
+            ? { series: match[1].toUpperCase(), number: Number(match[2]) }
+            : { series: '', number: Number.POSITIVE_INFINITY };
+        };
+        const left = parseSeries(a.tableLabel);
+        const right = parseSeries(b.tableLabel);
+        const seriesOrder = left.series.localeCompare(right.series);
+        if (seriesOrder !== 0) return seriesOrder;
+        if (left.number !== right.number) return left.number - right.number;
+        return String(a.tableLabel || '').localeCompare(String(b.tableLabel || ''), undefined, { numeric: true });
+      });
+    }
 
     if (!projections.length) {
       gridMount.innerHTML = `<div style="grid-column:1/-1; color:var(--text-muted); padding:var(--space-xl); text-align:center; background:var(--bg-surface-1); border-radius:8px;">No floor tables configured in this dining area yet.</div>`;
