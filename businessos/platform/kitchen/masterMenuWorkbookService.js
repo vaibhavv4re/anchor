@@ -1164,7 +1164,7 @@ export class MasterMenuWorkbookService {
     });
 
     menuReviewStore.setCollection('recipes', Array.from(recipeMap.values()), tId);
-    this.offlineStore.setCollection('kitchen_menu_items', updatedMenuItems, tId);
+    menuReviewStore.setCollection('kitchen_menu_items', updatedMenuItems, tId);
 
     // 5. Fire Domain Event
     if (typeof platformEventBus !== 'undefined' && platformEventBus.emit) {
