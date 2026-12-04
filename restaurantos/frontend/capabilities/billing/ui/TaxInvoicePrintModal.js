@@ -14,6 +14,26 @@ import { invoiceModel, buildSplitInvoicePrintDocuments } from '../../../../../bu
 import { paymentModel } from '../../../../../businessos/platform/billing/paymentModel.js';
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
 
+/**
+ * Format the tenant's structured address for printed documents.
+ * Older tenant records may store address as a plain string; the current
+ * profile stores it as { line1, line2, city, state, pinCode, country }.
+ */
+export function formatTenantAddress(address, fallback = '') {
+  if (typeof address === 'string') return address.trim() || fallback;
+  if (!address || typeof address !== 'object' || Array.isArray(address)) return fallback;
+  const parts = [
+    address.line1,
+    address.line2,
+    address.landmark,
+    address.city,
+    address.state,
+    address.pinCode || address.postalCode || address.zipCode,
+    address.country
+  ].filter(value => typeof value === 'string' && value.trim()).map(value => value.trim());
+  return parts.join(', ') || fallback;
+}
+
 export class TaxInvoicePrintModal {
   constructor({ sessionId, revisionIndex = null, invoiceId = null, onClose = null, onIssueSplit = null, provisional = false }) {
     this.sessionId = sessionId;
@@ -88,7 +108,7 @@ export class TaxInvoicePrintModal {
     const restaurantName = tenant.name || 'Anchor Bistro & Cafe';
     const gstin = tenant.gstin || '27AAAAA0000A1Z5';
     const fssai = tenant.fssaiLicenseNo || '12421008000123';
-    const address = tenant.address || 'Shop 4 & 5, Ocean Heights, Carter Road, Bandra West, Mumbai 400050';
+    const address = formatTenantAddress(tenant.address, 'Shop 4 & 5, Ocean Heights, Carter Road, Bandra West, Mumbai 400050');
     const phone = tenant.phone || '+91 98200 12345';
 
     const tableNo = proj ? proj.tableNumber : (activeRev ? activeRev.tableNumber : 1);

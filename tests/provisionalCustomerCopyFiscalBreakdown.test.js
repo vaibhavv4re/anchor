@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TaxInvoicePrintModal } from '../restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js';
+import { TaxInvoicePrintModal, formatTenantAddress } from '../restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js';
 
 test('provisional customer copy renders FOOD and BAR fiscal totals separately', () => {
   const modal = Object.create(TaxInvoicePrintModal.prototype);
@@ -40,4 +40,22 @@ test('provisional customer copy renders FOOD and BAR fiscal totals separately', 
   assert.match(html, /GRAND TOTAL:/);
   assert.match(html, /1105\.49/);
   assert.equal((html.match(/49\.75/g) || []).length, 1, 'service charge must appear exactly once');
+});
+
+
+test('tenant structured address is rendered as text instead of [object Object]', () => {
+  assert.equal(
+    formatTenantAddress({
+      line1: 'Shop 4 & 5, Ocean Heights',
+      line2: 'Carter Road',
+      city: 'Mumbai',
+      state: 'Maharashtra',
+      pinCode: '400050',
+      country: 'India'
+    }),
+    'Shop 4 & 5, Ocean Heights, Carter Road, Mumbai, Maharashtra, 400050, India'
+  );
+  assert.equal(formatTenantAddress('Marine Drive, Mumbai'), 'Marine Drive, Mumbai');
+  assert.equal(formatTenantAddress({}, 'Address unavailable'), 'Address unavailable');
+  assert.notEqual(formatTenantAddress({ city: 'Mumbai' }), '[object Object]');
 });
