@@ -474,6 +474,11 @@ export class MasterMenuWorkbookService {
 
     const existingInventory = this.inventoryItemModel.getAllItems(tId) || [];
     const existingMenuItems = this.kitchenMenuModel.getAll(tId, { showArchived: false }) || [];
+    const archivedMenuItems = (this.offlineStore.getCollection('kitchen_menu_items', tId) || []).filter(item =>
+      String(item.lifecycleStatus || item.lifecycle_status || '').toUpperCase() === 'ARCHIVED' ||
+      String(item.availabilityStatus || item.availability_status || '').toUpperCase() === 'ARCHIVED'
+    );
+    const archivedCodeSet = new Set(archivedMenuItems.map(item => String(item.itemCode || item.item_code || item.id || '').toUpperCase().trim()));
     const existingRecipes = this.recipeModel.getAll(tId) || [];
 
     // Master Inventory Lookup
@@ -517,6 +522,10 @@ export class MasterMenuWorkbookService {
         errors.push(`Tab 2 (Food Menu), Row ${idx + 2}: Missing Item Code for dish "${name}".`);
         return;
       }
+      if (archivedCodeSet.has(code)) {
+        errors.push(`Tab 2 (Food Menu), Row ${idx + 2}: Item Code "${code}" belongs to an archived menu item. Archived records cannot be reactivated through workbook import.`);
+        return;
+      }
       if (foodMap.has(code)) {
         errors.push(`Tab 2 (Food Menu), Row ${idx + 2}: Duplicate Food Item Code "${code}".`);
         return;
@@ -558,6 +567,10 @@ export class MasterMenuWorkbookService {
 
       if (!code) {
         errors.push(`Tab 3 (Bar Menu), Row ${idx + 2}: Missing Item Code for drink "${name}".`);
+        return;
+      }
+      if (archivedCodeSet.has(code)) {
+        errors.push(`Tab 3 (Bar Menu), Row ${idx + 2}: Item Code "${code}" belongs to an archived menu item. Archived records cannot be reactivated through workbook import.`);
         return;
       }
       if (barMap.has(code) || foodMap.has(code)) {
@@ -607,6 +620,10 @@ export class MasterMenuWorkbookService {
         return;
       }
       const parent = foodMap.get(itemCode) || barMap.get(itemCode);
+      if (r.Domain && String(r.Domain).toUpperCase() !== (parent?.domain === 'BAR' ? 'BAR' : 'FOOD')) {
+        errors.push(`Tab 6 (Menu Variants), Row ${idx + 2}: Domain does not match parent item "${itemCode}".`);
+        return;
+      }
       if (!parent) {
         errors.push(`Tab 6 (Menu Variants), Row ${idx + 2}: Parent menu item "${itemCode}" is not present in Food or Bar sheets.`);
         return;
@@ -644,8 +661,9 @@ export class MasterMenuWorkbookService {
         scalingFactor: readOptionalNumber(r['Scaling Factor']) ?? metadata.scalingFactor ?? null,
         is86: String(r['86 Status'] || '').toUpperCase() === 'YES' ? true : (String(r['86 Status'] || '').toUpperCase() === 'NO' ? false : metadata.is86)
       };
-      if (variant.price !== null && (!Number.isFinite(variant.price) || variant.price < 0)) {
-        errors.push(`Tab 6 (Menu Variants), Row ${idx + 2}: Base Selling Price must be a valid non-negative number.`);
+      const variantPrices = [variant.price, variant.sellingPriceAC, variant.sellingPriceNonAC, variant.scalingFactor];
+      if (variantPrices.some(value => value !== null && value !== undefined && (!Number.isFinite(Number(value)) || Number(value) < 0))) {
+        errors.push(`Tab 6 (Menu Variants), Row ${idx + 2}: Prices and scaling factor must be valid non-negative numbers.`);
         return;
       }
       if (!variantsByItem.has(itemCode)) variantsByItem.set(itemCode, []);
@@ -962,6 +980,9 @@ export class MasterMenuWorkbookService {
     allNewItems.forEach(item => {
       const code = item.itemCode;
       const existing = itemMap.get(code);
+      if (existing && (String(existing.lifecycleStatus || existing.lifecycle_status || '').toUpperCase() === 'ARCHIVED' || String(existing.availabilityStatus || existing.availability_status || '').toUpperCase() === 'ARCHIVED')) {
+        throw new Error(`Import blocked: ${code} is archived. Archived menu items are protected from workbook changes.`);
+      }
 
       // Merge structured variants by stable identity, preserving existing fields that
       // are not represented in the workbook. Do not regenerate IDs for known variants.
