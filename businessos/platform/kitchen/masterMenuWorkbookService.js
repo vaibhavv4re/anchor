@@ -693,7 +693,7 @@ export class MasterMenuWorkbookService {
         item.hasVariants = true;
       } else {
         const prior = existingMenuItems.find(existing => String(existing.itemCode || existing.item_code || existing.id || '').toUpperCase().trim() === item.itemCode);
-        const priorVariants = Array.isArray(prior?.variants) ? prior.variants : [];
+        const priorVariants = Array.isArray(prior?.variants) ? prior.variants : (Array.isArray(item.sourceMetadata?.variants) ? item.sourceMetadata.variants : []);
         // Missing variant rows never authorize variant deletion. Preserve existing variants
         // and make the omission visible in the pre-import report for manual review.
         item.variants = priorVariants;
