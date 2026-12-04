@@ -5,7 +5,7 @@
 import { sessionModel } from '../../../../../businessos/platform/session/sessionModel.js';
 import { sessionStateMachine, SessionMilestones } from '../../../../../businessos/platform/session/sessionStateMachine.js';
 import { billRevisionModel } from '../../../../../businessos/platform/billing/billRevisionModel.js';
-import { menuMasterModel } from '../../../../../businessos/platform/menu/menuMasterModel.js';
+import { menuMasterModel } from '../../../../../businessos/platform/ordering/menuMasterModel.js';
 import { tableMasterModel } from '../../../../../businessos/platform/layout/tableMasterModel.js';
 import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
@@ -35,14 +35,13 @@ function activeEmployees() {
 
 function fiscalMetadata(item, category) {
   const explicit = String(item.taxCategoryCode || item.tax_category_code || '').toUpperCase();
-  if (explicit) return { taxCategoryCode: explicit };
-  const fiscal = String(item.fiscalClassification || item.fiscal_classification || '').toUpperCase();
-  if (fiscal.includes('ALCOHOL') || item.isLiquor === true || item.is_liquor === true) return { taxCategoryCode: 'ALCOHOL_SPIRITS', fiscalClassification: 'ALCOHOL', isLiquor: true };
-  if (fiscal.includes('BEVERAGE') || /MOCKTAIL|BEVERAGE|SOFT DRINK|JUICE|WATER/i.test(category)) return { taxCategoryCode: 'RESTAURANT_BEVERAGE', fiscalClassification: 'NON_ALCOHOLIC_BEVERAGE', isLiquor: false };
-  if (fiscal.includes('FOOD')) return { taxCategoryCode: 'RESTAURANT_FOOD', fiscalClassification: 'FOOD', isLiquor: false };
-  // Use menu master tax metadata where present. If absent, food is the safe default;
-  // emergency custom lines require the operator to select an explicit fiscal class.
-  return { taxCategoryCode: 'RESTAURANT_FOOD', fiscalClassification: 'FOOD', isLiquor: false };
+  if (explicit) return { taxCategoryCode: explicit, fiscalClassification: item.fiscalClassification || item.fiscal_classification || null, isLiquor: item.isLiquor === true || item.is_liquor === true };
+  // Preserve the source menu's fiscal metadata and category. The tax engine's
+  // configured category mapping is authoritative when no line override exists.
+  return {
+    ...(item.fiscalClassification || item.fiscal_classification ? { fiscalClassification: item.fiscalClassification || item.fiscal_classification } : {}),
+    ...(item.isLiquor === true || item.is_liquor === true ? { isLiquor: true } : {})
+  };
 }
 
 export class CashierEmergencyBillModal {
