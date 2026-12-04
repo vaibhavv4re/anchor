@@ -14,7 +14,6 @@ import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 import { menuMasterModel } from '../ordering/menuMasterModel.js';
 import { cancellationModel } from '../ordering/cancellationModel.js';
 import { preparedHoldModel } from '../ordering/preparedHoldModel.js';
-import { billRevisionModel } from '../billing/billRevisionModel.js';
 
 /**
  * Resolve an order line's menu category for tax classification, falling back to
@@ -110,7 +109,12 @@ class SessionProjectionService {
     // Cashier emergency bills intentionally create no order/KOT/BOT records.
     // Their immutable bill revision is therefore the authoritative source for
     // the waiter running-bill projection when operational orders are absent.
-    const latestBillRevision = billRevisionModel.getLatestRevisionForSession(session.id || session.sessionId, targetTenantId);
+    const revisionRows = offlineStore.getCollection('bill_revisions') || [];
+    const latestBillRevision = revisionRows
+      .filter(r => (r.sessionId === (session.id || session.sessionId) || r.session_id === (session.id || session.sessionId))
+        && (!targetTenantId || r.tenantId === targetTenantId || r.tenant_id === targetTenantId))
+      .sort((a, b) => Number(a.revisionNumber || 0) - Number(b.revisionNumber || 0))
+      .slice(-1)[0] || null;
     const cashierRevisionOnly = Boolean(latestBillRevision
       && String(latestBillRevision.billingSource || '').startsWith('CASHIER_')
       && orders.length === 0 && tickets.length === 0);
