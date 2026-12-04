@@ -639,7 +639,7 @@ export class ActiveSessionView {
           return;
         }
         this._clearDraft();
-        tableStateMachine.transitionTableState(projection.tableNumber, PhysicalTableStates.AVAILABLE, { sessionId: this.sessionId, actorId: 'WAITER' });
+        tableStateMachine.transitionTableState(projection.tableNumber, PhysicalTableStates.AVAILABLE, { actorId: 'WAITER' });
         platformEventBus.publish('table:state:changed', {
           tableNumber: projection.tableNumber,
           newState: PhysicalTableStates.AVAILABLE,
