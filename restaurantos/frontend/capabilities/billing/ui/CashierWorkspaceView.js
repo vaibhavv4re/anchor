@@ -18,6 +18,7 @@ import { tenantModel } from '../../../../../businessos/platform/tenant/tenantMod
 import { TaxInvoicePrintModal } from './TaxInvoicePrintModal.js';
 import { accountingProjectionService } from '../../../../../businessos/platform/accounting/accountingProjectionService.js';
 import { CashRegisterPanel } from '../../common/ui/CashRegisterPanel.js';
+import { CashierEmergencyBillModal } from './CashierEmergencyBillModal.js';
 
 export class CashierWorkspaceView {
   constructor(deps = {}) {
@@ -233,6 +234,7 @@ export class CashierWorkspaceView {
           <div style="font-size:0.85rem; color:var(--text-secondary);">
             Cashier: <strong>${cashierName}</strong> • <span class="badge badge-success">Shift Active</span>
           </div>
+          <button id="btn-cashier-emergency-bill" class="btn-primary" style="padding:9px 14px;font-weight:800;">＋ Generate Bill (Emergency)</button>
         </div>
       </div>
 
@@ -894,6 +896,33 @@ export class CashierWorkspaceView {
 
   bindEvents() {
     if (!this.container) return;
+
+    const emergencyBillBtn = this.container.querySelector('#btn-cashier-emergency-bill');
+    if (emergencyBillBtn) {
+      emergencyBillBtn.addEventListener('click', () => {
+        const mount = this.container.querySelector('#cashier-modal-mount');
+        if (!mount) return;
+        const modal = new CashierEmergencyBillModal({
+          onClose: () => modal.root && modal.root.remove(),
+          onCreated: (session, revision) => {
+            this.selectedSessionId = session.id;
+            this.selectedRevisionIndex = null;
+            this.inboxSubTab = 'needs_review';
+            const user = this.authEngine ? this.authEngine.getCurrentSession() : null;
+            this.updateContent(user);
+            const printModal = new TaxInvoicePrintModal({
+              sessionId: session.id,
+              provisional: true,
+              onClose: () => {}
+            });
+            const printMount = this.container.querySelector('#cashier-modal-mount');
+            if (printMount) printMount.appendChild(printModal.render());
+            alert(`Emergency bill generated for Table ${session.tableCode}. No KOT/BOT or inventory movement was created. Review the customer copy, then use Generate Invoice in the bill inspector when approved.`);
+          }
+        });
+        mount.appendChild(modal.render());
+      });
+    }
 
     // Date range filter buttons handler
     this.container.querySelectorAll('.btn-date-filter').forEach(btn => {
