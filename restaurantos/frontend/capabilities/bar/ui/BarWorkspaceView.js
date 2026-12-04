@@ -218,7 +218,8 @@ export class BarWorkspaceView {
     const recipes = this.getBarRecipes();
     const inventoryItems = this.getBarInventoryItems();
     const batches = productionBatchModel.getAllBatches ? productionBatchModel.getAllBatches() : [];
-    const barBatches = batches.filter(b => b.station === 'Bar Station' || (b.recipeName && b.recipeName.toLowerCase().includes('bar')));\n    const menuReviewActive = menuReviewStore.isActive(user.tenantId || null);
+    const barBatches = batches.filter(b => b.station === 'Bar Station' || (b.recipeName && b.recipeName.toLowerCase().includes('bar')));
+    const menuReviewActive = menuReviewStore.isActive(user.tenantId || null);
 
     this.container.innerHTML = `
       <!-- TOP NAVIGATION BAR -->
@@ -243,7 +244,9 @@ export class BarWorkspaceView {
         </div>
       </header>
 
-      ${menuReviewActive ? `<div style="padding:10px 24px; background:rgba(245,158,11,0.10); border-bottom:1px solid var(--status-warning); font-size:0.85rem; font-weight:700;">🧪 MENU REVIEW MODE ACTIVE — Bar menu and recipe edits are being saved locally only. Use Kitchen → Menu Management → Review banner to sync or discard.</div>` : ''}\n\n      <!-- CANONICAL 7-TAB LEFT NAVIGATION STRIP -->
+      ${menuReviewActive ? `<div style="padding:10px 24px; background:rgba(245,158,11,0.10); border-bottom:1px solid var(--status-warning); font-size:0.85rem; font-weight:700;">🧪 MENU REVIEW MODE ACTIVE — Bar menu and recipe edits are being saved locally only. Use Kitchen → Menu Management → Review banner to sync or discard.</div>` : ''}
+
+      <!-- CANONICAL 7-TAB LEFT NAVIGATION STRIP -->
       <nav style="display:flex; gap:4px; padding:8px 24px 0; background:var(--bg-surface-1); border-bottom:1px solid var(--border-subtle); flex-shrink:0; overflow-x:auto;">
         <button class="tab-btn ${this.activeTab === 'today' ? 'active' : ''}" data-tab="today" style="padding:10px 16px; font-size:0.85rem; font-weight:800; border:none; border-bottom:3px solid ${this.activeTab === 'today' ? '#ec4899' : 'transparent'}; background:transparent; color:${this.activeTab === 'today' ? '#ec4899' : 'var(--text-muted)'}; cursor:pointer;">📊 Bar Today</button>
         <button class="tab-btn ${this.activeTab === 'menu' ? 'active' : ''}" data-tab="menu" style="padding:10px 16px; font-size:0.85rem; font-weight:800; border:none; border-bottom:3px solid ${this.activeTab === 'menu' ? '#ec4899' : 'transparent'}; background:transparent; color:${this.activeTab === 'menu' ? '#ec4899' : 'var(--text-muted)'}; cursor:pointer;">🍹 Menu &amp; 86 Control (${drinkItems.length})</button>
@@ -2258,7 +2261,9 @@ export class BarWorkspaceView {
     if (btnExecutePage && this.importPreviewData) {
       btnExecutePage.addEventListener('click', () => {
         const res = BarMenuImporter.executeImport(this.importPreviewData);
-        alert(`✅ BAR MENU IMPORT COMPLETED!\nBatch ID: ${res.batchId}\nImported ${res.importedCount} menu items & variants cleanly.`);
+        alert(`✅ BAR MENU IMPORT COMPLETED!
+Batch ID: ${res.batchId}
+Imported ${res.importedCount} menu items & variants cleanly.`);
         this.importerViewActive = false;
         this.importPreviewData = null;
         this.updateContent();
@@ -2338,7 +2343,15 @@ export class BarWorkspaceView {
         const variantName = btn.dataset.variantName;
         const price = btn.dataset.price;
         const status = btn.dataset.status;
-        alert(`🍹 DRINK VARIANT INSPECTOR:\n\nDrink: ${itemName}\nVariant: ${variantName}\nPrice: ₹${price}\nStatus: ${status}\nProduction Area: BAR\n\nTo view or edit pour BOMs, navigate to "📖 Recipe Studio" (Tab 3).`);
+        alert(`🍹 DRINK VARIANT INSPECTOR:
+
+Drink: ${itemName}
+Variant: ${variantName}
+Price: ₹${price}
+Status: ${status}
+Production Area: BAR
+
+To view or edit pour BOMs, navigate to "📖 Recipe Studio" (Tab 3).`);
       });
     });
 
