@@ -16,7 +16,7 @@ menuReviewStore.begin({
   recipes: baselineRecipes
 });
 
-const draftItems = [...baselineItems, {
+const draftItems = [{ ...baselineItems[0], sellingPrice: 120 }, {
   id: 'menu-new', itemCode: 'MENU-NEW', itemName: 'New Dish', tenantId
 }];
 menuReviewStore.setCollection('kitchen_menu_items', draftItems, tenantId);
