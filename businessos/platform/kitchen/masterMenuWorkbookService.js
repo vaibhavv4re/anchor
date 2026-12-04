@@ -220,7 +220,8 @@ export class MasterMenuWorkbookService {
         'Portion Description': item.portionSize || item.description || '1 Portion',
         'Has Variants': variants.length > 0 ? 'YES' : 'NO',
         'Variants Specification': varSpecs,
-        'Operational Status': (item.availabilityStatus || 'AVAILABLE').toUpperCase()
+        'Operational Status': (item.availabilityStatus || 'AVAILABLE').toUpperCase(),
+        'Menu Item Data JSON': JSON.stringify(item)
       };
     });
 
@@ -257,7 +258,8 @@ export class MasterMenuWorkbookService {
         'Base Selling Price': parseFloat(item.sellingPrice ?? item.selling_price ?? item.price) || 0,
         'Selling Price AC': item.sellingPriceAC ?? item.selling_price_ac ?? '',
         'Selling Price Non-AC': item.sellingPriceNonAC ?? item.selling_price_non_ac ?? '',
-        'Operational Status': (item.availabilityStatus || 'AVAILABLE').toUpperCase()
+        'Operational Status': (item.availabilityStatus || 'AVAILABLE').toUpperCase(),
+        'Menu Item Data JSON': JSON.stringify(item)
       };
     });
 
@@ -490,6 +492,17 @@ export class MasterMenuWorkbookService {
 
     const errors = [];
     const warnings = [];
+    const parseParentMetadata = (row, tabName, rowNumber) => {
+      const raw = row['Menu Item Data JSON'] || row.menuItemDataJson || '';
+      if (!raw) return {};
+      try {
+        const value = JSON.parse(raw);
+        return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+      } catch (_) {
+        errors.push(`${tabName}, Row ${rowNumber}: Menu Item Data JSON is invalid.`);
+        return {};
+      }
+    };
 
     // 1. Process Categories (Tab 1)
     const categoryMap = new Map();
@@ -537,6 +550,7 @@ export class MasterMenuWorkbookService {
       }
 
       foodMap.set(code, {
+        sourceMetadata: parseParentMetadata(r, 'Tab 2 (Food Menu)', idx + 2),
         itemCode: code,
         itemName: name || code,
         category: categoryMap.get(catCode)?.categoryName || catCode || 'GENERAL',
@@ -588,6 +602,7 @@ export class MasterMenuWorkbookService {
       }
 
       barMap.set(code, {
+        sourceMetadata: parseParentMetadata(r, 'Tab 3 (Bar Menu)', idx + 2),
         itemCode: code,
         itemName: name || code,
         category: categoryMap.get(catCode)?.categoryName || catCode || 'BAR',
@@ -1022,6 +1037,7 @@ export class MasterMenuWorkbookService {
 
       const record = {
         ...(existing || {}),
+        ...(item.sourceMetadata || {}),
         id: existing?.id || `menu-${code.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
         itemCode: code,
         item_code: code,
