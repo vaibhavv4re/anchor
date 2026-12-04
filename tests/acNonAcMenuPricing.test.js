@@ -78,3 +78,18 @@ test('Area price resolver supports configured prices and legacy fallback', () =>
   assert.equal(resolver('AC', { sellingPriceAC: 0 }, 500), 0);
   assert.equal(resolver(null, { sellingPriceAC: 420 }, 500), 500);
 });
+
+
+test('Chef editor normalizes legacy variant name and serving-size fields', () => {
+  assert.match(menuEditor, /variantName: v\.variantName \|\| v\.name/);
+  assert.match(menuEditor, /price: v\.price \?\? v\.sellingPrice/);
+  assert.match(menuEditor, /v\.servingSize/);
+});
+
+test('Manager can assign an explicit pricing mode to each dining area', () => {
+  const managerFloor = read('../restaurantos/frontend/capabilities/manager/ui/ManagerFloorView.js');
+  assert.match(managerFloor, /sel-area-pricing-mode/);
+  assert.match(managerFloor, /updateWithStatus\('dining_areas'/);
+  assert.match(managerFloor, /pricingMode: nextMode/);
+  assert.match(managerFloor, /Saved locally; cloud sync pending/);
+});
