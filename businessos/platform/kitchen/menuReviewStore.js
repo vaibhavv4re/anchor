@@ -90,6 +90,13 @@ export const menuReviewStore = {
   },
 
   finish() {
+    const s = read(SESSION_KEY);
+    if (s?.active) {
+      // Promote to the normal local cache only after every cloud operation is verified.
+      Object.entries(s.draft || {}).forEach(([collection, records]) => {
+        offlineStore.setCollection(collection, clone(records));
+      });
+    }
     write(SESSION_KEY, null);
     write(MANIFEST_KEY, null);
   },
