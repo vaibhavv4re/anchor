@@ -70,13 +70,13 @@ export class CashierEmergencyBillModal {
   paint() {
     const tables = tableMasterModel.getAllMasterTables().filter(t => !['ARCHIVED','INACTIVE'].includes(String(t.status).toUpperCase()));
     const employees = activeEmployees();
-    this.root.innerHTML = \`
+    this.root.innerHTML = `
       <section style="width:100vw;height:100vh;max-height:none;overflow:hidden;background:var(--bg-surface-1);color:var(--text-primary);display:flex;flex-direction:column;">
         <header style="display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 22px;border-bottom:1px solid var(--border-subtle);flex-wrap:wrap;">
           <div><div style="font-size:12px;font-weight:800;color:var(--status-warning);">EMERGENCY CASHIER MODE</div><h2 style="margin:3px 0;">Generate Bill Manually</h2><small>No KOT/BOT • No inventory deduction • No stock consumption</small></div>
           <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;">
-            <label>Table<select id="eb-table" class="input-field" style="display:block;min-width:150px;padding:9px;"><option value="">Select table…</option>\${tables.map(t=>\`<option value="\${escapeHtml(t.id)}" \${this.selectedTableId===t.id?'selected':''}>\${escapeHtml(t.tableCode)} (Table \${t.tableNumber})</option>\`).join('')}</select></label>
-            <label>Serving employee<select id="eb-employee" class="input-field" style="display:block;min-width:190px;padding:9px;"><option value="">Select employee…</option>\${employees.map(e=>\`<option value="\${escapeHtml(e.id)}" \${this.selectedEmployeeId===e.id?'selected':''}>\${escapeHtml(e.name)} — \${escapeHtml(e.role)}</option>\`).join('')}</select></label>
+            <label>Table<select id="eb-table" class="input-field" style="display:block;min-width:150px;padding:9px;"><option value="">Select table…</option>${tables.map(t=>`<option value="${escapeHtml(t.id)}" ${this.selectedTableId===t.id?'selected':''}>${escapeHtml(t.tableCode)} (Table ${t.tableNumber})</option>`).join('')}</select></label>
+            <label>Serving employee<select id="eb-employee" class="input-field" style="display:block;min-width:190px;padding:9px;"><option value="">Select employee…</option>${employees.map(e=>`<option value="${escapeHtml(e.id)}" ${this.selectedEmployeeId===e.id?'selected':''}>${escapeHtml(e.name)} — ${escapeHtml(e.role)}</option>`).join('')}</select></label>
             <button id="eb-close" class="btn-secondary" style="padding:10px 16px;">✕ Exit</button>
           </div>
         </header>
@@ -86,19 +86,19 @@ export class CashierEmergencyBillModal {
             <div id="eb-menu-mount"></div>
           </main>
           <aside style="min-width:0;min-height:0;overflow:auto;padding:16px;background:var(--bg-surface-2);">
-            <h3 style="margin:0 0 12px;">Bill items (\${this.items.length})</h3>
+            <h3 style="margin:0 0 12px;">Bill items (${this.items.length})</h3>
             <div>
-              \${this.items.length ? this.items.map((i,idx)=>\`
+              ${this.items.length ? this.items.map((i,idx)=>`
                 <div style="padding:9px 0;border-bottom:1px solid var(--border-subtle);">
-                  <div style="display:flex;justify-content:space-between;gap:8px;"><strong>\${escapeHtml(i.name)}</strong><button class="eb-remove" data-index="\${idx}" style="color:#ef4444;">✕</button></div>
-                  <small>\${escapeHtml(i.fiscalLabel || i.taxCategoryCode || i.fiscalClassification || i.category || 'Menu item')} • Original ₹\${money(i.originalPrice)}</small>
+                  <div style="display:flex;justify-content:space-between;gap:8px;"><strong>${escapeHtml(i.name)}</strong><button class="eb-remove" data-index="${idx}" style="color:#ef4444;">✕</button></div>
+                  <small>${escapeHtml(i.fiscalLabel || i.taxCategoryCode || i.fiscalClassification || i.category || 'Menu item')} • Original ₹${money(i.originalPrice)}</small>
                   <div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap;">
-                    <label>Qty <input class="eb-qty input-field" data-index="\${idx}" type="number" min="1" step="1" value="\${i.quantity}" style="width:65px;"/></label>
-                    <label>Unit price ₹ <input class="eb-price input-field" data-index="\${idx}" type="number" min="0.01" step="0.01" value="\${money(i.price)}" style="width:105px;"/></label>
-                    <strong style="margin-left:auto;">₹\${money(i.price*i.quantity)}</strong>
+                    <label>Qty <input class="eb-qty input-field" data-index="${idx}" type="number" min="1" step="1" value="${i.quantity}" style="width:65px;"/></label>
+                    <label>Unit price ₹ <input class="eb-price input-field" data-index="${idx}" type="number" min="0.01" step="0.01" value="${money(i.price)}" style="width:105px;"/></label>
+                    <strong style="margin-left:auto;">₹${money(i.price*i.quantity)}</strong>
                   </div>
-                  \${i.price!==i.originalPrice?'<small style="color:var(--status-warning);">Price overridden for this bill only</small>':''}
-                </div>\`).join('') : '<p style="color:var(--text-muted);">Choose items from Food or Bar to build the bill.</p>'}
+                  ${i.price!==i.originalPrice?'<small style="color:var(--status-warning);">Price overridden for this bill only</small>':''}
+                </div>`).join('') : '<p style="color:var(--text-muted);">Choose items from Food or Bar to build the bill.</p>'}
             </div>
             <div class="card" style="padding:12px;margin-top:14px;background:var(--bg-surface-1);">
               <strong>Add custom item</strong>
@@ -112,12 +112,12 @@ export class CashierEmergencyBillModal {
               <label style="display:block;margin-top:8px;">Quantity<input id="eb-custom-qty" class="input-field" type="number" min="1" step="1" value="1" style="width:100%;margin-top:4px;"/></label>
               <button id="eb-add-custom" class="btn-secondary" style="margin-top:10px;width:100%;">＋ Add custom item</button>
             </div>
-            <div style="display:flex;justify-content:space-between;font-size:19px;font-weight:900;padding:16px 0;"><span>Subtotal</span><span>₹\${money(this.items.reduce((s,i)=>s+i.price*i.quantity,0))}</span></div>
+            <div style="display:flex;justify-content:space-between;font-size:19px;font-weight:900;padding:16px 0;"><span>Subtotal</span><span>₹${money(this.items.reduce((s,i)=>s+i.price*i.quantity,0))}</span></div>
             <p style="font-size:12px;color:var(--text-muted);">GST/VAT and service charge use Anchor’s existing billing engine.</p>
-            <button id="eb-generate" class="btn-primary" style="width:100%;padding:14px;font-weight:900;" \${!this.items.length?'disabled':''}>Generate Bill & Print Customer Copy</button>
+            <button id="eb-generate" class="btn-primary" style="width:100%;padding:14px;font-weight:900;" ${!this.items.length?'disabled':''}>Generate Bill & Print Customer Copy</button>
           </aside>
         </div>
-      </section>\`;
+      </section>`;
     const menuMount = this.root.querySelector('#eb-menu-mount');
     if (menuMount) {
       const menuBrowser = new MenuBrowserView({
@@ -132,7 +132,7 @@ export class CashierEmergencyBillModal {
 
   addMenuItem(item) {
     const variantId = item.selectedVariantId || item.variantId || null;
-    const key = \`\${item.id || item.itemId || item.itemCode}::\${variantId || 'BASE'}\`;
+    const key = `${item.id || item.itemId || item.itemCode}::${variantId || 'BASE'}`;
     const existing = this.items.find(i => i.cartKey === key);
     if (existing) existing.quantity += 1;
     else {
@@ -181,7 +181,7 @@ export class CashierEmergencyBillModal {
         : category==='BEVERAGE'
           ? {taxCategoryCode:'RESTAURANT_BEVERAGE',fiscalClassification:'NON_ALCOHOLIC_BEVERAGE',isLiquor:false}
           : {taxCategoryCode:'RESTAURANT_FOOD',fiscalClassification:'FOOD',isLiquor:false};
-      const id=\`CUSTOM-\${Date.now()}\`;
+      const id=`CUSTOM-${Date.now()}`;
       this.items.push({itemId:id,itemCode:id,name,category:category==='ALCOHOL'?'CUSTOM BAR':category==='BEVERAGE'?'CUSTOM BEVERAGE':'CUSTOM FOOD',price,originalPrice:price,quantity,isCustom:true,...fiscal,fiscalLabel:category==='ALCOHOL'?'BAR & LIQUOR':category==='BEVERAGE'?'NON-ALCOHOLIC BEVERAGES':'FOOD'});
       this.paint();
     };
