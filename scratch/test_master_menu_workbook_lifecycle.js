@@ -159,6 +159,11 @@ async function runTests() {
   }, TENANT_ID);
   assert.equal(archivedAttempt.valid, false, 'Archived items must be blocked from workbook reactivation');
 
+  const omittedVariantAnalysis = await masterMenuWorkbookService.analyzeWorkbook({ ...validSheets, menuVariants: [] }, TENANT_ID);
+  assert.equal(omittedVariantAnalysis.valid, true, 'Omitting variant rows should not invalidate the workbook');
+  assert.equal(omittedVariantAnalysis.parsedPayload.foodItems.find(i => i.itemCode === 'MENU-SOU-001').variants.length, 1, 'Existing variants must be preserved when variant rows are omitted');
+  assert.ok(omittedVariantAnalysis.validation.warnings.some(w => w.includes('existing variant(s)') && w.includes('preserved')), 'Omitted existing variants should be called out in warnings');
+
   const analysis = await masterMenuWorkbookService.analyzeWorkbook(validSheets, TENANT_ID);
   assert.equal(analysis.valid, true, `Valid workbook should pass. Errors: ${analysis.validation.errors.join('; ')}`);
   assert.equal(analysis.diff.toCreateCount, 3, 'Should detect 3 new items (2 food + 1 bar)');
