@@ -13,6 +13,8 @@ import { tableStateMachine, PhysicalTableStates } from '../../../../../businesso
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
 import { billRevisionModel } from '../../../../../businessos/platform/billing/billRevisionModel.js';
 import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
+import { tableMasterModel } from '../../../../../businessos/platform/layout/tableMasterModel.js';
+import { diningAreaModel } from '../../../../../businessos/platform/layout/diningAreaModel.js';
 
 import { MenuBrowserView } from '../../order_management/ui/MenuBrowserView.js';
 import { OrderBuilderDrawer } from '../../order_management/ui/OrderBuilderDrawer.js';
@@ -436,8 +438,12 @@ export class ActiveSessionView {
     const drawerMount = this.container.querySelector('#order-drawer-mount');
 
     if (menuMount) {
+      const table = tableMasterModel.getTableMaster(projection.tableId || projection.tableCode || projection.tableNumber);
+      const area = table ? diningAreaModel.getArea(table.areaId) : null;
+      const pricingMode = area ? area.pricingMode : null;
       const menuBrowser = new MenuBrowserView({
         isWaiterView: true,
+        pricingMode,
         initialState: this._menuState,
         onStateChange: (s) => { this._menuState = s; },
         onSelectItem: (item) => {
