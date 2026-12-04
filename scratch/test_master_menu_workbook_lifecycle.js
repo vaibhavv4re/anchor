@@ -114,7 +114,7 @@ async function runTests() {
       { 'Category Code': 'CAT-WKY', 'Category Name': 'BLENDED SCOTCH WHISKY', 'Production Station': 'BAR', 'Display Order': 30 }
     ],
     foodMenu: [
-      { 'Item Code': 'MENU-SOU-001', 'Item Name': 'Kokum Soup', 'Category Code': 'CAT-SOU', 'Selling Price': 250 }, // Updated price
+      { 'Item Code': 'MENU-SOU-001', 'Item Name': 'Kokum Soup', 'Category Code': 'CAT-SOU', 'Selling Price': 250, 'Selling Price AC': 250, 'Selling Price Non-AC': 240 }, // Updated price
       { 'Item Code': 'MENU-CHK-002', 'Item Name': 'Pepper Chicken', 'Category Code': 'CAT-CHK', 'Selling Price': 380 }, // New with recipe
       { 'Item Code': 'MENU-NEW-003', 'Item Name': 'Chef Special Salad', 'Category Code': 'CAT-CHK', 'Selling Price': 220 } // New WITHOUT recipe
     ],
