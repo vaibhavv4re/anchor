@@ -45,6 +45,9 @@ jobs:
       - name: AC / Non-AC menu pricing regression tests
         run: node --experimental-default-type=module --test tests/acNonAcMenuPricing.test.js
 
+      - name: Master menu workbook lifecycle and safe-import tests
+        run: node --experimental-default-type=module scratch/test_master_menu_workbook_lifecycle.js
+
       - name: Standard print rendering tests
         run: npm run test:printing
 
