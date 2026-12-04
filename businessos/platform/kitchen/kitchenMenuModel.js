@@ -210,9 +210,9 @@ class KitchenMenuModel {
         ['QUEUED', 'PENDING', 'ERROR', 'CONFLICT'].includes(state);
     });
 
-    const syncStatus = queuedJob
-      ? 'QUEUED'
-      : (dg && dg.isOnline && dg.cloudAdapter ? 'SYNCED' : 'LOCAL_ONLY');
+    const syncStatus = menuReviewStore.isActive(item.tenantId || null)
+      ? 'LOCAL_ONLY'
+      : (queuedJob ? 'QUEUED' : (dg && dg.isOnline && dg.cloudAdapter ? 'SYNCED' : 'LOCAL_ONLY'));
 
     return { item: savedItem, syncStatus };
   }
