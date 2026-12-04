@@ -79,6 +79,7 @@ export class ManagerFloorView {
       </div>
 
       <div id="area-tabs-mount" style="margin-bottom:16px;"></div>
+      <div id="area-pricing-mode-mount"></div>
 
       <!-- Visual Floor Grid Mount (Full Width Responsive Grid) -->
       <div id="manager-table-grid-mount" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:16px; width:100%;"></div>
@@ -92,12 +93,82 @@ export class ManagerFloorView {
       activeAreaId: this.activeAreaId,
       onSelectArea: (areaId) => {
         this.activeAreaId = areaId;
+        this.renderAreaPricingControl();
         this.updateGridContent();
       }
     });
     tabsMount.appendChild(tabsComponent.render());
+    this.renderAreaPricingControl();
 
     this.updateGridContent();
+  }
+
+  renderAreaPricingControl() {
+    const mount = this.container?.querySelector('#area-pricing-mode-mount');
+    if (!mount) return;
+    const area = diningAreaModel.getArea(this.activeAreaId);
+    if (!area) {
+      mount.innerHTML = '';
+      return;
+    }
+
+    const mode = ['AC', 'NON_AC'].includes(String(area.pricingMode || '').toUpperCase())
+      ? String(area.pricingMode).toUpperCase()
+      : '';
+    mount.innerHTML = `
+      <div class="card" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:12px 16px; margin-bottom:16px; background:var(--bg-surface-1);">
+        <div>
+          <div style="font-weight:700;">Menu Pricing Mode · ${area.name}</div>
+          <div style="font-size:0.8rem; color:var(--text-muted);">Controls which AC / Non-AC prices waiters see for tables in this area.</div>
+        </div>
+        <select id="sel-area-pricing-mode" aria-label="Menu pricing mode for ${area.name}" style="min-width:180px;">
+          <option value="" ${!mode ? 'selected' : ''}>Not configured (base price)</option>
+          <option value="AC" ${mode === 'AC' ? 'selected' : ''}>AC pricing</option>
+          <option value="NON_AC" ${mode === 'NON_AC' ? 'selected' : ''}>Non-AC pricing</option>
+        </select>
+        <span id="area-pricing-mode-status" role="status" aria-live="polite" style="font-size:0.8rem; color:var(--text-muted);"></span>
+      </div>
+    `;
+
+    const select = mount.querySelector('#sel-area-pricing-mode');
+    select?.addEventListener('change', async () => {
+      const nextMode = select.value || null;
+      const gateway = typeof window !== 'undefined'
+        ? window.__APP__?.platform?.dataGateway
+        : null;
+      if (!gateway || typeof gateway.updateWithStatus !== 'function') {
+        select.value = mode;
+        alert('Pricing mode could not be saved because the data service is unavailable.');
+        return;
+      }
+
+      select.disabled = true;
+      const status = mount.querySelector('#area-pricing-mode-status');
+      if (status) status.textContent = 'Saving…';
+      try {
+        const result = await gateway.updateWithStatus('dining_areas', area.id, {
+          id: area.id,
+          tenantId: area.tenantId,
+          areaCode: area.code,
+          areaName: area.name,
+          areaType: area.type,
+          status: area.isActive ? 'OPEN' : 'CLOSED',
+          pricingMode: nextMode
+        });
+        if (!result || !['synced', 'queued'].includes(result.status)) {
+          throw new Error(result?.error?.message || 'Pricing mode was not saved.');
+        }
+        if (status) status.textContent = result.status === 'synced'
+          ? 'Saved to shared menu settings'
+          : 'Saved locally; cloud sync pending';
+        this.renderAreaPricingControl();
+      } catch (error) {
+        select.disabled = false;
+        select.value = mode;
+        if (status) status.textContent = 'Save failed';
+        alert(error.message || 'Unable to save this area pricing mode.');
+      }
+    });
   }
 
   updateGridContent() {
