@@ -14,6 +14,7 @@ import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 import { menuMasterModel } from '../ordering/menuMasterModel.js';
 import { cancellationModel } from '../ordering/cancellationModel.js';
 import { preparedHoldModel } from '../ordering/preparedHoldModel.js';
+import { billRevisionModel } from '../billing/billRevisionModel.js';
 
 /**
  * Resolve an order line's menu category for tax classification, falling back to
@@ -106,6 +107,13 @@ class SessionProjectionService {
 
     const orders = orderModel.getOrdersForSession(session.id || session.sessionId, targetTenantId);
     const tickets = orderModel.getTicketsForSession(session.id || session.sessionId, targetTenantId);
+    // Cashier emergency bills intentionally create no order/KOT/BOT records.
+    // Their immutable bill revision is therefore the authoritative source for
+    // the waiter running-bill projection when operational orders are absent.
+    const latestBillRevision = billRevisionModel.getLatestRevisionForSession(session.id || session.sessionId, targetTenantId);
+    const cashierRevisionOnly = Boolean(latestBillRevision
+      && String(latestBillRevision.billingSource || '').startsWith('CASHIER_')
+      && orders.length === 0 && tickets.length === 0);
 
     const foodItems = [];
     const drinkItems = [];
@@ -267,14 +275,48 @@ class SessionProjectionService {
       });
     }
 
+    // Cashier emergency bills have no order rows by design. Project their
+    // immutable revision items so the waiter sees the actual bill, not ₹0.
+    if (itemizedList.length === 0 && cashierRevisionOnly) {
+      (latestBillRevision.items || []).forEach((item, index) => {
+        const quantity = Number(item.quantity || 1);
+        const price = Number(item.price || item.unitPrice || 0);
+        itemizedList.push({
+          ...item,
+          lineItemId: item.lineItemId || item.itemId || `cashier_${session.id}_${index}`,
+          itemId: item.itemId || item.id,
+          itemCode: item.itemCode || item.itemId || item.id,
+          name: item.name || item.itemName || 'Bill Item',
+          price,
+          quantity,
+          lineTotal: Number(item.lineTotal ?? (price * quantity)),
+          status: 'CONFIRMED'
+        });
+      });
+    }
+
     // Per-line tax via the Centralized Tax engine so the running-bill preview
     // matches the final invoice exactly (food GST vs explicitly-marked liquor VAT).
-    const billTax = taxConfigurationModel.computeBillTax({
+    const computedBillTax = taxConfigurationModel.computeBillTax({
       items: itemizedList,
       discountRecords: [],
       isIntraState: true,
       tenantId: targetTenantId
     });
+    // Preserve the exact cashier revision totals/fiscal split for emergency
+    // and cashier-edited bills; recomputation is only a fallback for older snapshots.
+    const billTax = cashierRevisionOnly ? {
+      ...computedBillTax,
+      taxableAmount: Number(latestBillRevision.taxableAmount ?? computedBillTax.taxableAmount),
+      cgstAmount: Number(latestBillRevision.cgstAmount ?? computedBillTax.cgstAmount),
+      sgstAmount: Number(latestBillRevision.sgstAmount ?? computedBillTax.sgstAmount),
+      serviceChargeAmount: Number(latestBillRevision.serviceChargeAmount ?? computedBillTax.serviceChargeAmount),
+      totalTax: Number(latestBillRevision.totalTax ?? computedBillTax.totalTax),
+      grandTotal: Number(latestBillRevision.grandTotal ?? computedBillTax.grandTotal),
+      taxLines: latestBillRevision.taxLines || computedBillTax.taxLines,
+      charges: latestBillRevision.charges || computedBillTax.charges,
+      fiscalSections: latestBillRevision.fiscalSections || computedBillTax.fiscalSections
+    } : computedBillTax;
 
     const calculatedSubtotal = itemizedList.reduce((sum, it) => sum + (parseFloat(it.lineTotal) || 0), 0);
     const ordersSubtotal = orders.reduce((sum, o) => sum + (parseFloat(o.subtotal || o.totalAmount || o.total_amount) || 0), 0);
