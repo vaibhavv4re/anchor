@@ -885,7 +885,7 @@ export class KitchenMenuView {
                 </thead>
                 <tbody id="tbody-variants-list">
                   ${initialVariants.map((v, idx) => `
-                    <tr class="variant-row" data-v-id="${v.variantId || `var-${idx}`}" style="border-bottom:1px solid var(--border-subtle);">
+                    <tr class="variant-row" data-v-id="${v.variantId || v.id || `var-${idx}`}" style="border-bottom:1px solid var(--border-subtle);">
                       <td style="padding:8px 4px;">
                         <input type="text" class="v-inp-name" value="${v.variantName || ''}" placeholder="e.g. Half" required style="width:100%; padding:6px; border-radius:4px; border:1px solid var(--border-subtle); background:var(--bg-app); font-weight:700; color:var(--text-primary); box-sizing:border-box;">
                       </td>
