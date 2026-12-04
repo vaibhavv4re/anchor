@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const migration = read('../supabase/migrations/20261204000000_add_ac_non_ac_menu_pricing.sql');
 const menuEditor = read('../restaurantos/frontend/capabilities/kitchen/ui/KitchenMenuView.js');
+const barWorkspace = read('../restaurantos/frontend/capabilities/bar/ui/BarWorkspaceView.js');
 const menuModel = read('../businessos/platform/kitchen/kitchenMenuModel.js');
 const menuMaster = read('../businessos/platform/ordering/menuMasterModel.js');
 const areaModel = read('../businessos/platform/layout/diningAreaModel.js');
@@ -92,4 +93,13 @@ test('Manager can assign an explicit pricing mode to each dining area', () => {
   assert.match(managerFloor, /updateWithStatus\('dining_areas'/);
   assert.match(managerFloor, /pricingMode: nextMode/);
   assert.match(managerFloor, /Saved locally; cloud sync pending/);
+});
+
+test('Bartender bar menu editor captures AC / Non-AC prices for every serving variant', () => {
+  assert.match(barWorkspace, /input-var-price-ac/);
+  assert.match(barWorkspace, /input-var-price-non-ac/);
+  assert.match(barWorkspace, /sellingPriceAC,/);
+  assert.match(barWorkspace, /sellingPriceNonAC,/);
+  assert.match(barWorkspace, /v\.sellingPriceAC \?\? v\.selling_price_ac/);
+  assert.match(barWorkspace, /v\.sellingPriceNonAC \?\? v\.selling_price_non_ac/);
 });
