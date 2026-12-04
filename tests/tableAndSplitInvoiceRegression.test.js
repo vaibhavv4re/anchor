@@ -35,14 +35,15 @@ test('configured table code is the shared display label', () => {
 
 test('split invoice totals allocate bill-level service charge exactly once', () => {
   assert.deepEqual(calculateSplitInvoiceTotals(
-    { sectionTotal: 100, serviceChargeAmount: 0 },
-    { sectionTotal: 50, serviceChargeAmount: 0 },
+    { sectionTotal: 100, taxableAmount: 100, serviceChargeAmount: 0 },
+    { sectionTotal: 50, taxableAmount: 50, serviceChargeAmount: 0 },
     10
   ), {
-    foodGrandTotal: 110,
-    barGrandTotal: 50,
+    foodGrandTotal: 106.67,
+    barGrandTotal: 53.33,
     combinedGrandTotal: 160,
-    foodServiceChargeAmount: 10
+    foodServiceChargeAmount: 6.67,
+    barServiceChargeAmount: 3.33
   });
 });
 
