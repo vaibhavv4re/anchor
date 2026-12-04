@@ -190,7 +190,7 @@ class KitchenMenuModel {
     );
     const savedItem = this.saveItem(nextItem, { sync: false });
 
-    if (dg && typeof dg.update === 'function') {
+    if (dg && typeof dg.update === 'function' && !menuReviewStore.isActive(item.tenantId || null)) {
       await dg.update('kitchen_menu_items', item.itemCode, savedItem);
     }
 
