@@ -1,19 +1,21 @@
 /**
  * BusinessOS Platform - Master Menu & Recipe Workbook Service
  * 
- * Implements the Unified 5-Tab Master Excel Lifecycle (CANON-11 & Master Blueprint PD-024/025/030):
+ * Implements the Unified Master Excel Lifecycle (CANON-11 & Master Blueprint PD-024/025/030):
  *   Tab 1: 01_Menu_Categories    (Operational Sections, Station Routing, Tax Profiles)
  *   Tab 2: 02_Food_Menu          (Dishes, Sizing, Prices, Dietary Tags, Variants)
  *   Tab 3: 03_Bar_Menu           (Drinks, Bottles, Pegs, Dynamic Inventory SKU Links)
  *   Tab 4: 04_Recipes_BOM        (Composite Dish & Cocktail BOM Lines, UOMs, Wastage)
  *   Tab 5: 05_Master_Inventory   (Live Read-Only Reference Dictionary)
+ *   Tab 6: 06_Menu_Variants      (One row per variant; preserves full variant metadata)
  *
  * Capabilities:
  *   1. Full Round-Trip Export: Live database state -> Formatted 5-Tab Excel (.xlsx).
  *   2. Canonical Starter Template Generation: Clean, coordinated template for chefs/bartenders.
  *   3. Pre-Import Analysis Engine: In-memory simulation, cross-tab referential verification,
  *      UOM compatibility checks, Food Cost & Margin simulation, and non-destructive diffing.
- *   4. Atomic Synchronous Commit: Upserts items, revisions recipes, soft-archives omissions.
+ *   4. Explicitly approved local commit; omitted items are never archived by default.
+ *   5. Structured variant round-trip with AC / Non-AC prices and metadata preservation.
  */
 
 import { offlineStore } from '../offline_store/offlineStore.js';
@@ -211,7 +213,9 @@ export class MasterMenuWorkbookService {
         'Category Code': catCode,
         'Category Name': item.category || 'General',
         'Dietary Type': (item.dietaryType || 'VEG').toUpperCase(),
-        'Selling Price': parseFloat(item.sellingPrice || item.selling_price) || 0,
+        'Selling Price': parseFloat(item.sellingPrice ?? item.selling_price) || 0,
+        'Selling Price AC': item.sellingPriceAC ?? item.selling_price_ac ?? '',
+        'Selling Price Non-AC': item.sellingPriceNonAC ?? item.selling_price_non_ac ?? '',
         'Spiciness Level': (item.spicinessLevel || 'MEDIUM').toUpperCase(),
         'Portion Description': item.portionSize || item.description || '1 Portion',
         'Has Variants': variants.length > 0 ? 'YES' : 'NO',
@@ -250,9 +254,38 @@ export class MasterMenuWorkbookService {
         'Default Serving Size': defaultSize,
         'Default Serving UOM': defaultUom,
         'Variants & Peg Pricing': varPricing,
-        'Base Selling Price': parseFloat(item.sellingPrice || item.selling_price || item.price) || 0,
+        'Base Selling Price': parseFloat(item.sellingPrice ?? item.selling_price ?? item.price) || 0,
+        'Selling Price AC': item.sellingPriceAC ?? item.selling_price_ac ?? '',
+        'Selling Price Non-AC': item.sellingPriceNonAC ?? item.selling_price_non_ac ?? '',
         'Operational Status': (item.availabilityStatus || 'AVAILABLE').toUpperCase()
       };
+    });
+
+    // 3b. Tab 6: Structured menu variants (one row per variant; JSON preserves future metadata).
+    const menuVariantsSheet = rawMenuItems.flatMap(item => {
+      const itemCode = String(item.itemCode || item.item_code || item.id || '').toUpperCase().trim();
+      const domain = isBarMenuItem(item) ? 'BAR' : 'FOOD';
+      return (Array.isArray(item.variants) ? item.variants : []).map(variant => ({
+        'Item Code': itemCode,
+        'Domain': domain,
+        'Variant ID': variant.variantId || variant.id || '',
+        'Variant Code': variant.variantCode || variant.code || '',
+        'Variant Name': variant.variantName || variant.name || '',
+        'Base Selling Price': variant.price ?? variant.sellingPrice ?? '',
+        'AC Selling Price': variant.sellingPriceAC ?? variant.selling_price_ac ?? '',
+        'Non-AC Selling Price': variant.sellingPriceNonAC ?? variant.selling_price_non_ac ?? '',
+        'Serving Size': variant.servingSize ?? '',
+        'Serving Unit': variant.servingUnit || variant.servingUom || '',
+        'Portion Size': variant.portionSize || variant.portion_size || '',
+        'SKU': variant.sku || variant.variantCode || '',
+        'Availability Status': variant.availabilityStatus || variant.status || '',
+        'Recipe ID': variant.recipeId || '',
+        'Inventory SKU': variant.inventorySku || variant.linkedInventorySku || '',
+        'BOM Mode': variant.bomMode || '',
+        'Scaling Factor': variant.scalingFactor ?? '',
+        '86 Status': variant.is86 === true ? 'YES' : (variant.is86 === false ? 'NO' : ''),
+        'Variant Data JSON': JSON.stringify(variant)
+      }));
     });
 
     // 5. Tab 4: Recipes BOM Matrix
@@ -305,7 +338,8 @@ export class MasterMenuWorkbookService {
       foodMenu: foodMenuSheet,
       barMenu: barMenuSheet,
       recipesBom: recipesBomSheet,
-      inventoryRef: inventoryRefSheet
+      inventoryRef: inventoryRefSheet,
+      menuVariants: menuVariantsSheet
     };
   }
 
@@ -344,9 +378,10 @@ export class MasterMenuWorkbookService {
       const wsBar = XLSX.utils.json_to_sheet(data.barMenu);
       const wsRecipes = XLSX.utils.json_to_sheet(data.recipesBom);
       const wsInventory = XLSX.utils.json_to_sheet(data.inventoryRef);
+      const wsVariants = XLSX.utils.json_to_sheet(data.menuVariants || []);
 
       // Auto-fit column widths
-      [wsCategories, wsFood, wsBar, wsRecipes, wsInventory].forEach(ws => {
+      [wsCategories, wsFood, wsBar, wsRecipes, wsInventory, wsVariants].forEach(ws => {
         if (!ws['!cols']) ws['!cols'] = [{ wch: 18 }, { wch: 28 }, { wch: 16 }, { wch: 16 }, { wch: 14 }];
       });
 
@@ -355,6 +390,7 @@ export class MasterMenuWorkbookService {
       XLSX.utils.book_append_sheet(wb, wsBar, '03_Bar_Menu');
       XLSX.utils.book_append_sheet(wb, wsRecipes, '04_Recipes_BOM');
       XLSX.utils.book_append_sheet(wb, wsInventory, '05_Master_Inventory_Ref');
+      XLSX.utils.book_append_sheet(wb, wsVariants, '06_Menu_Variants');
 
       if (typeof window !== 'undefined' && typeof window.document !== 'undefined') {
         XLSX.writeFile(wb, fileName);
@@ -418,7 +454,8 @@ export class MasterMenuWorkbookService {
       categories: findSheet('Categories'),
       foodMenu: findSheet('Food'),
       barMenu: findSheet('Bar'),
-      recipesBom: findSheet('Recipe') || findSheet('BOM')
+      recipesBom: findSheet('Recipe') || findSheet('BOM'),
+      menuVariants: findSheet('Variants')
     };
   }
 
@@ -497,6 +534,8 @@ export class MasterMenuWorkbookService {
         categoryCode: categoryMap.get(catCode)?.categoryCode || catCode || 'CAT-GEN',
         dietaryType: (r['Dietary Type'] || r.dietaryType || 'VEG').toUpperCase(),
         sellingPrice: price,
+        sellingPriceAC: r['Selling Price AC'] === '' || r['Selling Price AC'] == null ? null : Number(r['Selling Price AC']),
+        sellingPriceNonAC: r['Selling Price Non-AC'] === '' || r['Selling Price Non-AC'] == null ? null : Number(r['Selling Price Non-AC']),
         spicinessLevel: (r['Spiciness Level'] || r.spicinessLevel || 'MEDIUM').toUpperCase(),
         portionSize: r['Portion Description'] || r.portionSize || '1 Portion',
         hasVariants: String(r['Has Variants'] || '').toUpperCase() === 'YES',
@@ -546,9 +585,83 @@ export class MasterMenuWorkbookService {
         defaultServingUom: (r['Default Serving UOM'] || 'ML').toUpperCase(),
         variantsPricing: r['Variants & Peg Pricing'] || '',
         sellingPrice: price,
+        sellingPriceAC: r['Selling Price AC'] === '' || r['Selling Price AC'] == null ? null : Number(r['Selling Price AC']),
+        sellingPriceNonAC: r['Selling Price Non-AC'] === '' || r['Selling Price Non-AC'] == null ? null : Number(r['Selling Price Non-AC']),
         availabilityStatus: (r['Operational Status'] || r.status || 'AVAILABLE').toUpperCase(),
         domain: 'BAR'
       });
+    });
+
+    // 3b. Process structured variants. A JSON metadata column round-trips fields not yet
+    // represented as first-class columns, while visible columns remain human-editable.
+    const variantsByItem = new Map();
+    const variantRows = Array.isArray(sheets.menuVariants) ? sheets.menuVariants : [];
+    const seenVariantKeys = new Set();
+    const readOptionalNumber = value => value === '' || value === null || value === undefined ? null : Number(value);
+    variantRows.forEach((r, idx) => {
+      const itemCode = String(r['Item Code'] || r.itemCode || '').toUpperCase().trim();
+      const variantName = String(r['Variant Name'] || r.variantName || r.name || '').trim();
+      const variantId = String(r['Variant ID'] || r.variantId || r.id || '').trim();
+      if (!itemCode || !variantName) {
+        errors.push(`Tab 6 (Menu Variants), Row ${idx + 2}: Item Code and Variant Name are required.`);
+        return;
+      }
+      const parent = foodMap.get(itemCode) || barMap.get(itemCode);
+      if (!parent) {
+        errors.push(`Tab 6 (Menu Variants), Row ${idx + 2}: Parent menu item "${itemCode}" is not present in Food or Bar sheets.`);
+        return;
+      }
+      const key = `${itemCode}::${variantId || variantName.toUpperCase()}`;
+      if (seenVariantKeys.has(key)) {
+        errors.push(`Tab 6 (Menu Variants), Row ${idx + 2}: Duplicate variant identity "${key}".`);
+        return;
+      }
+      seenVariantKeys.add(key);
+      let metadata = {};
+      const rawJson = r['Variant Data JSON'] || r.variantDataJson || '';
+      if (rawJson) {
+        try { metadata = JSON.parse(rawJson); }
+        catch (_) { errors.push(`Tab 6 (Menu Variants), Row ${idx + 2}: Variant Data JSON is invalid for ${itemCode}/${variantName}.`); return; }
+      }
+      const variant = {
+        ...metadata,
+        variantId: variantId || metadata.variantId || metadata.id || `var-${itemCode}-${variantName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        variantCode: String(r['Variant Code'] || metadata.variantCode || metadata.code || '').trim(),
+        variantName,
+        name: variantName,
+        price: readOptionalNumber(r['Base Selling Price']) ?? readOptionalNumber(metadata.price ?? metadata.sellingPrice),
+        sellingPrice: readOptionalNumber(r['Base Selling Price']) ?? readOptionalNumber(metadata.sellingPrice ?? metadata.price),
+        sellingPriceAC: readOptionalNumber(r['AC Selling Price']) ?? readOptionalNumber(metadata.sellingPriceAC ?? metadata.selling_price_ac),
+        sellingPriceNonAC: readOptionalNumber(r['Non-AC Selling Price']) ?? readOptionalNumber(metadata.sellingPriceNonAC ?? metadata.selling_price_non_ac),
+        servingSize: readOptionalNumber(r['Serving Size']) ?? metadata.servingSize ?? null,
+        servingUnit: String(r['Serving Unit'] || metadata.servingUnit || metadata.servingUom || '').trim(),
+        portionSize: String(r['Portion Size'] || metadata.portionSize || metadata.portion_size || '').trim(),
+        sku: String(r.SKU || metadata.sku || metadata.variantCode || '').trim(),
+        availabilityStatus: String(r['Availability Status'] || metadata.availabilityStatus || metadata.status || '').trim() || metadata.availabilityStatus,
+        recipeId: String(r['Recipe ID'] || metadata.recipeId || '').trim() || metadata.recipeId,
+        inventorySku: String(r['Inventory SKU'] || metadata.inventorySku || metadata.linkedInventorySku || '').trim() || metadata.inventorySku,
+        bomMode: String(r['BOM Mode'] || metadata.bomMode || '').trim() || metadata.bomMode,
+        scalingFactor: readOptionalNumber(r['Scaling Factor']) ?? metadata.scalingFactor ?? null,
+        is86: String(r['86 Status'] || '').toUpperCase() === 'YES' ? true : (String(r['86 Status'] || '').toUpperCase() === 'NO' ? false : metadata.is86)
+      };
+      if (variant.price !== null && (!Number.isFinite(variant.price) || variant.price < 0)) {
+        errors.push(`Tab 6 (Menu Variants), Row ${idx + 2}: Base Selling Price must be a valid non-negative number.`);
+        return;
+      }
+      if (!variantsByItem.has(itemCode)) variantsByItem.set(itemCode, []);
+      variantsByItem.get(itemCode).push(variant);
+    });
+
+    // Attach variants to the correct parent records. Legacy workbooks without Tab 6
+    // keep their existing variant payload rather than replacing it with an empty array.
+    [...foodMap.values(), ...barMap.values()].forEach(item => {
+      if (variantsByItem.has(item.itemCode)) {
+        item.variants = variantsByItem.get(item.itemCode);
+        item.hasVariants = true;
+      } else if (variantRows.length > 0) {
+        item.variants = [];
+        item.hasVariants = false;
+      }
     });
 
     // 4. Process Recipes BOM (Tab 4)
@@ -787,7 +900,8 @@ export class MasterMenuWorkbookService {
         foodItems: Array.from(foodMap.values()),
         barItems: Array.from(barMap.values()),
         recipesGrouped: Array.from(recipesGrouped.values()),
-        toArchive
+        toArchive,
+        archiveApprovalRequired: toArchive.length > 0
       }
     };
   }
@@ -797,8 +911,8 @@ export class MasterMenuWorkbookService {
   // ==========================================
 
   /**
-   * Commit verified payload to offlineStore and trigger background sync.
-   * Soft-archives items omitted from Excel, creates new revisions for updated recipes.
+   * Apply a verified payload to the local offline store only. This method deliberately
+   * does not call Supabase/DataGateway. Omitted items are archived only when explicitly approved.
    * 
    * @param {Object} analysisResult 
    * @param {string|null} tenantId 
@@ -849,21 +963,32 @@ export class MasterMenuWorkbookService {
       const code = item.itemCode;
       const existing = itemMap.get(code);
 
-      // Parse variants
-      let parsedVariants = [];
-      if (item.variantsSpec || item.variantsPricing) {
+      // Merge structured variants by stable identity, preserving existing fields that
+      // are not represented in the workbook. Do not regenerate IDs for known variants.
+      const incomingVariants = Array.isArray(item.variants) ? item.variants : null;
+      let parsedVariants = existing?.variants || [];
+      if (incomingVariants) {
+        const existingVariants = Array.isArray(existing?.variants) ? existing.variants : [];
+        const byIdentity = new Map();
+        existingVariants.forEach(v => {
+          const key = String(v.variantId || v.id || v.variantCode || v.code || v.variantName || v.name || '').toUpperCase();
+          if (key) byIdentity.set(key, v);
+        });
+        parsedVariants = incomingVariants.map(v => {
+          const key = String(v.variantId || v.id || v.variantCode || v.code || v.variantName || v.name || '').toUpperCase();
+          const prior = byIdentity.get(key) || existingVariants.find(old =>
+            String(old.variantName || old.name || '').toUpperCase() === String(v.variantName || v.name || '').toUpperCase()
+          ) || {};
+          return { ...prior, ...v, variantId: v.variantId || prior.variantId || prior.id || `var-${code}-${String(v.variantName || v.name || 'variant').toLowerCase().replace(/[^a-z0-9]+/g, '-')}` };
+        });
+      } else if (item.variantsSpec || item.variantsPricing) {
         const raw = item.variantsSpec || item.variantsPricing;
         parsedVariants = raw.split(',').map(s => {
           const parts = s.split(':');
           const vName = parts[0]?.trim() || 'Standard';
           const vPrice = parseFloat(parts[1]) || item.sellingPrice;
-          return {
-            variantId: `var-${code}-${vName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
-            variantName: vName,
-            name: vName,
-            price: vPrice,
-            sellingPrice: vPrice
-          };
+          const prior = (existing?.variants || []).find(v => String(v.variantName || v.name || '').toUpperCase() === vName.toUpperCase()) || {};
+          return { ...prior, variantId: prior.variantId || prior.id || `var-${code}-${vName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, variantName: vName, name: vName, price: vPrice, sellingPrice: vPrice };
         });
       }
 
@@ -880,6 +1005,10 @@ export class MasterMenuWorkbookService {
         productionArea: item.domain === 'BAR' ? 'BAR' : 'MAIN_KITCHEN',
         sellingPrice: item.sellingPrice,
         selling_price: item.sellingPrice,
+        sellingPriceAC: item.sellingPriceAC ?? existing?.sellingPriceAC ?? existing?.selling_price_ac ?? null,
+        selling_price_ac: item.sellingPriceAC ?? existing?.selling_price_ac ?? existing?.sellingPriceAC ?? null,
+        sellingPriceNonAC: item.sellingPriceNonAC ?? existing?.sellingPriceNonAC ?? existing?.selling_price_non_ac ?? null,
+        selling_price_non_ac: item.sellingPriceNonAC ?? existing?.selling_price_non_ac ?? existing?.sellingPriceNonAC ?? null,
         dietaryType: item.dietaryType || 'VEG',
         portionSize: item.portionSize || '1 Portion',
         hasVariants: parsedVariants.length > 0,
@@ -897,8 +1026,8 @@ export class MasterMenuWorkbookService {
       itemMap.set(code, record);
     });
 
-    // 3. Soft-Archive Omitted Items (PD-019A)
-    payload.toArchive.forEach(archItem => {
+    // 3. Soft-Archive Omitted Items only after explicit user approval (PD-019A).
+    if (options.archiveOmitted === true) payload.toArchive.forEach(archItem => {
       const code = String(archItem.itemCode || archItem.item_code || archItem.id).toUpperCase().trim();
       const existing = itemMap.get(code);
       if (existing) {
@@ -1001,7 +1130,7 @@ export class MasterMenuWorkbookService {
 
     return {
       success: true,
-      message: `Menu Master successfully synchronized: ${analysisResult.diff.toCreateCount} created, ${analysisResult.diff.toUpdateCount} updated, ${analysisResult.diff.toArchiveCount} archived.`
+      message: `Local menu preview updated: ${analysisResult.diff.toCreateCount} created, ${analysisResult.diff.toUpdateCount} updated, ${options.archiveOmitted === true ? analysisResult.diff.toArchiveCount : 0} archived. No Supabase writes were made.`
     };
   }
 }
