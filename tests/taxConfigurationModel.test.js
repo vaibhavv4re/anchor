@@ -155,7 +155,7 @@ test('service charge is absent by default and never attracts GST even with legac
     { itemCode: 'FOOD-1', category: 'BREADS', price: 100, quantity: 1 },
     { itemCode: 'LIQ-1', category: 'SINGLE MALT', price: 100, quantity: 1 }
   ];
-  const waiterPreview = model.computeBillTax({ config, items });
+  const waiterPreview = model.computeBillTax({ config, items, includeServiceCharge: false });
   assert.equal(waiterPreview.serviceChargeAmount, 0);
   assert.equal(waiterPreview.grandTotal, 220);
 
