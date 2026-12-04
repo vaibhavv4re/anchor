@@ -11,6 +11,7 @@
 
 import { kitchenMenuModel } from '../../../../../businessos/platform/kitchen/kitchenMenuModel.js';
 import { masterMenuWorkbookService } from '../../../../../businessos/platform/kitchen/masterMenuWorkbookService.js';
+import { menuReviewStore } from '../../../../../businessos/platform/kitchen/menuReviewStore.js';
 
 function escapeMenuHtml(value) {
   return String(value ?? '').replace(/[&<>\"']/g, char => ({
@@ -81,6 +82,9 @@ export class KitchenMenuView {
 
     const stats = kitchenMenuModel.getStats(tenantId, { domain: 'KITCHEN' });
     const linkageStats = kitchenMenuModel.getRecipeLinkageStats(tenantId, { domain: 'KITCHEN' });
+    const reviewSession = menuReviewStore.getSession();
+    const reviewActive = Boolean(reviewSession?.active && (!tenantId || reviewSession.tenantId === tenantId));
+    const syncManifest = menuReviewStore.getManifest();
 
     this.container.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:var(--space-lg);">
