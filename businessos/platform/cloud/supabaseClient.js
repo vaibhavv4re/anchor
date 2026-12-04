@@ -281,6 +281,7 @@ export function formatRecordForTable(entityName, job) {
       area_name: p.areaName || 'Main Area',
       area_type: p.areaType || 'Indoor',
       status: p.status || 'OPEN',
+      pricing_mode: p.pricingMode || p.pricing_mode || null,
       data: p
     };
   }
@@ -641,6 +642,8 @@ export function formatRecordForTable(entityName, job) {
       category: p.category || 'GENERAL',
       description: p.description || '',
       selling_price: parseFloat(p.sellingPrice || p.selling_price) || 0,
+      selling_price_ac: p.sellingPriceAC === undefined ? (p.selling_price_ac ?? null) : (p.sellingPriceAC === null || p.sellingPriceAC === '' ? null : parseFloat(p.sellingPriceAC)),
+      selling_price_non_ac: p.sellingPriceNonAC === undefined ? (p.selling_price_non_ac ?? null) : (p.sellingPriceNonAC === null || p.sellingPriceNonAC === '' ? null : parseFloat(p.sellingPriceNonAC)),
       tax_profile: p.taxProfile || p.tax_profile || 'GST_5',
       dietary_type: p.dietaryType || p.dietary_type || 'VEG',
       portion_size: p.portionSize || p.portion_size || '1 Portion',
@@ -1204,6 +1207,8 @@ export function formatPatchForTable(entityName, patch) {
     copyIfPresent('category', 'category');
     copyIfPresent('description', 'description');
     copyIfPresent('sellingPrice', 'selling_price', v => parseFloat(v) || 0);
+    copyIfPresent('sellingPriceAC', 'selling_price_ac', v => v === null || v === '' ? null : parseFloat(v));
+    copyIfPresent('sellingPriceNonAC', 'selling_price_non_ac', v => v === null || v === '' ? null : parseFloat(v));
     copyIfPresent('taxProfile', 'tax_profile');
     copyIfPresent('dietaryType', 'dietary_type');
     copyIfPresent('portionSize', 'portion_size');
@@ -1647,7 +1652,8 @@ export function formatPatchForTable(entityName, patch) {
     copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
     copyIfPresent('areaCode', 'area_code'); copyIfPresent('areaName', 'area_name');
     copyIfPresent('areaType', 'area_type'); copyIfPresent('status', 'status');
-    result.data = { ...(p.data || p) };
+    copyIfPresent('pricingMode', 'pricing_mode');
+    result.data = { ...(p.data || p), ...(p.pricingMode !== undefined ? { pricingMode: p.pricingMode } : {}) };
   } else if (entityName === 'supplier_invoices') {
     copyIfPresent('id', 'id'); copyIfPresent('tenantId', 'tenant_id');
     copyIfPresent('supplierInvoiceNumber', 'invoice_number'); copyIfPresent('invoiceNumber', 'invoice_number');
