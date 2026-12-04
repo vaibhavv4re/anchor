@@ -78,7 +78,7 @@ class BillRevisionModel {
    * @param {Object} params { sessionId, tableNumber, tableCode, items, subtotal, discountRecords, waiterId, waiterName, tenantId, correlationId }
    * @returns {Object} Bill Revision Record
    */
-  createRevision({ sessionId, tableNumber, tableCode, items = [], subtotal = 0, discountRecords = [], waiterId = 'emp-waiter', waiterName = 'Staff', tenantId = null, correlationId = null, operationId = null, includeServiceCharge = true }) {
+  createRevision({ sessionId, tableNumber, tableCode, items = [], subtotal = 0, discountRecords = [], waiterId = 'emp-waiter', waiterName = 'Staff', tenantId = null, correlationId = null, operationId = null, includeServiceCharge = true, billingSource = 'WAITER', createdByRole = null, createdById = null, createdByName = null }) {
     const targetTenantId = this._getTenantId(tenantId);
     const primaryTenant = tenantModel.getPrimaryTenant() || {};
     
@@ -216,11 +216,18 @@ class BillRevisionModel {
           fiscalClassification: it.fiscalClassification || null,
           isLiquor: it.isLiquor === true,
           taxCategoryCode: lineTax.taxCategoryCode || it.taxCategoryCode || null,
-          taxRuleCode: lineTax.taxRuleCode || null
+          taxRuleCode: lineTax.taxRuleCode || null,
+          originalPrice: it.originalPrice !== undefined ? parseFloat(it.originalPrice) : parseFloat(it.price || it.unitPrice || 0),
+          priceOverride: it.priceOverride || null,
+          isCustom: it.isCustom === true
         };
       }),
       waiterId: waiterId || 'emp-waiter',
       waiterName: waiterName || 'Staff',
+      billingSource,
+      createdByRole,
+      createdById,
+      createdByName,
       
       // Explicit Separated Statuses
       revisionStatus: 'GENERATED', // 'GENERATED' | 'RECALLED' | 'SUPERSEDED' | 'ACCEPTED'
