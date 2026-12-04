@@ -88,6 +88,19 @@ export class KitchenMenuView {
 
     this.container.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:var(--space-lg);">
+        ${reviewActive ? `
+          <div class="card" style="padding:var(--space-md); border:2px solid var(--status-warning); background:var(--bg-surface-1);">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+              <div><strong>🧪 MENU REVIEW MODE ACTIVE — LOCAL ONLY</strong><div style="font-size:0.82rem; color:var(--text-muted); margin-top:4px;">Kitchen and Bar menu edits, variants and recipes are staged in this browser. Supabase is not updated until you explicitly sync.</div></div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn-primary" id="btn-menu-review-sync">☁️ Sync Approved Menu to Supabase</button>
+                ${syncManifest ? `<button class="btn-secondary" id="btn-menu-review-retry">↻ Retry Failed Items</button>` : ''}
+                <button class="btn-secondary" id="btn-menu-review-discard">Discard Local Review</button>
+              </div>
+            </div>
+            ${syncManifest ? `<div style="font-size:0.8rem; margin-top:8px;">Last sync: ${syncManifest.operations.filter(o => o.status === 'SYNCED').length} synced · ${syncManifest.operations.filter(o => o.status === 'FAILED').length} failed · ${syncManifest.operations.filter(o => o.status !== 'SYNCED' && o.status !== 'FAILED').length} pending</div>` : ''}
+          </div>
+        ` : ''}
         <!-- Top Menu Header -->
         <div class="card" style="background:var(--bg-surface-1); padding:var(--space-lg); border:1px solid var(--border-subtle);">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:var(--space-md);">
