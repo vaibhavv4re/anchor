@@ -324,14 +324,18 @@ class KitchenMenuModel {
     let finalVariants = Array.isArray(itemData.variants) ? [...itemData.variants] : [];
     if (!itemData.replaceVariants && existing && Array.isArray(existing.variants)) {
       existing.variants.forEach(ev => {
-        const nvMatch = finalVariants.find(v => v.name === ev.name || v.id === ev.id);
+        const nvMatch = finalVariants.find(v =>
+          (v.variantId && ev.variantId && v.variantId === ev.variantId) ||
+          (v.id && ev.id && v.id === ev.id) ||
+          (v.variantCode && ev.variantCode && v.variantCode === ev.variantCode) ||
+          ((v.variantName || v.name) && (ev.variantName || ev.name) && (v.variantName || v.name) === (ev.variantName || ev.name))
+        );
         if (nvMatch) {
-          if (nvMatch.sellingPrice === 0 && ev.sellingPrice > 0) {
-            nvMatch.sellingPrice = ev.sellingPrice;
-          }
-        } else {
-          finalVariants.push(ev);
-        }
+          if ((nvMatch.sellingPrice === undefined || nvMatch.sellingPrice === null || nvMatch.sellingPrice === 0) && ev.sellingPrice > 0) nvMatch.sellingPrice = ev.sellingPrice;
+          if (nvMatch.sellingPriceAC === undefined) nvMatch.sellingPriceAC = ev.sellingPriceAC ?? null;
+          if (nvMatch.sellingPriceNonAC === undefined) nvMatch.sellingPriceNonAC = ev.sellingPriceNonAC ?? null;
+          Object.keys(ev).forEach(key => { if (nvMatch[key] === undefined) nvMatch[key] = ev[key]; });
+        } else finalVariants.push(ev);
       });
     }
 
@@ -342,6 +346,8 @@ class KitchenMenuModel {
       category: itemData.category || (existing ? existing.category : 'GENERAL'),
       description: itemData.description || (existing ? existing.description : ''),
       sellingPrice: parseFloat(itemData.sellingPrice) || parseFloat(itemData.price) || (existing ? existing.sellingPrice : 0),
+      sellingPriceAC: itemData.sellingPriceAC !== undefined ? (itemData.sellingPriceAC === '' || itemData.sellingPriceAC === null ? null : Number(itemData.sellingPriceAC)) : (existing ? existing.sellingPriceAC ?? null : null),
+      sellingPriceNonAC: itemData.sellingPriceNonAC !== undefined ? (itemData.sellingPriceNonAC === '' || itemData.sellingPriceNonAC === null ? null : Number(itemData.sellingPriceNonAC)) : (existing ? existing.sellingPriceNonAC ?? null : null),
       taxProfile: itemData.taxProfile || (existing ? existing.taxProfile : 'GST_5'),
       dietaryType: itemData.dietaryType || (existing ? existing.dietaryType : 'VEG'),
       portionSize: itemData.portionSize || (existing ? existing.portionSize : '1 Portion'),
