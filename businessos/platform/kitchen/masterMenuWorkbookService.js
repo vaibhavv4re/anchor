@@ -19,6 +19,7 @@
  */
 
 import { offlineStore } from '../offline_store/offlineStore.js';
+import { menuReviewStore } from './menuReviewStore.js';
 import { kitchenMenuModel, isBarMenuItem, BAR_CATEGORIES } from './kitchenMenuModel.js';
 import { recipeModel } from './recipeModel.js';
 import { inventoryItemModel } from '../inventory/inventoryItemModel.js';
@@ -969,7 +970,12 @@ export class MasterMenuWorkbookService {
     const now = new Date().toISOString();
 
     // 1. Commit Categories
-    const existingCats = this.offlineStore.getCollection('menu_categories', tId) || [];
+    const liveItems = this.offlineStore.getCollection('kitchen_menu_items', tId) || [];
+    const liveCategories = this.offlineStore.getCollection('menu_categories', tId) || [];
+    const liveRecipes = this.offlineStore.getCollection('recipes', tId) || [];
+    menuReviewStore.begin({ tenantId: tId, menuItems: liveItems, categories: liveCategories, recipes: liveRecipes });
+
+    const existingCats = menuReviewStore.getCollection('menu_categories', tId) || [];
     const catMap = new Map();
     existingCats.forEach(c => catMap.set(c.categoryCode || c.code, c));
 
@@ -987,10 +993,10 @@ export class MasterMenuWorkbookService {
       };
       catMap.set(code, rec);
     });
-    this.offlineStore.setCollection('menu_categories', Array.from(catMap.values()), tId);
+    menuReviewStore.setCollection('menu_categories', Array.from(catMap.values()), tId);
 
     // 2. Commit Menu Items (Food & Bar)
-    const existingItems = this.offlineStore.getCollection('kitchen_menu_items', tId) || [];
+    const existingItems = menuReviewStore.getCollection('kitchen_menu_items', tId) || [];
     const itemMap = new Map();
     existingItems.forEach(i => {
       const code = String(i.itemCode || i.item_code || i.id).toUpperCase().trim();
@@ -1082,10 +1088,10 @@ export class MasterMenuWorkbookService {
     });
 
     const updatedMenuItems = Array.from(itemMap.values());
-    this.offlineStore.setCollection('kitchen_menu_items', updatedMenuItems, tId);
+    menuReviewStore.setCollection('kitchen_menu_items', updatedMenuItems, tId);
 
     // 4. Commit Recipes & BOMs
-    const existingRecipes = this.offlineStore.getCollection('recipes', tId) || [];
+    const existingRecipes = menuReviewStore.getCollection('recipes', tId) || [];
     const recipeMap = new Map();
     existingRecipes.forEach(r => {
       const mCode = String(r.menuItemCode || r.menu_item_code || r.menuItemId || '').toUpperCase().trim();
@@ -1157,7 +1163,7 @@ export class MasterMenuWorkbookService {
       recipeMap.set(mCode, recipeRecord);
     });
 
-    this.offlineStore.setCollection('recipes', Array.from(recipeMap.values()), tId);
+    menuReviewStore.setCollection('recipes', Array.from(recipeMap.values()), tId);
     this.offlineStore.setCollection('kitchen_menu_items', updatedMenuItems, tId);
 
     // 5. Fire Domain Event
