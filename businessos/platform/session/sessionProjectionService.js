@@ -361,7 +361,7 @@ class SessionProjectionService {
     const master = tableMasterModel.getTableMaster(session.tableId || session.table_id)
       || tableMasterModel.getTableMaster(session.tableCode || session.table_code)
       || tableMasterModel.getTableMaster(session.tableNumber || session.table_number);
-    const canonicalTableCode = getTableDisplayLabel(master)
+    const canonicalTableCode = (master ? getTableDisplayLabel(master) : null)
       || session.tableCode || session.table_code
       || `T-${String(session.tableNumber || session.table_number || 1).padStart(2, '0')}`;
     const canonicalTableNum = master ? master.tableNumber : (session.tableNumber || session.table_number || null);
