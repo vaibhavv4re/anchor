@@ -10,6 +10,7 @@ import { tableMasterModel } from '../../../../../businessos/platform/layout/tabl
 import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
 import { TaxInvoicePrintModal } from './TaxInvoicePrintModal.js';
+import { MenuBrowserView } from '../../order_management/ui/MenuBrowserView.js';
 
 const money = n => (Number(n) || 0).toFixed(2);
 const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -55,12 +56,13 @@ export class CashierEmergencyBillModal {
     this.search = '';
     this.selectedTableId = '';
     this.selectedEmployeeId = '';
+    this.menuState = { domain: 'FOOD', activeCategoryId: 'ALL', searchQuery: '' };
   }
 
   render() {
     this.root = document.createElement('div');
     this.root.className = 'lock-screen-overlay';
-    this.root.style.cssText = 'position:fixed;inset:0;z-index:999999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.72);padding:14px;';
+    this.root.style.cssText = 'position:fixed;inset:0;z-index:999999;display:flex;align-items:stretch;justify-content:stretch;background:var(--bg-app);padding:0;';
     this.paint();
     return this.root;
   }
@@ -68,98 +70,122 @@ export class CashierEmergencyBillModal {
   paint() {
     const tables = tableMasterModel.getAllMasterTables().filter(t => !['ARCHIVED','INACTIVE'].includes(String(t.status).toUpperCase()));
     const employees = activeEmployees();
-    const menu = menuMasterModel.getAllMenuItems().filter(i => i.isAvailable !== false);
-    const categories = [...new Set(menu.filter(i => (i.menuDomain || 'FOOD') === this.domain).map(i => i.category).filter(Boolean))];
-    const filtered = menu.filter(i => (i.menuDomain || 'FOOD') === this.domain
-      && (this.category === 'ALL' || i.category === this.category)
-      && (!this.search || String(i.name).toLowerCase().includes(this.search.toLowerCase())));
-    const subtotal = this.items.reduce((s,i) => s + i.price * i.quantity, 0);
-    this.root.innerHTML = `
-      <section style="width:min(1180px,98vw);max-height:94vh;overflow:auto;background:var(--bg-surface-1);color:var(--text-primary);border-radius:12px;padding:18px;box-shadow:0 20px 60px #0008;">
-        <header style="display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--border-subtle);padding-bottom:12px;">
+    this.root.innerHTML = \`
+      <section style="width:100vw;height:100vh;max-height:none;overflow:hidden;background:var(--bg-surface-1);color:var(--text-primary);display:flex;flex-direction:column;">
+        <header style="display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 22px;border-bottom:1px solid var(--border-subtle);flex-wrap:wrap;">
           <div><div style="font-size:12px;font-weight:800;color:var(--status-warning);">EMERGENCY CASHIER MODE</div><h2 style="margin:3px 0;">Generate Bill Manually</h2><small>No KOT/BOT • No inventory deduction • No stock consumption</small></div>
-          <button id="eb-close" class="btn-secondary">✕ Close</button>
-        </header>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0;">
-          <label>Table<select id="eb-table" class="input-field" style="width:100%;padding:10px;"><option value="">Select table…</option>${tables.map(t=>`<option value="${escapeHtml(t.id)}" ${this.selectedTableId===t.id?'selected':''}>${escapeHtml(t.tableCode)} (Table ${t.tableNumber})</option>`).join('')}</select></label>
-          <label>Serving employee<select id="eb-employee" class="input-field" style="width:100%;padding:10px;"><option value="">Select employee…</option>${employees.map(e=>`<option value="${escapeHtml(e.id)}" ${this.selectedEmployeeId===e.id?'selected':''}>${escapeHtml(e.name)} — ${escapeHtml(e.role)}</option>`).join('')}</select></label>
-        </div>
-        <div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:16px;">
-          <div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-              <button id="eb-food" class="btn-${this.domain==='FOOD'?'primary':'secondary'}">Food & Non-Alcoholic</button>
-              <button id="eb-bar" class="btn-${this.domain==='BAR'?'primary':'secondary'}">Bar & Liquor</button>
-              <select id="eb-category" class="input-field"><option value="ALL">All categories</option>${categories.map(c=>`<option value="${escapeHtml(c)}" ${this.category===c?'selected':''}>${escapeHtml(c)}</option>`).join('')}</select>
-              <input id="eb-search" class="input-field" placeholder="Search menu…" value="${escapeHtml(this.search)}" style="flex:1;min-width:150px;"/>
-            </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:8px;max-height:42vh;overflow:auto;">
-              ${filtered.map(i=>`<button class="eb-menu-item card" data-item="${escapeHtml(i.id)}" style="text-align:left;padding:10px;cursor:pointer;"><strong>${escapeHtml(i.name)}</strong><div style="color:var(--text-muted);font-size:12px;">${escapeHtml(i.category)}</div><div style="font-weight:800;margin-top:5px;">₹${money(i.price)}</div></button>`).join('')}
-            </div>
-            <div class="card" style="margin-top:12px;padding:12px;">
-              <strong>Add custom item</strong>
-              <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:7px;margin-top:8px;">
-                <input id="eb-custom-name" class="input-field" placeholder="Item name"/>
-                <input id="eb-custom-price" class="input-field" type="number" min="0.01" step="0.01" placeholder="Price"/>
-                <input id="eb-custom-qty" class="input-field" type="number" min="1" step="1" value="1"/>
-                <select id="eb-custom-class" class="input-field"><option value="FOOD">Food</option><option value="BEVERAGE">Non-alcoholic</option><option value="ALCOHOL">Bar/Liquor</option></select>
-              </div>
-              <button id="eb-add-custom" class="btn-secondary" style="margin-top:8px;">＋ Add custom item</button>
-            </div>
+          <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;">
+            <label>Table<select id="eb-table" class="input-field" style="display:block;min-width:150px;padding:9px;"><option value="">Select table…</option>\${tables.map(t=>\`<option value="\${escapeHtml(t.id)}" \${this.selectedTableId===t.id?'selected':''}>\${escapeHtml(t.tableCode)} (Table \${t.tableNumber})</option>\`).join('')}</select></label>
+            <label>Serving employee<select id="eb-employee" class="input-field" style="display:block;min-width:190px;padding:9px;"><option value="">Select employee…</option>\${employees.map(e=>\`<option value="\${escapeHtml(e.id)}" \${this.selectedEmployeeId===e.id?'selected':''}>\${escapeHtml(e.name)} — \${escapeHtml(e.role)}</option>\`).join('')}</select></label>
+            <button id="eb-close" class="btn-secondary" style="padding:10px 16px;">✕ Exit</button>
           </div>
-          <aside class="card" style="padding:12px;">
-            <h3 style="margin:0 0 10px;">Bill items (${this.items.length})</h3>
-            <div style="max-height:47vh;overflow:auto;">
-              ${this.items.length ? this.items.map((i,idx)=>`
+        </header>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,420px);gap:0;flex:1;min-height:0;overflow:hidden;">
+          <main style="min-width:0;min-height:0;overflow:auto;padding:16px 20px;border-right:1px solid var(--border-subtle);">
+            <div style="font-weight:800;margin-bottom:10px;">Select Food or Bar items — choose a variant where available</div>
+            <div id="eb-menu-mount"></div>
+          </main>
+          <aside style="min-width:0;min-height:0;overflow:auto;padding:16px;background:var(--bg-surface-2);">
+            <h3 style="margin:0 0 12px;">Bill items (\${this.items.length})</h3>
+            <div>
+              \${this.items.length ? this.items.map((i,idx)=>\`
                 <div style="padding:9px 0;border-bottom:1px solid var(--border-subtle);">
-                  <div style="display:flex;justify-content:space-between;gap:8px;"><strong>${escapeHtml(i.name)}</strong><button class="eb-remove" data-index="${idx}" style="color:#ef4444;">✕</button></div>
-                  <small>${escapeHtml(i.fiscalLabel)} • Original ₹${money(i.originalPrice)}</small>
-                  <div style="display:flex;gap:6px;align-items:center;margin-top:6px;">
-                    <label>Qty <input class="eb-qty input-field" data-index="${idx}" type="number" min="1" step="1" value="${i.quantity}" style="width:65px;"/></label>
-                    <label>Unit price ₹ <input class="eb-price input-field" data-index="${idx}" type="number" min="0.01" step="0.01" value="${money(i.price)}" style="width:105px;"/></label>
-                    <strong style="margin-left:auto;">₹${money(i.price*i.quantity)}</strong>
+                  <div style="display:flex;justify-content:space-between;gap:8px;"><strong>\${escapeHtml(i.name)}</strong><button class="eb-remove" data-index="\${idx}" style="color:#ef4444;">✕</button></div>
+                  <small>\${escapeHtml(i.fiscalLabel || i.taxCategoryCode || i.fiscalClassification || i.category || 'Menu item')} • Original ₹\${money(i.originalPrice)}</small>
+                  <div style="display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap;">
+                    <label>Qty <input class="eb-qty input-field" data-index="\${idx}" type="number" min="1" step="1" value="\${i.quantity}" style="width:65px;"/></label>
+                    <label>Unit price ₹ <input class="eb-price input-field" data-index="\${idx}" type="number" min="0.01" step="0.01" value="\${money(i.price)}" style="width:105px;"/></label>
+                    <strong style="margin-left:auto;">₹\${money(i.price*i.quantity)}</strong>
                   </div>
-                  ${i.price!==i.originalPrice?'<small style="color:var(--status-warning);">Price overridden for this bill only</small>':''}
-                </div>`).join('') : '<p style="color:var(--text-muted);">Add items from the menu or create a custom item.</p>'}
+                  \${i.price!==i.originalPrice?'<small style="color:var(--status-warning);">Price overridden for this bill only</small>':''}
+                </div>\`).join('') : '<p style="color:var(--text-muted);">Choose items from Food or Bar to build the bill.</p>'}
             </div>
-            <div style="display:flex;justify-content:space-between;font-size:18px;font-weight:900;padding:14px 0;"><span>Subtotal</span><span>₹${money(subtotal)}</span></div>
-            <p style="font-size:12px;color:var(--text-muted);">Final GST/VAT and service charge are calculated by Anchor’s existing billing engine when the customer copy and invoices are produced.</p>
-            <button id="eb-generate" class="btn-primary" style="width:100%;padding:13px;font-weight:900;" ${!this.items.length?'disabled':''}>Generate Bill & Print Customer Copy</button>
+            <div class="card" style="padding:12px;margin-top:14px;background:var(--bg-surface-1);">
+              <strong>Add custom item</strong>
+              <label style="display:block;margin-top:8px;">Item name<input id="eb-custom-name" class="input-field" placeholder="Custom item name" style="width:100%;margin-top:4px;"/></label>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+                <label>Billing category<select id="eb-custom-class" class="input-field" style="width:100%;margin-top:4px;">
+                  <option value="FOOD">Food</option><option value="BEVERAGE">Non-alcoholic beverage</option><option value="ALCOHOL">Bar / Liquor</option>
+                </select></label>
+                <label>Unit price<input id="eb-custom-price" class="input-field" type="number" min="0.01" step="0.01" placeholder="₹" style="width:100%;margin-top:4px;"/></label>
+              </div>
+              <label style="display:block;margin-top:8px;">Quantity<input id="eb-custom-qty" class="input-field" type="number" min="1" step="1" value="1" style="width:100%;margin-top:4px;"/></label>
+              <button id="eb-add-custom" class="btn-secondary" style="margin-top:10px;width:100%;">＋ Add custom item</button>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:19px;font-weight:900;padding:16px 0;"><span>Subtotal</span><span>₹\${money(this.items.reduce((s,i)=>s+i.price*i.quantity,0))}</span></div>
+            <p style="font-size:12px;color:var(--text-muted);">GST/VAT and service charge use Anchor’s existing billing engine.</p>
+            <button id="eb-generate" class="btn-primary" style="width:100%;padding:14px;font-weight:900;" \${!this.items.length?'disabled':''}>Generate Bill & Print Customer Copy</button>
           </aside>
         </div>
-      </section>`;
-    this.bind(tables, employees, menu);
+      </section>\`;
+    const menuMount = this.root.querySelector('#eb-menu-mount');
+    if (menuMount) {
+      const menuBrowser = new MenuBrowserView({
+        initialState: this.menuState,
+        onStateChange: state => { this.menuState = state; },
+        onSelectItem: item => this.addMenuItem(item)
+      });
+      menuMount.appendChild(menuBrowser.render());
+    }
+    this.bind(tables, employees);
   }
 
-  bind(tables, employees, menu) {
-    const q = s => this.root.querySelector(s);
+  addMenuItem(item) {
+    const variantId = item.selectedVariantId || item.variantId || null;
+    const key = \`\${item.id || item.itemId || item.itemCode}::\${variantId || 'BASE'}\`;
+    const existing = this.items.find(i => i.cartKey === key);
+    if (existing) existing.quantity += 1;
+    else {
+      const fiscal = fiscalMetadata(item, item.category);
+      const price = Number(item.price || item.sellingPrice) || 0;
+      this.items.push({
+        ...item,
+        cartKey: key,
+        itemId: item.id || item.itemId || item.itemCode,
+        itemCode: item.itemCode || item.id || item.itemId,
+        name: item.name,
+        price,
+        originalPrice: price,
+        quantity: 1,
+        selectedVariantId: variantId,
+        selectedVariantName: item.selectedVariantName || item.variantName || null,
+        isCustom: false,
+        ...fiscal,
+        fiscalLabel: fiscal.taxCategoryCode || fiscal.fiscalClassification || item.category || 'Menu item'
+      });
+    }
+    this.paint();
+  }
+
+  bind(tables, employees) {
+    const q = selector => this.root.querySelector(selector);
     q('#eb-close').onclick = () => this.onClose();
-    q('#eb-table').onchange = e => { this.selectedTableId=e.target.value; };
-    q('#eb-employee').onchange = e => { this.selectedEmployeeId=e.target.value; };
-    q('#eb-food').onclick = () => { this.domain='FOOD';this.category='ALL';this.paint(); };
-    q('#eb-bar').onclick = () => { this.domain='BAR';this.category='ALL';this.paint(); };
-    q('#eb-category').onchange = e => { this.category=e.target.value;this.paint(); };
-    q('#eb-search').oninput = e => { this.search=e.target.value; const pos=e.target.selectionStart;this.paint();q('#eb-search').focus();q('#eb-search').setSelectionRange(pos,pos); };
-    this.root.querySelectorAll('.eb-menu-item').forEach(btn=>btn.onclick=()=>{
-      const item=menu.find(i=>String(i.id)===btn.dataset.item); if(!item)return;
-      const existing=this.items.find(i=>i.itemId===item.id);
-      if(existing) existing.quantity++;
-      else {
-        const fiscal=fiscalMetadata(item,item.category);
-        this.items.push({itemId:item.id,itemCode:item.itemCode||item.id,name:item.name,category:item.category,price:Number(item.price)||0,originalPrice:Number(item.price)||0,quantity:1, ...fiscal,fiscalLabel:fiscal.taxCategoryCode});
-      }
-      this.paint();
+    q('#eb-table').onchange = e => { this.selectedTableId = e.target.value; };
+    q('#eb-employee').onchange = e => { this.selectedEmployeeId = e.target.value; };
+    this.root.querySelectorAll('.eb-remove').forEach(btn => btn.onclick = () => { this.items.splice(Number(btn.dataset.index),1); this.paint(); });
+    this.root.querySelectorAll('.eb-qty').forEach(inp => inp.onchange = () => {
+      const item=this.items[Number(inp.dataset.index)];
+      item.quantity=Math.max(1,parseInt(inp.value,10)||1);this.paint();
     });
-    this.root.querySelectorAll('.eb-remove').forEach(btn=>btn.onclick=()=>{this.items.splice(Number(btn.dataset.index),1);this.paint();});
-    this.root.querySelectorAll('.eb-qty').forEach(inp=>inp.onchange=()=>{const i=this.items[Number(inp.dataset.index)];i.quantity=Math.max(1,parseInt(inp.value,10)||1);this.paint();});
-    this.root.querySelectorAll('.eb-price').forEach(inp=>inp.onchange=()=>{const i=this.items[Number(inp.dataset.index)];const p=Number(inp.value);if(!Number.isFinite(p)||p<=0){alert('Enter a valid unit price greater than zero.');this.paint();return;}i.price=Math.round(p*100)/100;this.paint();});
-    q('#eb-add-custom').onclick=()=>{
-      const name=q('#eb-custom-name').value.trim(), price=Number(q('#eb-custom-price').value), qty=Math.max(1,parseInt(q('#eb-custom-qty').value,10)||1), cls=q('#eb-custom-class').value;
+    this.root.querySelectorAll('.eb-price').forEach(inp => inp.onchange = () => {
+      const item=this.items[Number(inp.dataset.index)], price=Number(inp.value);
+      if(!Number.isFinite(price)||price<=0){alert('Enter a valid unit price greater than zero.');this.paint();return;}
+      item.price=Math.round(price*100)/100;this.paint();
+    });
+    q('#eb-add-custom').onclick = () => {
+      const name=q('#eb-custom-name').value.trim(), price=Number(q('#eb-custom-price').value);
+      const quantity=Math.max(1,parseInt(q('#eb-custom-qty').value,10)||1), category=q('#eb-custom-class').value;
       if(!name||!Number.isFinite(price)||price<=0){alert('Enter a custom item name and a valid price.');return;}
-      const fiscal=cls==='ALCOHOL'?{taxCategoryCode:'ALCOHOL_SPIRITS',fiscalClassification:'ALCOHOL',isLiquor:true}:cls==='BEVERAGE'?{taxCategoryCode:'RESTAURANT_BEVERAGE',fiscalClassification:'NON_ALCOHOLIC_BEVERAGE',isLiquor:false}:{taxCategoryCode:'RESTAURANT_FOOD',fiscalClassification:'FOOD',isLiquor:false};
-      this.items.push({itemId:'CUSTOM-'+Date.now(),itemCode:'CUSTOM-'+Date.now(),name,category:cls==='ALCOHOL'?'CUSTOM BAR':cls==='BEVERAGE'?'CUSTOM BEVERAGE':'CUSTOM FOOD',price,originalPrice:price,quantity:qty,isCustom:true,...fiscal,fiscalLabel:fiscal.taxCategoryCode});
+      const fiscal=category==='ALCOHOL'
+        ? {taxCategoryCode:'ALCOHOL_SPIRITS',fiscalClassification:'ALCOHOL',isLiquor:true}
+        : category==='BEVERAGE'
+          ? {taxCategoryCode:'RESTAURANT_BEVERAGE',fiscalClassification:'NON_ALCOHOLIC_BEVERAGE',isLiquor:false}
+          : {taxCategoryCode:'RESTAURANT_FOOD',fiscalClassification:'FOOD',isLiquor:false};
+      const id=\`CUSTOM-\${Date.now()}\`;
+      this.items.push({itemId:id,itemCode:id,name,category:category==='ALCOHOL'?'CUSTOM BAR':category==='BEVERAGE'?'CUSTOM BEVERAGE':'CUSTOM FOOD',price,originalPrice:price,quantity,isCustom:true,...fiscal,fiscalLabel:category==='ALCOHOL'?'BAR & LIQUOR':category==='BEVERAGE'?'NON-ALCOHOLIC BEVERAGES':'FOOD'});
       this.paint();
     };
-    q('#eb-generate').onclick=()=>this.generate(tables,employees);
+    q('#eb-generate').onclick = () => this.generate(tables, employees);
   }
 
   generate(tables, employees) {
