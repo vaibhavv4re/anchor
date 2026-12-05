@@ -83,6 +83,7 @@ export class KitchenDisplaySystemView {
       if (typeof unsub === 'function') unsub();
     });
     this.unsubscribeEvents = [];
+    if (this.autoPrinter && typeof this.autoPrinter.dispose === 'function') this.autoPrinter.dispose();
     this.autoPrinter = null;
   }
 
