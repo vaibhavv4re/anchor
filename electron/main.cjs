@@ -156,13 +156,46 @@ function registerIpc() {
       throw new Error('Invalid production printer station');
     }
     const expectedType = payload.stationId === 'kitchen' ? 'KOT' : 'BOT';
-    if (!payload.ticket || typeof payload.ticket !== 'object' || payload.ticket.ticketType !== expectedType) {
+    const ticket = payload.ticket;
+    console.info('[Anchor printer IPC] ticket received', {
+      stationId: payload.stationId,
+      expectedType,
+      ticketType: ticket && ticket.ticketType,
+      ticketId: ticket && (ticket.ticketId || ticket.id),
+      orderNumber: ticket && (ticket.orderNumber || ticket.orderId),
+      destination: ticket && ticket.destination,
+      createdAt: ticket && ticket.createdAt,
+      itemCount: Array.isArray(ticket && ticket.items) ? ticket.items.length : 0,
+      transport: printerConfig.stations[payload.stationId] && printerConfig.stations[payload.stationId].transport,
+      enabled: printerConfig.stations[payload.stationId] && printerConfig.stations[payload.stationId].enabled
+    });
+    if (!ticket || typeof ticket !== 'object' || ticket.ticketType !== expectedType) {
+      console.error('[Anchor printer IPC] ticket rejected: type mismatch', { stationId: payload.stationId, expectedType, actualType: ticket && ticket.ticketType });
       throw new Error('Ticket type does not match the requested production station');
     }
-    return printProductionTicket(printerConfig, payload.stationId, payload.ticket, {
-      userDataPath: app.getPath('userData'),
-      printWindowsTicket: printHtmlToWindowsPrinter
-    });
+    try {
+      const result = await printProductionTicket(printerConfig, payload.stationId, ticket, {
+        userDataPath: app.getPath('userData'),
+        printWindowsTicket: printHtmlToWindowsPrinter
+      });
+      console.info('[Anchor printer IPC] print service accepted ticket', {
+        stationId: payload.stationId,
+        ticketId: ticket.ticketId || ticket.id,
+        accepted: result && result.accepted,
+        duplicate: result && result.duplicate,
+        inProgress: result && result.inProgress,
+        transport: result && result.transport,
+        printerName: result && result.printerName
+      });
+      return result;
+    } catch (error) {
+      console.error('[Anchor printer IPC] print service failed', {
+        stationId: payload.stationId,
+        ticketId: ticket.ticketId || ticket.id,
+        message: error && error.message ? error.message : String(error)
+      });
+      throw error;
+    }
   });
 
   ipcMain.handle('anchor:printer:print-counter-copies', async (event, copies = []) => {
