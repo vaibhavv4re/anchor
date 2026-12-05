@@ -87,7 +87,7 @@ export class PrinterSettingsView {
                   <option value="58" ${Number(s.paperWidth) === 58 ? 'selected' : ''}>58 mm</option>
                   <option value="80" ${Number(s.paperWidth) === 80 ? 'selected' : ''}>80 mm</option>
                 </select>
-                <button class="btn-secondary" data-test-station="${id}" style="margin-top:14px;width:100%;" ${s.transport === 'windows' ? 'disabled title="Windows ticket test is not wired yet"' : ''}>Test network printer</button>
+                <button class="btn-secondary" data-test-station="${id}" style="margin-top:14px;width:100%;" ${s.transport === 'windows' && id === 'counter' ? 'disabled title="Windows counter test is not included in this release"' : ''}>Test printer</button>
               </article>`;
           }).join('')}
         </div>
@@ -98,7 +98,8 @@ export class PrinterSettingsView {
       this.root.querySelector('[data-network-fields="' + id + '"]').style.display = el.value === 'network-escpos' ? '' : 'none';
       this.root.querySelector('[data-windows-fields="' + id + '"]').style.display = el.value === 'windows' ? '' : 'none';
       const test = this.root.querySelector('[data-test-station="' + id + '"]');
-      test.disabled = el.value !== 'network-escpos';
+      test.disabled = el.value === 'windows' && id === 'counter';
+      test.title = test.disabled ? 'Windows counter test is not included in this release' : '';
     }));
     this.root.querySelector('#printer-refresh').addEventListener('click', () => this.refreshWindowsPrinters());
     this.root.querySelector('#printer-save').addEventListener('click', () => this.save());
@@ -138,7 +139,9 @@ export class PrinterSettingsView {
       const current = this.collect();
       this.config = await window.anchorDesktop.savePrinterConfig(current, this._roleId());
       const result = await window.anchorDesktop.testPrinter(id, this._roleId());
-      this.setStatus('Test ticket submitted to ' + result.host + ':' + result.port + ' (' + result.bytes + ' bytes).');
+      this.setStatus(result.printerName
+        ? 'Test ticket submitted to Windows printer: ' + result.printerName
+        : 'Test ticket submitted to ' + result.host + ':' + result.port + ' (' + result.bytes + ' bytes).');
     } catch (error) { this.setStatus('Test failed: ' + error.message, true); }
   }
 
