@@ -31,6 +31,7 @@ import { offlineStore } from '../../../../../businessos/platform/offline_store/o
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
 import { BAR_COCKTAIL_CODES } from '../../../../../businessos/platform/bar/barConsumptionMapping.js';
 import { printProductionTicket } from '../../../shared/printing/standardPrint.js';
+import { createDesktopProductionAutoPrinter } from '../../../shared/printing/desktopProductionAutoPrint.js';
 
 export class BarDisplaySystemView {
   constructor(deps = {}) {
@@ -68,6 +69,7 @@ export class BarDisplaySystemView {
     this.unsubscribeEvents = [];
     this.lastTicketsHash = '';
     this.audioContext = null;
+    this.autoPrinter = createDesktopProductionAutoPrinter('bar');
   }
 
   _getDataGateway() {
@@ -120,6 +122,7 @@ export class BarDisplaySystemView {
     }
     this.unsubscribeEvents.forEach(un => typeof un === 'function' && un());
     this.unsubscribeEvents = [];
+    this.autoPrinter = null;
   }
 
   // =========================================================================
@@ -613,6 +616,7 @@ export class BarDisplaySystemView {
     if (!this.container) return;
 
     const tickets = this.getBarTickets();
+    if (this.autoPrinter) this.autoPrinter.scan(tickets);
     const queued = tickets.filter(t => t.status === 'QUEUED');
     const preparing = tickets.filter(t => t.status === 'PREPARING' || t.status === 'PARTIALLY_READY');
     const ready = tickets.filter(t => t.status === 'READY');
