@@ -47,13 +47,28 @@ export function createDesktopProductionAutoPrinter(stationId, options = {}) {
     if (disposed || job.inFlight || job.status === 'printed') return;
     if (typeof window === 'undefined' || !window.anchorDesktop ||
         typeof window.anchorDesktop.printNetworkTicket !== 'function') {
-      emitStatus(ticketKey, 'bridge-unavailable');
+      const retryDelay = retryDelaysMs[job.attempts] ?? retryDelaysMs[retryDelaysMs.length - 1];
+      emitStatus(ticketKey, 'bridge-unavailable', { retryInMs: retryDelay });
+      if (retryDelay !== undefined && !disposed) {
+        job.retryTimer = schedule(() => {
+          job.retryTimer = null;
+          submit(ticket, ticketKey, job);
+        }, retryDelay);
+      }
       return;
     }
 
     job.inFlight = true;
     job.attempts += 1;
-    emitStatus(ticketKey, 'submitting', { attempt: job.attempts });
+    emitStatus(ticketKey, 'submitting', {
+      attempt: job.attempts,
+      ticketType: ticket && ticket.ticketType,
+      destination: ticket && ticket.destination,
+      createdAt: ticket && ticket.createdAt,
+      hasTicketId: Boolean(ticket && (ticket.ticketId || ticket.id)),
+      hasOrderId: Boolean(ticket && (ticket.orderNumber || ticket.orderId)),
+      itemCount: Array.isArray(ticket && ticket.items) ? ticket.items.length : 0
+    });
     Promise.resolve()
       .then(() => window.anchorDesktop.printNetworkTicket(stationId, ticket))
       .then((result) => {
