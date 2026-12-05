@@ -1,9 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 
 const source = fs.readFileSync(
-  new URL('../restaurantos/frontend/shared/printing/desktopProductionAutoPrint.js', 'file://' + __filename),
+  path.join(__dirname, '../restaurantos/frontend/shared/printing/desktopProductionAutoPrint.js'),
   'utf8'
 );
 const helperModule = import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
