@@ -259,14 +259,15 @@ export class KitchenDisplaySystemView {
     // changes. The KDS re-renders on a 3.5s poll, realtime events and cross-tab
     // broadcasts; without this every no-op tick replaced container.innerHTML and
     // visibly flashed the whole ticket board.
-    const renderSignature = this._computeRenderSignature(tenantId);
-    if (renderSignature === this._lastRenderSignature) return;
-    this._lastRenderSignature = renderSignature;
-
-    // 1. Fetch live tickets
+    // Auto-print scanning is deliberately independent of the DOM render guard.
+    // A no-op visual refresh must never prevent a newly hydrated ticket reaching the printer.
     const allTickets = orderModel.getAllTickets(tenantId) || [];
     const kitchenTickets = allTickets.filter(t => t.destination === 'KITCHEN' && t.status !== 'SERVED' && t.status !== 'CANCELLED');
     if (this.autoPrinter) this.autoPrinter.scan(kitchenTickets);
+
+    const renderSignature = this._computeRenderSignature(tenantId);
+    if (renderSignature === this._lastRenderSignature) return;
+    this._lastRenderSignature = renderSignature;
 
     // 1b. Open cancellation requests for this station, keyed by affected ticket.
     const pendingCxls = cancellationModel.getPendingRequests('KITCHEN', tenantId);
