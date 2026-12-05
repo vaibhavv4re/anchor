@@ -36,6 +36,15 @@ async function printHtmlToWindowsPrinter({ printerName, html, paperWidth }) {
   if (!targetName || targetName.length > 256) throw new Error('A valid Windows printer name is required');
   if (typeof html !== 'string' || html.length > 250000) throw new Error('Invalid Windows print document');
 
+  const availablePrinters = await mainWindow.webContents.getPrintersAsync();
+  const selectedPrinter = availablePrinters.find((printer) =>
+    String(printer.name || '').trim().toLowerCase() === targetName.toLowerCase()
+  );
+  if (!selectedPrinter) {
+    const names = availablePrinters.map((printer) => printer.name).filter(Boolean);
+    throw new Error('Configured Windows printer is not available: "' + targetName + '". Detected: ' + (names.join(', ') || 'none'));
+  }
+
   const printWindow = new BrowserWindow({
     show: false,
     width: Number(paperWidth) === 58 ? 300 : 420,
@@ -43,27 +52,42 @@ async function printHtmlToWindowsPrinter({ printerName, html, paperWidth }) {
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
+  const withTimeout = (promise, label, timeoutMs = 15000) => Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(label + ' timed out after ' + timeoutMs + ' ms')), timeoutMs))
+  ]);
 
   try {
-    await printWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-    await new Promise((resolve) => {
-      if (printWindow.webContents.isLoading()) {
-        printWindow.webContents.once('did-finish-load', resolve);
-      } else {
-        resolve();
-      }
-    });
-    return await new Promise((resolve, reject) => {
+    await withTimeout(printWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)), 'Loading print document');
+    if (printWindow.webContents.isLoading()) {
+      await withTimeout(new Promise((resolve, reject) => {
+        const onFinish = () => { cleanup(); resolve(); };
+        const onFail = (_event, code, description) => { cleanup(); reject(new Error('Print document load failed (' + code + '): ' + description)); };
+        const cleanup = () => {
+          printWindow.webContents.removeListener('did-finish-load', onFinish);
+          printWindow.webContents.removeListener('did-fail-load', onFail);
+        };
+        printWindow.webContents.once('did-finish-load', onFinish);
+        printWindow.webContents.once('did-fail-load', onFail);
+      }), 'Waiting for print document');
+    }
+
+    const result = await withTimeout(new Promise((resolve, reject) => {
       printWindow.webContents.print({
         silent: true,
         printBackground: true,
-        deviceName: targetName,
+        deviceName: selectedPrinter.name,
         margins: { marginType: 'none' }
       }, (success, failureReason) => {
-        if (success) resolve({ accepted: true, printerName: targetName, paperWidth });
-        else reject(new Error(failureReason || 'Windows printer rejected the production ticket'));
+        if (success) resolve({ accepted: true, printerName: selectedPrinter.name, paperWidth });
+        else reject(new Error(failureReason || 'Windows printer rejected the ticket'));
       });
-    });
+    }), 'Windows print submission');
+    console.info('[Anchor printer] Windows print accepted:', selectedPrinter.name, 'paper:', paperWidth);
+    return result;
+  } catch (error) {
+    console.error('[Anchor printer] Windows print failed:', targetName, error);
+    throw error;
   } finally {
     if (!printWindow.isDestroyed()) printWindow.destroy();
   }

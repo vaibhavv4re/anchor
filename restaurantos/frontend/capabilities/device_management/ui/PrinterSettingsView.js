@@ -135,14 +135,21 @@ export class PrinterSettingsView {
   }
 
   async test(id) {
+    const button = this.root && this.root.querySelector('[data-test-station="' + id + '"]');
+    if (button) button.disabled = true;
+    this.setStatus('Submitting ' + (id === 'kitchen' ? 'Kitchen KOT' : 'Bar BOT') + ' test ticket…');
     try {
       const current = this.collect();
       this.config = await window.anchorDesktop.savePrinterConfig(current, this._roleId());
       const result = await window.anchorDesktop.testPrinter(id, this._roleId());
       this.setStatus(result.printerName
-        ? 'Test ticket submitted to Windows printer: ' + result.printerName
+        ? 'Windows accepted the test ticket for: ' + result.printerName + '. Check the printer output.'
         : 'Test ticket submitted to ' + result.host + ':' + result.port + ' (' + result.bytes + ' bytes).');
-    } catch (error) { this.setStatus('Test failed: ' + error.message, true); }
+    } catch (error) {
+      this.setStatus('Test failed: ' + (error && error.message ? error.message : String(error)), true);
+    } finally {
+      if (button && button.isConnected) button.disabled = false;
+    }
   }
 
   setStatus(message, isError = false) {
