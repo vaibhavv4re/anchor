@@ -52,25 +52,48 @@ async function printHtmlToWindowsPrinter({ printerName, html, paperWidth }) {
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
-  const withTimeout = (promise, label, timeoutMs = 15000) => Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(label + ' timed out after ' + timeoutMs + ' ms')), timeoutMs))
-  ]);
+  const withTimeout = (promise, label, timeoutMs = 15000) => {
+    let timer;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(label + ' timed out after ' + timeoutMs + ' ms')), timeoutMs);
+      })
+    ]).finally(() => clearTimeout(timer));
+  };
 
   try {
-    await withTimeout(printWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)), 'Loading print document');
-    if (printWindow.webContents.isLoading()) {
-      await withTimeout(new Promise((resolve, reject) => {
-        const onFinish = () => { cleanup(); resolve(); };
-        const onFail = (_event, code, description) => { cleanup(); reject(new Error('Print document load failed (' + code + '): ' + description)); };
-        const cleanup = () => {
-          printWindow.webContents.removeListener('did-finish-load', onFinish);
-          printWindow.webContents.removeListener('did-fail-load', onFail);
-        };
-        printWindow.webContents.once('did-finish-load', onFinish);
-        printWindow.webContents.once('did-fail-load', onFail);
-      }), 'Waiting for print document');
-    }
+    // Attach lifecycle listeners BEFORE navigation. Waiting for isLoading() after
+    // loadURL() can miss did-finish-load if the event fires between those steps.
+    const documentReady = new Promise((resolve, reject) => {
+      const contents = printWindow.webContents;
+      const cleanup = () => {
+        contents.removeListener('did-finish-load', onFinish);
+        contents.removeListener('did-fail-load', onFail);
+        contents.removeListener('render-process-gone', onRendererGone);
+      };
+      const onFinish = () => {
+        cleanup();
+        resolve();
+      };
+      const onFail = (_event, code, description, validatedURL, isMainFrame) => {
+        if (isMainFrame === false) return;
+        cleanup();
+        reject(new Error('Print document load failed (' + code + '): ' + description + (validatedURL ? ' [' + validatedURL + ']' : '')));
+      };
+      const onRendererGone = (_event, details = {}) => {
+        cleanup();
+        reject(new Error('Print document renderer exited: ' + (details.reason || 'unknown reason') + (details.exitCode != null ? ' (exit ' + details.exitCode + ')' : '')));
+      };
+      contents.once('did-finish-load', onFinish);
+      contents.on('did-fail-load', onFail);
+      contents.once('render-process-gone', onRendererGone);
+    });
+
+    const navigation = printWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    navigation.catch(() => {});
+    await withTimeout(Promise.all([navigation, documentReady]), 'Loading print document');
+    console.info('[Anchor printer] Print document loaded:', selectedPrinter.name, 'paper:', paperWidth);
 
     const result = await withTimeout(new Promise((resolve, reject) => {
       printWindow.webContents.print({
