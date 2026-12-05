@@ -38,6 +38,8 @@ jobs:
 
       - name: Standard print rendering tests
         run: npm run test:printing
+      - name: Desktop production printer tests
+        run: npm run test:desktop-printing
 
       - name: Waiter session retention regression tests
         run: npm run test:waiter-session

@@ -53,6 +53,10 @@ class ProductionRoutingEngine {
 
     const printPayload = {
       ticketType: ticket.ticketType,
+      ticketId: ticket.ticketId || ticket.id,
+      orderId: ticket.orderId,
+      tenantId: ticket.tenantId,
+      createdAt: ticket.createdAt,
       title: isBar ? 'ANCHOR BAR ORDER' : 'ANCHOR KITCHEN ORDER',
       orderNumber: ticket.orderNumber || ticket.id,
       table: ticket.tableCode || `T-${ticket.tableNumber || 1}`,

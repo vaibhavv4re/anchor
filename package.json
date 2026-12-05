@@ -22,7 +22,9 @@
     "desktop:build:win": "electron-builder --win nsis --x64 --publish never",
     "desktop:publish:win": "electron-builder --win nsis --x64 --publish always",
     "desktop:printer-smoke": "node scripts/desktop-printer-smoke.cjs",
-    "test:desktop-printer": "node --test tests/electron-printer-service.test.cjs"
+    "test:desktop-printer": "node --test tests/electron-printer-service.test.cjs",
+    "test:desktop-auto-print": "node --test tests/desktopProductionAutoPrint.test.js",
+    "test:desktop-printing": "npm run test:desktop-printer && npm run test:desktop-auto-print"
   },
   "devDependencies": {
     "electron": "^37.2.6",

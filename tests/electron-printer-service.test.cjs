@@ -141,3 +141,66 @@ test('production ticket transport sends BOT payload to the configured bar endpoi
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+
+test('Windows production ticket HTML is station-specific and escapes untrusted ticket text', () => {
+  const { buildWindowsTicketHtml } = require('../electron/printer-service.cjs');
+  const html = buildWindowsTicketHtml({
+    ticketType: 'KOT',
+    ticketId: 'KOT-TEST-1',
+    orderNumber: 'TEST-101',
+    tableCode: 'T-04',
+    items: [{ quantity: 2, name: '<script>bad()</script>', notes: 'No onion & extra spicy' }]
+  }, 80);
+  assert.match(html, /KITCHEN ORDER TICKET/);
+  assert.match(html, /80mm auto/);
+  assert.match(html, /&lt;script&gt;bad\(\)&lt;\/script&gt;/);
+  assert.match(html, /No onion &amp; extra spicy/);
+  assert.doesNotMatch(html, /<script>bad/);
+  assert.throws(() => buildWindowsTicketHtml({ ticketType: 'INVOICE', items: [] }, 80), /KOT or BOT/);
+});
+
+test('Windows production transport submits to the selected Windows queue and suppresses duplicate jobs', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { printProductionTicket } = require('../electron/printer-service.cjs');
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'anchor-printer-ledger-'));
+  const config = defaultPrinterConfig();
+  config.stations.kitchen.transport = 'windows';
+  config.stations.kitchen.windowsPrinterName = 'Kitchen Thermal';
+  const calls = [];
+  const ticket = {
+    ticketType: 'KOT',
+    ticketId: 'KOT-TEST-2',
+    orderNumber: 'ORDER-202',
+    tableCode: 'T-09',
+    createdAt: new Date().toISOString(),
+    items: [{ quantity: 1, name: 'Test Dish' }]
+  };
+  const printWindowsTicket = async (payload) => {
+    calls.push(payload);
+    return { accepted: true, printerName: payload.printerName };
+  };
+
+  try {
+    const first = await printProductionTicket(config, 'kitchen', ticket, { userDataPath, printWindowsTicket });
+    const second = await printProductionTicket(config, 'kitchen', ticket, { userDataPath, printWindowsTicket });
+    assert.equal(first.accepted, true);
+    assert.equal(first.duplicate, false);
+    assert.equal(first.printerName, 'Kitchen Thermal');
+    assert.equal(second.accepted, true);
+    assert.equal(second.duplicate, true);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].html, /Test Dish/);
+  } finally {
+    fs.rmSync(userDataPath, { recursive: true, force: true });
+  }
+});
+
+test('KOT and BOT print jobs use separate station-specific idempotency keys', () => {
+  const { getProductionPrintJobKey } = require('../electron/printer-service.cjs');
+  const kot = { ticketType: 'KOT', orderNumber: 'ORDER-303' };
+  const bot = { ticketType: 'BOT', orderNumber: 'ORDER-303' };
+  assert.notEqual(getProductionPrintJobKey('kitchen', kot), getProductionPrintJobKey('bar', bot));
+});

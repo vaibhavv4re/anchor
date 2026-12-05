@@ -156,4 +156,152 @@ async function printNetworkTicket(config, stationId, ticket) {
   return sendRaw(station.host, station.port, buildEscPosTicket(ticket, station.paperWidth));
 }
 
-module.exports = { STATIONS, defaultPrinterConfig, validatePrinterConfig, loadPrinterConfig, savePrinterConfig, buildEscPosTicket, sendRaw, testNetworkPrinter, printNetworkTicket };
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[char]));
+}
+
+function buildWindowsTicketHtml(ticket, paperWidth = 80) {
+  if (!ticket || typeof ticket !== 'object') throw new Error('Ticket data is required');
+  if (![58, 80].includes(Number(paperWidth))) throw new Error('Paper width must be 58 or 80 mm');
+  const type = String(ticket.ticketType || '').toUpperCase();
+  if (!['KOT', 'BOT'].includes(type)) throw new Error('Windows production printing accepts KOT or BOT tickets only');
+  const items = Array.isArray(ticket.items) ? ticket.items : [];
+  if (items.length > MAX_ITEMS) throw new Error('Ticket contains too many items');
+  const rows = items.map((item) => {
+    if (!item || typeof item !== 'object') return '';
+    const quantity = Math.max(1, Math.min(999, Number(item.quantity || item.qty) || 1));
+    const name = escapeHtml(item.name || item.itemName || item.itemCode || 'Item');
+    const notes = [item.notes, item.specialInstructions, item.instructions,
+      Array.isArray(item.selectedModifiers) ? item.selectedModifiers.join(', ') : item.selectedModifiers]
+      .filter(Boolean).map(escapeHtml).join(' · ');
+    return '<li><div class="item"><b>' + quantity + ' ×</b> ' + name + '</div>' +
+      (notes ? '<div class="note">' + notes + '</div>' : '') + '</li>';
+  }).join('');
+  const heading = type === 'KOT' ? 'KITCHEN ORDER TICKET' : 'BAR ORDER TICKET';
+  const ticketId = escapeHtml(ticket.ticketId || ticket.id || ticket.orderNumber || '—');
+  const orderNumber = escapeHtml(ticket.orderNumber || ticket.orderId || '—');
+  const table = escapeHtml(ticket.tableCode || ticket.tableNumber || '—');
+  const waiter = escapeHtml(ticket.waiterName || ticket.waiterId || '');
+  const createdAt = escapeHtml(ticket.createdAt || new Date().toISOString());
+  return '<!doctype html><html><head><meta charset="utf-8"><title>' + heading + '</title>' +
+    '<style>@page{size:' + Number(paperWidth) + 'mm auto;margin:0}*{box-sizing:border-box}' +
+    'html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial,sans-serif}' +
+    'body{width:' + Number(paperWidth) + 'mm;padding:3mm;font-size:11pt}' +
+    'header{text-align:center;border-bottom:1px dashed #000;padding-bottom:2mm;margin-bottom:2mm}' +
+    'h1{font-size:14pt;margin:0 0 2mm;font-weight:900}.type{font-size:18pt;font-weight:900;letter-spacing:1px}' +
+    '.meta{font-size:9pt;margin:1mm 0}.table{font-size:17pt;font-weight:900;margin:2mm 0}' +
+    'ul{list-style:none;margin:2mm 0;padding:0}li{padding:2mm 0;border-bottom:1px dashed #777;break-inside:avoid}' +
+    '.item{font-size:12pt;font-weight:700;overflow-wrap:anywhere}.note{font-size:9pt;margin:1mm 0 0 4mm;overflow-wrap:anywhere}' +
+    'footer{border-top:1px dashed #000;margin-top:2mm;padding-top:2mm;font-size:9pt}</style></head><body>' +
+    '<header><div class="type">' + type + '</div><h1>' + heading + '</h1>' +
+    '<div class="meta">Ticket: ' + ticketId + '</div><div class="meta">Order: ' + orderNumber + '</div>' +
+    '<div class="table">TABLE ' + table + '</div></header>' +
+    '<div class="meta">Created: ' + createdAt + '</div>' + (waiter ? '<div class="meta">Waiter: ' + waiter + '</div>' : '') +
+    '<ul>' + (rows || '<li>No items</li>') + '</ul>' +
+    (ticket.notes ? '<footer>' + escapeHtml(ticket.notes) + '</footer>' : '') +
+    '</body></html>';
+}
+
+function getProductionPrintJobKey(stationId, ticket) {
+  const identity = ticket && (ticket.orderId || ticket.ticketId || ticket.id || ticket.orderNumber);
+  if (!identity) throw new Error('Production ticket must include an order or ticket identifier');
+  const tenant = ticket.tenantId ? String(ticket.tenantId).slice(0, 100) + ':' : '';
+  const type = String(ticket.ticketType || '').toUpperCase();
+  const expected = stationId === 'kitchen' ? 'KOT' : 'BOT';
+  if (type !== expected) throw new Error('Ticket type does not match the requested production station');
+  return stationId + ':' + type + ':' + tenant + String(identity).slice(0, 160);
+}
+
+function loadPrintLedger(userDataPath) {
+  const filePath = path.join(userDataPath, 'production-print-ledger.json');
+  try {
+    const value = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    if (value && value.version === 1 && value.jobs && typeof value.jobs === 'object') return value;
+  } catch (_) {}
+  return { version: 1, jobs: {} };
+}
+
+function savePrintLedger(userDataPath, ledger) {
+  fs.mkdirSync(userDataPath, { recursive: true });
+  const target = path.join(userDataPath, 'production-print-ledger.json');
+  const temporary = target + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify(ledger, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(temporary, target);
+}
+
+async function printProductionTicket(config, stationId, ticket, options = {}) {
+  const station = config && config.stations && config.stations[stationId];
+  if (!station || !STATIONS[stationId] || !['kitchen', 'bar'].includes(stationId)) throw new Error('Unknown production printer station');
+  if (!station.enabled) throw new Error(STATIONS[stationId].label + ' printer is disabled');
+  const jobKey = getProductionPrintJobKey(stationId, ticket);
+  const userDataPath = options.userDataPath;
+  if (!userDataPath) throw new Error('A desktop user-data path is required for print deduplication');
+  const ledger = loadPrintLedger(userDataPath);
+  const previous = ledger.jobs[jobKey];
+  const now = Date.now();
+  if (previous && previous.status === 'printed') {
+    return { accepted: true, duplicate: true, stationId, transport: station.transport, jobKey };
+  }
+  if (previous && previous.status === 'printing' && now - Number(previous.updatedAt || 0) < 120000) {
+    return { accepted: true, duplicate: true, inProgress: true, stationId, transport: station.transport, jobKey };
+  }
+
+  ledger.jobs[jobKey] = { status: 'printing', updatedAt: now };
+  const keys = Object.keys(ledger.jobs);
+  if (keys.length > 5000) {
+    keys.sort((a, b) => Number(ledger.jobs[a].updatedAt || 0) - Number(ledger.jobs[b].updatedAt || 0));
+    for (const key of keys.slice(0, keys.length - 5000)) delete ledger.jobs[key];
+  }
+  savePrintLedger(userDataPath, ledger);
+
+  try {
+    let result;
+    if (station.transport === 'network-escpos') {
+      result = await sendRaw(station.host, station.port, buildEscPosTicket(ticket, station.paperWidth));
+    } else if (station.transport === 'windows') {
+      if (typeof options.printWindowsTicket !== 'function') throw new Error('Windows printer transport is unavailable');
+      result = await options.printWindowsTicket({
+        printerName: station.windowsPrinterName,
+        paperWidth: station.paperWidth,
+        html: buildWindowsTicketHtml(ticket, station.paperWidth)
+      });
+    } else {
+      throw new Error('Unsupported production printer transport');
+    }
+    ledger.jobs[jobKey] = { status: 'printed', updatedAt: Date.now() };
+    savePrintLedger(userDataPath, ledger);
+    return { ...result, accepted: result && result.accepted !== false, duplicate: false, stationId, transport: station.transport, jobKey };
+  } catch (error) {
+    ledger.jobs[jobKey] = { status: 'failed', updatedAt: Date.now(), error: String(error && error.message || error).slice(0, 500) };
+    savePrintLedger(userDataPath, ledger);
+    throw error;
+  }
+}
+
+async function printWindowsTestTicket(config, stationId, printWindowsTicket) {
+  const station = config && config.stations && config.stations[stationId];
+  if (!station || !STATIONS[stationId]) throw new Error('Unknown printer station');
+  if (!station.enabled) throw new Error(STATIONS[stationId].label + ' printer is disabled');
+  if (station.transport !== 'windows') throw new Error('This station is not configured for a Windows printer');
+  if (!['kitchen', 'bar'].includes(stationId)) throw new Error('Windows test tickets are currently supported for Kitchen and Bar stations');
+  if (typeof printWindowsTicket !== 'function') throw new Error('Windows printer transport is unavailable');
+  const type = stationId === 'kitchen' ? 'KOT' : 'BOT';
+  return printWindowsTicket({
+    printerName: station.windowsPrinterName,
+    paperWidth: station.paperWidth,
+    html: buildWindowsTicketHtml({
+      ticketType: type,
+      ticketId: 'TEST-ONLY',
+      orderNumber: 'TEST - NOT A SALE',
+      tableCode: 'TEST',
+      createdAt: new Date().toISOString(),
+      items: [{ quantity: 1, name: 'Printer connection test', notes: 'No sale or inventory impact' }],
+      notes: 'Windows printer test successful'
+    }, station.paperWidth)
+  });
+}
+
+module.exports = { STATIONS, defaultPrinterConfig, validatePrinterConfig, loadPrinterConfig, savePrinterConfig, buildEscPosTicket, sendRaw, testNetworkPrinter, printNetworkTicket, buildWindowsTicketHtml, getProductionPrintJobKey, printProductionTicket, printWindowsTestTicket };

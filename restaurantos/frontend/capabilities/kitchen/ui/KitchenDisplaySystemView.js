@@ -17,6 +17,7 @@ import { preparedHoldModel } from '../../../../../businessos/platform/ordering/p
 import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
 import { printProductionTicket } from '../../../shared/printing/standardPrint.js';
+import { createDesktopProductionAutoPrinter } from '../../../shared/printing/desktopProductionAutoPrint.js';
 
 export class KitchenDisplaySystemView {
   constructor(deps = {}) {
@@ -32,6 +33,7 @@ export class KitchenDisplaySystemView {
     this.unsubscribeEvents = [];
     this.lastTicketsHash = '';
     this.audioContext = null;
+    this.autoPrinter = createDesktopProductionAutoPrinter('kitchen');
   }
 
   _getDataGateway() {
@@ -81,6 +83,7 @@ export class KitchenDisplaySystemView {
       if (typeof unsub === 'function') unsub();
     });
     this.unsubscribeEvents = [];
+    this.autoPrinter = null;
   }
 
   playKitchenChime(type = 'new_order') {
@@ -262,6 +265,7 @@ export class KitchenDisplaySystemView {
     // 1. Fetch live tickets
     const allTickets = orderModel.getAllTickets(tenantId) || [];
     const kitchenTickets = allTickets.filter(t => t.destination === 'KITCHEN' && t.status !== 'SERVED' && t.status !== 'CANCELLED');
+    if (this.autoPrinter) this.autoPrinter.scan(kitchenTickets);
 
     // 1b. Open cancellation requests for this station, keyed by affected ticket.
     const pendingCxls = cancellationModel.getPendingRequests('KITCHEN', tenantId);
