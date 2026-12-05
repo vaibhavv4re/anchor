@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { loadPrinterConfig, savePrinterConfig, testNetworkPrinter, printNetworkTicket } = require('./printer-service.cjs');
+const { loadPrinterConfig, savePrinterConfig, testNetworkPrinter, printNetworkTicket, printProductionTicket, printWindowsTestTicket } = require('./printer-service.cjs');
 
 const APP_ENTRY = path.join(__dirname, '..', 'index.html');
 let mainWindow;
@@ -27,6 +27,46 @@ function assertPrinterRole(event, roleId) {
   assertTrustedSender(event);
   const canonical = String(roleId || '').toLowerCase();
   if (!['role-admin', 'role-owner', 'role-manager'].includes(canonical)) throw new Error('Printer settings require Admin, Owner or Manager access');
+}
+
+
+async function printHtmlToWindowsPrinter({ printerName, html, paperWidth }) {
+  if (process.platform !== 'win32') throw new Error('Windows printer transport is only available on Windows');
+  const targetName = String(printerName || '').trim();
+  if (!targetName || targetName.length > 256) throw new Error('A valid Windows printer name is required');
+  if (typeof html !== 'string' || html.length > 250000) throw new Error('Invalid Windows print document');
+
+  const printWindow = new BrowserWindow({
+    show: false,
+    width: Number(paperWidth) === 58 ? 300 : 420,
+    height: 1000,
+    autoHideMenuBar: true,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+  });
+
+  try {
+    await printWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    await new Promise((resolve) => {
+      if (printWindow.webContents.isLoading()) {
+        printWindow.webContents.once('did-finish-load', resolve);
+      } else {
+        resolve();
+      }
+    });
+    return await new Promise((resolve, reject) => {
+      printWindow.webContents.print({
+        silent: true,
+        printBackground: true,
+        deviceName: targetName,
+        margins: { marginType: 'none' }
+      }, (success, failureReason) => {
+        if (success) resolve({ accepted: true, printerName: targetName, paperWidth });
+        else reject(new Error(failureReason || 'Windows printer rejected the production ticket'));
+      });
+    });
+  } finally {
+    if (!printWindow.isDestroyed()) printWindow.destroy();
+  }
 }
 
 function registerIpc() {
@@ -54,6 +94,10 @@ function registerIpc() {
   ipcMain.handle('anchor:printer:test', async (event, stationId, roleId) => {
     assertPrinterRole(event, roleId);
     if (typeof stationId !== 'string' || stationId.length > 32) throw new Error('Invalid printer station');
+    const station = printerConfig.stations[stationId];
+    if (station && station.transport === 'windows') {
+      return printWindowsTestTicket(printerConfig, stationId, printHtmlToWindowsPrinter);
+    }
     return testNetworkPrinter(printerConfig, stationId);
   });
 
@@ -68,7 +112,10 @@ function registerIpc() {
     if (!payload.ticket || typeof payload.ticket !== 'object' || payload.ticket.ticketType !== expectedType) {
       throw new Error('Ticket type does not match the requested production station');
     }
-    return printNetworkTicket(printerConfig, payload.stationId, payload.ticket);
+    return printProductionTicket(printerConfig, payload.stationId, payload.ticket, {
+      userDataPath: app.getPath('userData'),
+      printWindowsTicket: printHtmlToWindowsPrinter
+    });
   });
 
   ipcMain.handle('anchor:printer:print-counter-copies', async (event, copies = []) => {
