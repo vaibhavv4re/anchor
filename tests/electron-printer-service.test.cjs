@@ -154,7 +154,7 @@ test('Windows production ticket HTML is station-specific and escapes untrusted t
   }, 80);
   assert.match(html, /KITCHEN ORDER TICKET/);
   assert.match(html, /80mm auto/);
-  assert.match(html, /&lt;script&gt;bad\\(\\)&lt;\\/script&gt;/);
+  assert.match(html, /&lt;script&gt;bad\(\)&lt;\/script&gt;/);
   assert.match(html, /No onion &amp; extra spicy/);
   assert.doesNotMatch(html, /<script>bad/);
   assert.throws(() => buildWindowsTicketHtml({ ticketType: 'INVOICE', items: [] }, 80), /KOT or BOT/);
