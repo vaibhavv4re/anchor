@@ -122,6 +122,7 @@ export class BarDisplaySystemView {
     }
     this.unsubscribeEvents.forEach(un => typeof un === 'function' && un());
     this.unsubscribeEvents = [];
+    if (this.autoPrinter && typeof this.autoPrinter.dispose === 'function') this.autoPrinter.dispose();
     this.autoPrinter = null;
   }
 
