@@ -202,17 +202,17 @@ function buildWindowsTicketHtml(ticket, paperWidth = 80) {
     '<div class="meta">Created: ' + createdAt + '</div>' + (waiter ? '<div class="meta">Waiter: ' + waiter + '</div>' : '') +
     '<ul>' + (rows || '<li>No items</li>') + '</ul>' +
     (ticket.notes ? '<footer>' + escapeHtml(ticket.notes) + '</footer>' : '') +
-    '<script>window.addEventListener("load",()=>document.documentElement.dataset.ready="true");</script>' +
     '</body></html>';
 }
 
 function getProductionPrintJobKey(stationId, ticket) {
-  const identity = ticket && (ticket.orderNumber || ticket.orderId || ticket.ticketId || ticket.id);
+  const identity = ticket && (ticket.orderId || ticket.ticketId || ticket.id || ticket.orderNumber);
   if (!identity) throw new Error('Production ticket must include an order or ticket identifier');
+  const tenant = ticket.tenantId ? String(ticket.tenantId).slice(0, 100) + ':' : '';
   const type = String(ticket.ticketType || '').toUpperCase();
   const expected = stationId === 'kitchen' ? 'KOT' : 'BOT';
   if (type !== expected) throw new Error('Ticket type does not match the requested production station');
-  return stationId + ':' + type + ':' + String(identity).slice(0, 160);
+  return stationId + ':' + type + ':' + tenant + String(identity).slice(0, 160);
 }
 
 function loadPrintLedger(userDataPath) {
