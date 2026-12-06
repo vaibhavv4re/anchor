@@ -531,9 +531,9 @@ export class CashierWorkspaceView {
     // Keep these declarations ahead of taxableAmount/taxLines to avoid a TDZ ReferenceError.
     const storedServiceChargeChoice = this._serviceChargeChoices.has(sessionId)
       ? this._serviceChargeChoices.get(sessionId)
-      : (activeRev && activeRev.serviceChargeDecisionAt
+      : (activeRev && activeRev.billingSource === 'CASHIER'
         ? activeRev.serviceChargeApplied !== false
-        : true); // Default included; saved cashier decision survives refresh.
+        : true); // Cashier revisions persist the explicit choice; otherwise default included.
     const serviceChargeLocked = Boolean(invoice || (activeRev && activeRev.invoiceStatus === 'ISSUED'));
     const taxPreview = activeRev && !serviceChargeLocked
       ? billRevisionModel.previewRevisionTax(activeRev, storedServiceChargeChoice)
@@ -1197,8 +1197,7 @@ export class CashierWorkspaceView {
             tenantId: latest.tenantId || latest.tenant_id,
             correlationId: `SC-REVIEW-${sessionId}-${Date.now()}`,
             includeServiceCharge,
-            billingSource: 'CASHIER',
-            serviceChargeDecisionAt: new Date().toISOString()
+            billingSource: 'CASHIER'
           });
           this._serviceChargeChoices.set(sessionId, includeServiceCharge);
           this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
@@ -1253,9 +1252,8 @@ export class CashierWorkspaceView {
             correlationId: `CASHIER-DISCOUNT-${sessionId}-${Date.now()}`,
             includeServiceCharge: this._serviceChargeChoices.has(sessionId)
               ? this._serviceChargeChoices.get(sessionId)
-              : (latest.serviceChargeDecisionAt ? latest.serviceChargeApplied !== false : true),
-            billingSource: 'CASHIER',
-            serviceChargeDecisionAt: latest.serviceChargeDecisionAt || null
+              : (latest.billingSource === 'CASHIER' ? latest.serviceChargeApplied !== false : true),
+            billingSource: 'CASHIER'
           });
           this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
         } catch (error) {
@@ -1275,7 +1273,7 @@ export class CashierWorkspaceView {
         const latest = billRevisionModel.getLatestRevisionForSession(this.selectedSessionId);
         const includeServiceCharge = this._serviceChargeChoices.has(this.selectedSessionId)
           ? this._serviceChargeChoices.get(this.selectedSessionId)
-          : (latest && latest.serviceChargeDecisionAt ? latest.serviceChargeApplied !== false : true);
+          : (latest && latest.billingSource === 'CASHIER' ? latest.serviceChargeApplied !== false : true);
         try {
           if (!latest) throw new Error('Bill revision not found. Please refresh the bill before issuing.');
           const issued = invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, revisionId: latest.id, cashierId, cashierName });
