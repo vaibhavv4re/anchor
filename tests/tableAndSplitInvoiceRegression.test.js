@@ -53,7 +53,9 @@ test('FOOD and BAR print documents contain only their own items and tax details'
       billClass: 'FOOD', documentTitle: 'TAX INVOICE (RESTAURANT)', invoiceNumber: 'POS/26-27/101',
       restaurantName: 'Anchor Restaurant',
       items: [{ name: 'Paneer Tikka', quantity: 1, price: 300, lineTotal: 300 }],
-      grossSales: 300, taxableAmount: 300, taxLines: [{ type: 'CGST', amount: 7.5 }],
+      grossSales: 300, discountsTotal: 30,
+      discountRecords: [{ discountType: 'CASHIER_PERCENTAGE', discountPercent: 10, reason: 'Guest courtesy', discountAmount: 30 }],
+      taxableAmount: 270, taxLines: [{ type: 'CGST', amount: 7.5 }],
       charges: [{ type: 'SERVICE_CHARGE', amount: 15 }], serviceChargeAmount: 15, grandTotal: 322.5
     },
     {
@@ -71,6 +73,8 @@ test('FOOD and BAR print documents contain only their own items and tax details'
   assert.deepEqual(foodOnly[0].items.map(i => i.name), ['Paneer Tikka']);
   assert.deepEqual(foodOnly[0].taxLines.map(t => t.type), ['CGST']);
   assert.equal(foodOnly[0].docTotal, 322.5);
+  assert.equal(foodOnly[0].discountRecords[0].reason, 'Guest courtesy');
+  assert.equal(foodOnly[0].discountRecords[0].discountAmount, 30);
 
   const pair = buildSplitInvoicePrintDocuments(invoices);
   assert.equal(pair.length, 2);
