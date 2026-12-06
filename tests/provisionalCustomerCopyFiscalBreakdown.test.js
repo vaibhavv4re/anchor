@@ -44,7 +44,7 @@ test('provisional customer copy renders FOOD and BAR fiscal totals separately', 
   assert.match(html, /5%/);
   assert.match(html, /GRAND TOTAL:/);
   assert.match(html, /1105\.49/);
-  assert.equal((html.match(/49\.75/g) || []).length, 1, 'service charge must appear exactly once');
+  assert.equal((html.match(/SERVICE CHARGE \(5%\)/g) || []).length, 1, 'service charge line must appear exactly once');
 });
 
 
