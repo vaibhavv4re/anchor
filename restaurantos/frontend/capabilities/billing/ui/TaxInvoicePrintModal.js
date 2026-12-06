@@ -122,7 +122,7 @@ export class TaxInvoicePrintModal {
     // Provisional copies must use the same default/explicit service-charge choice
     // as cashier review, even before the cashier has toggled and saved a new revision.
     const provisionalTax = this.provisional && activeRev
-      ? billRevisionModel.previewRevisionTax(activeRev, activeRev.serviceChargeDecisionAt
+      ? billRevisionModel.previewRevisionTax(activeRev, activeRev.billingSource === 'CASHIER'
         ? activeRev.serviceChargeApplied !== false
         : true)
       : null;
