@@ -531,7 +531,9 @@ export class CashierWorkspaceView {
     // Keep these declarations ahead of taxableAmount/taxLines to avoid a TDZ ReferenceError.
     const storedServiceChargeChoice = this._serviceChargeChoices.has(sessionId)
       ? this._serviceChargeChoices.get(sessionId)
-      : true; // Cashier review is where service charge is included by default.
+      : (activeRev && activeRev.serviceChargeDecisionAt
+        ? activeRev.serviceChargeApplied !== false
+        : true); // Default included; saved cashier decision survives refresh.
     const serviceChargeLocked = Boolean(invoice || (activeRev && activeRev.invoiceStatus === 'ISSUED'));
     const taxPreview = activeRev && !serviceChargeLocked
       ? billRevisionModel.previewRevisionTax(activeRev, storedServiceChargeChoice)
@@ -611,6 +613,18 @@ export class CashierWorkspaceView {
         ` : ''}
 
         ${!isIssued && !isPaid && !isRecalled ? `
+          <div class="card" style="padding:14px 16px; border:1px solid var(--border-subtle); background:var(--bg-surface-2); border-radius:8px; display:flex; flex-direction:column; gap:10px;">
+            <div>
+              <div style="font-weight:800; font-size:0.95rem;">Cashier Discount (Optional)</div>
+              <div style="font-size:0.78rem; color:var(--text-muted);">Calculated on original combined pre-tax Food + Bar value. Waiter discounts remain separate.</div>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <label style="font-size:0.82rem; font-weight:700;">Discount %</label>
+              <input id="cashier-discount-percent" type="number" min="0" max="100" step="0.01" inputmode="decimal" placeholder="0" value="${(discountRecords.find(d => d.discountType === 'CASHIER_PERCENTAGE') || {}).discountPercent || ''}" style="width:100px; padding:8px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-app); color:var(--text-primary);" />
+              <input id="cashier-discount-note" type="text" maxlength="160" placeholder="Reason / note (optional)" value="${(discountRecords.find(d => d.discountType === 'CASHIER_PERCENTAGE') || {}).reason || ''}" style="flex:1; min-width:180px; padding:8px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-app); color:var(--text-primary);" />
+              <button id="btn-apply-cashier-discount" class="btn-secondary" style="padding:8px 12px; font-weight:800;">Apply Discount</button>
+            </div>
+          </div>
           <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:14px; padding:14px 16px; border:1px solid var(--accent-primary); background:var(--bg-surface-2); border-radius:8px;">
             <div>
               <div style="font-weight:800; font-size:0.95rem;">Service Charge (5%)</div>
@@ -1182,13 +1196,70 @@ export class CashierWorkspaceView {
             waiterName: latest.waiterName,
             tenantId: latest.tenantId || latest.tenant_id,
             correlationId: `SC-REVIEW-${sessionId}-${Date.now()}`,
-            includeServiceCharge
+            includeServiceCharge,
+            billingSource: 'CASHIER',
+            serviceChargeDecisionAt: new Date().toISOString()
           });
           this._serviceChargeChoices.set(sessionId, includeServiceCharge);
           this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
         } catch (error) {
           alert(error.message || 'Unable to update the service charge. Please try again.');
           this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
+        }
+      });
+    }
+
+    // Cashier discount is additive to existing waiter discounts and is calculated
+    // against original gross pre-tax sales (not the already-discounted balance).
+    const applyCashierDiscountBtn = this.container.querySelector('#btn-apply-cashier-discount');
+    if (applyCashierDiscountBtn) {
+      applyCashierDiscountBtn.addEventListener('click', () => {
+        const sessionId = this.selectedSessionId;
+        const latest = billRevisionModel.getLatestRevisionForSession(sessionId);
+        if (!latest) return alert('Bill revision not found. Please refresh and try again.');
+        const percentInput = this.container.querySelector('#cashier-discount-percent');
+        const noteInput = this.container.querySelector('#cashier-discount-note');
+        const percent = Number(percentInput && percentInput.value);
+        if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+          return alert('Enter a valid discount percentage between 0 and 100.');
+        }
+        const gross = Number(latest.grossSales || latest.subtotal || 0);
+        const cashierAmount = Math.round(gross * percent) / 100;
+        const records = (latest.discountRecords || []).filter(d => d.discountType !== 'CASHIER_PERCENTAGE');
+        const existingDiscounts = records.reduce((sum, d) => sum + (Number(d.discountAmount) || 0), 0);
+        if (existingDiscounts + cashierAmount > gross + 0.009) {
+          return alert('Total discounts cannot exceed the original pre-tax bill value.');
+        }
+        if (percent > 0 && cashierAmount > 0) {
+          const user = this.authEngine ? this.authEngine.getCurrentSession() : null;
+          records.push({
+            discountType: 'CASHIER_PERCENTAGE',
+            source: 'CASHIER',
+            discountPercent: percent,
+            discountBase: gross,
+            discountAmount: cashierAmount,
+            reason: (noteInput && noteInput.value || '').trim(),
+            appliedById: user ? (user.employeeId || user.id || 'emp-cashier') : 'emp-cashier',
+            appliedByName: user ? (user.employeeName || user.name || 'Cashier') : 'Cashier Desk',
+            appliedAt: new Date().toISOString()
+          });
+        }
+        try {
+          billRevisionModel.createRevision({
+            sessionId, tableNumber: latest.tableNumber, tableCode: latest.tableCode,
+            items: latest.items || [], subtotal: gross, discountRecords: records,
+            waiterId: latest.waiterId, waiterName: latest.waiterName,
+            tenantId: latest.tenantId || latest.tenant_id,
+            correlationId: `CASHIER-DISCOUNT-${sessionId}-${Date.now()}`,
+            includeServiceCharge: this._serviceChargeChoices.has(sessionId)
+              ? this._serviceChargeChoices.get(sessionId)
+              : (latest.serviceChargeDecisionAt ? latest.serviceChargeApplied !== false : true),
+            billingSource: 'CASHIER',
+            serviceChargeDecisionAt: latest.serviceChargeDecisionAt || null
+          });
+          this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
+        } catch (error) {
+          alert(error.message || 'Unable to apply cashier discount.');
         }
       });
     }
@@ -1204,10 +1275,10 @@ export class CashierWorkspaceView {
         const latest = billRevisionModel.getLatestRevisionForSession(this.selectedSessionId);
         const includeServiceCharge = this._serviceChargeChoices.has(this.selectedSessionId)
           ? this._serviceChargeChoices.get(this.selectedSessionId)
-          : !(latest && latest.serviceChargeApplied === false);
+          : (latest && latest.serviceChargeDecisionAt ? latest.serviceChargeApplied !== false : true);
         try {
           if (!latest) throw new Error('Bill revision not found. Please refresh the bill before issuing.');
-          const issued = invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, cashierId, cashierName });
+          const issued = invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, revisionId: latest.id, cashierId, cashierName });
           alert(issued && issued.split
             ? `Official invoices generated: Food GST ${issued.invoiceNumber} + Bar VAT ${issued.barInvoiceNumber}. Combined payable ₹${Number(issued.combinedGrandTotal || 0).toFixed(2)}.`
             : `Official tax invoice ${issued.invoiceNumber} generated. Payable ₹${Number(issued.grandTotal || 0).toFixed(2)}.`);
