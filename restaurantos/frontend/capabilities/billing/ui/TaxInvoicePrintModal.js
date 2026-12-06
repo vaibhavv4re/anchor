@@ -118,14 +118,21 @@ export class TaxInvoicePrintModal {
     const items = activeRev ? activeRev.items : (proj ? proj.itemizedList : []);
     const grossSales = parseFloat(activeRev ? (activeRev.grossSales || activeRev.subtotal) : (invoice ? (invoice.grossSales || invoice.grandTotal) : (proj ? proj.subtotal : 0))) || 0;
     const discountsTotal = parseFloat(activeRev ? (activeRev.discountsTotal || activeRev.discounts || 0) : (invoice ? (invoice.discountsTotal || 0) : 0)) || 0;
-    const discountRecords = activeRev ? (activeRev.discountRecords || []) : [];
-    const taxableAmount = parseFloat(activeRev && activeRev.taxableAmount !== undefined ? activeRev.taxableAmount : (invoice && invoice.taxableAmount !== undefined ? invoice.taxableAmount : (grossSales - discountsTotal))) || 0;
+    const discountRecords = activeRev ? (activeRev.discountRecords || []) : (invoice ? (invoice.discountRecords || []) : []);
+    // Provisional copies must use the same default/explicit service-charge choice
+    // as cashier review, even before the cashier has toggled and saved a new revision.
+    const provisionalTax = this.provisional && activeRev
+      ? billRevisionModel.previewRevisionTax(activeRev, activeRev.serviceChargeDecisionAt
+        ? activeRev.serviceChargeApplied !== false
+        : true)
+      : null;
+    const taxableAmount = parseFloat(provisionalTax ? provisionalTax.taxableAmount : (activeRev && activeRev.taxableAmount !== undefined ? activeRev.taxableAmount : (invoice && invoice.taxableAmount !== undefined ? invoice.taxableAmount : (grossSales - discountsTotal)))) || 0;
 
-    const taxLines = activeRev ? (activeRev.taxLines || []) : [];
-    const charges = activeRev ? (activeRev.charges || []) : [];
-    const serviceCharge = parseFloat(activeRev ? activeRev.serviceChargeAmount : (invoice ? (invoice.serviceChargeAmount || 0) : 0)) || 0;
-    const serviceChargePercent = parseFloat(activeRev ? activeRev.serviceChargePercent : (invoice ? invoice.serviceChargePercent : 0)) || 0;
-    let grandTotal = parseFloat(activeRev ? activeRev.grandTotal : (invoice ? invoice.grandTotal : (proj ? proj.grandTotal : 0))) || 0;
+    const taxLines = provisionalTax ? (provisionalTax.taxLines || []) : (activeRev ? (activeRev.taxLines || []) : []);
+    const charges = provisionalTax ? (provisionalTax.charges || []) : (activeRev ? (activeRev.charges || []) : (invoice ? (invoice.charges || []) : []));
+    const serviceCharge = parseFloat(provisionalTax ? provisionalTax.serviceChargeAmount : (activeRev ? activeRev.serviceChargeAmount : (invoice ? (invoice.serviceChargeAmount || 0) : 0))) || 0;
+    const serviceChargePercent = parseFloat(provisionalTax ? provisionalTax.serviceChargePercent : (activeRev ? activeRev.serviceChargePercent : (invoice ? invoice.serviceChargePercent : 0))) || 0;
+    let grandTotal = parseFloat(provisionalTax ? provisionalTax.grandTotal : (activeRev ? activeRev.grandTotal : (invoice ? invoice.grandTotal : (proj ? proj.grandTotal : 0)))) || 0;
     if (invoice && invoice.combinedGrandTotal) {
       // Mixed settlement: the slip shows the combined payable across both records.
       grandTotal = parseFloat(invoice.combinedGrandTotal) || grandTotal;
@@ -133,8 +140,10 @@ export class TaxInvoicePrintModal {
       grandTotal = Math.round(((parseFloat(invoice.grandTotal) || 0) + (parseFloat(barInv.grandTotal) || 0)) * 100) / 100;
     }
 
-    const fiscalSections = (activeRev && Array.isArray(activeRev.fiscalSections) && activeRev.fiscalSections.length)
-      ? activeRev.fiscalSections
+    const fiscalSections = (provisionalTax && Array.isArray(provisionalTax.fiscalSections) && provisionalTax.fiscalSections.length)
+      ? provisionalTax.fiscalSections
+      : (activeRev && Array.isArray(activeRev.fiscalSections) && activeRev.fiscalSections.length)
+        ? activeRev.fiscalSections
       : (invoice && Array.isArray(invoice.fiscalSections) && invoice.fiscalSections.length)
         ? invoice.fiscalSections
         : (proj && Array.isArray(proj.fiscalSections) ? proj.fiscalSections : []);
