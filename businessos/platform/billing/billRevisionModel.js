@@ -78,7 +78,7 @@ class BillRevisionModel {
    * @param {Object} params { sessionId, tableNumber, tableCode, items, subtotal, discountRecords, waiterId, waiterName, tenantId, correlationId }
    * @returns {Object} Bill Revision Record
    */
-  createRevision({ sessionId, tableNumber, tableCode, items = [], subtotal = 0, discountRecords = [], waiterId = 'emp-waiter', waiterName = 'Staff', tenantId = null, correlationId = null, operationId = null, includeServiceCharge = false, serviceChargeDecisionAt = null, billingSource = 'WAITER', createdByRole = null, createdById = null, createdByName = null }) {
+  createRevision({ sessionId, tableNumber, tableCode, items = [], subtotal = 0, discountRecords = [], waiterId = 'emp-waiter', waiterName = 'Staff', tenantId = null, correlationId = null, operationId = null, includeServiceCharge = false, billingSource = 'WAITER', createdByRole = null, createdById = null, createdByName = null }) {
     const targetTenantId = this._getTenantId(tenantId);
     const primaryTenant = tenantModel.getPrimaryTenant() || {};
     
@@ -200,7 +200,6 @@ class BillRevisionModel {
       serviceChargePercent,
       serviceChargeAmount,
       serviceChargeApplied: includeServiceCharge,
-      serviceChargeDecisionAt: serviceChargeDecisionAt || null,
       
       grandTotal,
       grand_total: grandTotal,
