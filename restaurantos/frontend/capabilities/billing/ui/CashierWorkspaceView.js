@@ -30,7 +30,12 @@ export class CashierWorkspaceView {
     this.selectedRevisionIndex = null;
     this.activeMainTab = 'inbox'; // 'inbox' | 'invoices' | 'payments' | 'reports' | 'shift'
     this.inboxSubTab = 'needs_review'; // 'needs_review' | 'recalled' | 'awaiting_payment' | 'settled' | 'all'
-    this.dateFilter = 'today'; // 'today' | 'yesterday' | 'week' | 'month' | 'all'
+    this.dateFilter = 'today'; // legacy inbox filter; inbox remains unchanged
+    this.viewDateFilters = {
+      invoices: { preset: 'today', from: '', to: '' },
+      payments: { preset: 'today', from: '', to: '' },
+      reports: { preset: 'today', from: '', to: '' }
+    };
     this.searchQuery = '';
     this.authEngine = deps.authEngine || null;
     this.platformEventBus = deps.platformEventBus || platformEventBus;
@@ -72,24 +77,81 @@ export class CashierWorkspaceView {
     });
   }
 
-  renderDateFilterBar() {
-    const filters = [
-      { id: 'today', label: '📅 Today' },
-      { id: 'yesterday', label: '⏪ Yesterday' },
-      { id: 'week', label: '🗓️ Last 7 Days' },
-      { id: 'month', label: '📊 Last 30 Days' },
-      { id: 'all', label: '🌐 All Time' }
-    ];
+  getViewDateFilter(view) {
+    return this.viewDateFilters[view] || { preset: 'today', from: '', to: '' };
+  }
 
+  filterViewRecords(records, view, dateField) {
+    const filter = this.getViewDateFilter(view);
+    if (!Array.isArray(records)) return [];
+    if (filter.from || filter.to) {
+      const from = filter.from ? new Date(filter.from + 'T00:00:00').getTime() : -Infinity;
+      const to = filter.to ? new Date(filter.to + 'T23:59:59.999').getTime() : Infinity;
+      return records.filter(record => {
+        const raw = record[dateField] || record[dateField.replace(/[A-Z]/g, m => '_' + m.toLowerCase())] || record.createdAt || record.created_at;
+        const time = raw ? new Date(raw).getTime() : NaN;
+        return Number.isFinite(time) && time >= from && time <= to;
+      });
+    }
+    return this.filterRecordsByDateRange(records, filter.preset, dateField);
+  }
+
+  renderDateFilterBar(view) {
+    const filter = this.getViewDateFilter(view);
+    const filters = [
+      { id: 'today', label: 'Today' }, { id: 'yesterday', label: 'Yesterday' },
+      { id: 'week', label: 'Last 7 Days' }, { id: 'month', label: 'Last 30 Days' }, { id: 'all', label: 'All Time' }
+    ];
     return `
-      <div style="display:flex; align-items:center; gap:6px; background:var(--bg-surface-2); padding:4px; border-radius:8px; border:1px solid var(--border-subtle);">
-        ${filters.map(f => `
-          <button class="btn-date-filter ${this.dateFilter === f.id ? 'active' : ''}" data-date-filter="${f.id}" style="padding:6px 12px; font-size:0.78rem; font-weight:700; border-radius:6px; cursor:pointer; background:${this.dateFilter === f.id ? 'var(--accent-primary)' : 'transparent'}; color:${this.dateFilter === f.id ? '#000' : 'var(--text-secondary)'}; border:none; transition:all 0.15s ease;">
-            ${f.label}
-          </button>
-        `).join('')}
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;background:var(--bg-surface-2);padding:4px;border-radius:8px;border:1px solid var(--border-subtle);">
+          ${filters.map(f => `<button class="btn-date-filter" data-date-view="${view}" data-date-filter="${f.id}" style="padding:6px 10px;font-size:.75rem;font-weight:700;border-radius:6px;cursor:pointer;background:${!filter.from && !filter.to && filter.preset===f.id?'var(--accent-primary)':'transparent'};color:${!filter.from && !filter.to && filter.preset===f.id?'#000':'var(--text-secondary)'};border:none;">${f.label}</button>`).join('')}
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.75rem;">
+          <label>From <input type="date" class="input-field date-range-input" data-date-view="${view}" data-date-bound="from" value="${filter.from}" style="padding:5px 7px;width:145px;"></label>
+          <label>To <input type="date" class="input-field date-range-input" data-date-view="${view}" data-date-bound="to" value="${filter.to}" style="padding:5px 7px;width:145px;"></label>
+          <button class="btn-secondary btn-clear-date-range" data-date-view="${view}" style="padding:5px 9px;">Clear dates</button>
+        </div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+          <button class="btn-secondary btn-export-data" data-export-view="${view}" data-export-scope="filtered" data-export-format="csv" style="padding:5px 8px;font-size:.72rem;">Filtered CSV</button>
+          <button class="btn-secondary btn-export-data" data-export-view="${view}" data-export-scope="all" data-export-format="csv" style="padding:5px 8px;font-size:.72rem;">All CSV</button>
+          <button class="btn-secondary btn-export-data" data-export-view="${view}" data-export-scope="filtered" data-export-format="xls" style="padding:5px 8px;font-size:.72rem;">Filtered Excel</button>
+          <button class="btn-secondary btn-export-data" data-export-view="${view}" data-export-scope="all" data-export-format="xls" style="padding:5px 8px;font-size:.72rem;">All Excel</button>
+        </div>
       </div>
     `;
+  }
+
+  getExportRows(view) {
+    const tenant = tenantModel.getPrimaryTenant() || {};
+    const tenantId = tenant.tenantId || 'tenant_h0qc7wf';
+    if (view === 'invoices') {
+      const all = invoiceModel.getAllInvoices(tenantId);
+      const fields = ['invoiceNumber','financialYear','billNumber','sessionId','tableNumber','taxableAmount','grandTotal','cashierName','issuedAt'];
+      return { fields, records: all, dateField: 'issuedAt', filename: 'invoice-register' };
+    }
+    if (view === 'payments') {
+      const all = paymentModel.getAllPayments(tenantId);
+      const fields = ['paymentId','invoiceNumber','sessionId','tableNumber','paymentMethod','referenceNo','amount','receivedByName','receivedAt'];
+      return { fields, records: all, dateField: 'receivedAt', filename: 'payments-ledger' };
+    }
+    const all = invoiceModel.getAllInvoices(tenantId);
+    const fields = ['invoiceNumber','billNumber','sessionId','tableNumber','issuedAt','grossSales','discountsTotal','taxableAmount','grandTotal','cashierName'];
+    return { fields, records: all, dateField: 'issuedAt', filename: 'cashier-report-invoices' };
+  }
+
+  exportViewData(view, scope, format) {
+    const config = this.getExportRows(view);
+    const records = scope === 'all' ? config.records : this.filterViewRecords(config.records, view, config.dateField);
+    const quote = value => '"' + String(value == null ? '' : value).replace(/"/g, '""') + '"';
+    const rows = [config.fields, ...records.map(record => config.fields.map(field => record[field] !== undefined ? record[field] : record[field.replace(/[A-Z]/g, m => '_' + m.toLowerCase())]))];
+    const table = '<table><thead><tr>' + rows[0].map(v => '<th>' + quote(v) + '</th>').join('') + '</tr></thead><tbody>' + rows.slice(1).map(row => '<tr>' + row.map(v => '<td>' + quote(v) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+    const csv = rows.map(row => row.map(quote).join(',')).join('\\r\\n');
+    const content = format === 'xls' ? '\\ufeff<html><head><meta charset="UTF-8"></head><body>' + table + '</body></html>' : '\\ufeff' + csv;
+    const blob = new Blob([content], { type: format === 'xls' ? 'application/vnd.ms-excel;charset=utf-8;' : 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a'); link.href = url; link.download = config.filename + '-' + scope + (format === 'xls' ? '.xls' : '.csv');
+    document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
   }
 
   render(mountEl, sessionUser = null, subView = 'inbox') {
@@ -693,9 +755,7 @@ export class CashierWorkspaceView {
   renderInvoiceRegister() {
     const tenant = tenantModel.getPrimaryTenant() || {};
     const tenantId = tenant.tenantId || 'tenant_h0qc7wf';
-    let invoices = invoiceModel.getAllInvoices(tenantId);
-
-    invoices = this.filterRecordsByDateRange(invoices, this.dateFilter, 'issuedAt');
+    let invoices = this.filterViewRecords(invoiceModel.getAllInvoices(tenantId), 'invoices', 'issuedAt');
 
     if (this.searchQuery) {
       const q = this.searchQuery.toLowerCase();
@@ -714,7 +774,7 @@ export class CashierWorkspaceView {
             <p style="color:var(--text-muted); font-size:0.85rem; margin:2px 0 0;">Sequential FY GST financial audit log of all tax invoices issued.</p>
           </div>
           <div style="display:flex; align-items:center; gap:12px;">
-            ${this.renderDateFilterBar()}
+            ${this.renderDateFilterBar('invoices')}
             <input type="text" id="input-search-invoices" class="input-field" placeholder="🔍 Search Invoice # / Table..." value="${this.searchQuery}" style="width:240px; padding:8px 12px; font-size:0.85rem;" />
           </div>
         </div>
@@ -762,8 +822,7 @@ export class CashierWorkspaceView {
   renderPaymentsLedger() {
     const tenant = tenantModel.getPrimaryTenant() || {};
     const tenantId = tenant.tenantId || 'tenant_h0qc7wf';
-    let payments = paymentModel.getAllPayments(tenantId);
-    payments = this.filterRecordsByDateRange(payments, this.dateFilter, 'receivedAt');
+    let payments = this.filterViewRecords(paymentModel.getAllPayments(tenantId), 'payments', 'receivedAt');
 
     return `
       <div style="display:flex; flex-direction:column; width:100%; padding:20px; overflow-y:auto;">
@@ -772,7 +831,7 @@ export class CashierWorkspaceView {
             <h3 style="font-size:1.4rem; margin:0; font-weight:800;">💳 Immutable Payments Ledger</h3>
             <p style="color:var(--text-muted); font-size:0.85rem; margin:2px 0 0;">Read-only financial ledger of all settled payment transactions (CASH, UPI, CARD).</p>
           </div>
-          ${this.renderDateFilterBar()}
+          ${this.renderDateFilterBar('payments')}
         </div>
 
         <div class="card" style="padding:0; overflow:hidden; border:1px solid var(--border-subtle);">
@@ -814,9 +873,9 @@ export class CashierWorkspaceView {
   renderCashierReports() {
     const tenant = tenantModel.getPrimaryTenant() || {};
     const tenantId = tenant.tenantId || 'tenant_h0qc7wf';
-    const invoices = this.filterRecordsByDateRange(invoiceModel.getAllInvoices(tenantId), this.dateFilter, 'issuedAt');
+    const invoices = this.filterViewRecords(invoiceModel.getAllInvoices(tenantId), 'reports', 'issuedAt');
     const allPayments = paymentModel.getAllPayments(tenantId);
-    const payments = this.filterRecordsByDateRange(allPayments, this.dateFilter, 'receivedAt');
+    const payments = this.filterViewRecords(allPayments, 'reports', 'receivedAt');
     const sessions = sessionModel.getAllSessions() || [];
     const sessionById = new Map(sessions.map(s => [s.id || s.sessionId, s]));
     const revisions = (offlineStore.getCollection('bill_revisions') || []).filter(r => (r.tenantId || r.tenant_id) === tenantId);
@@ -861,8 +920,8 @@ export class CashierWorkspaceView {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
           <div><h3 style="font-size:1.4rem;margin:0;font-weight:800;">📊 Cashier Dashboard</h3>
           <p style="color:var(--text-muted);font-size:.85rem;margin:3px 0 0;">Invoice activity is grouped by issue date; collections are grouped by payment received date. Tax and charges are taken from issued invoice totals, not estimates.</p></div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${this.renderDateFilterBar()}
-            <button id="btn-export-cashier-csv" class="btn-primary" style="padding:8px 12px;">⬇ Download CSV</button>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${this.renderDateFilterBar('reports')}
+
           </div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;">
@@ -955,14 +1014,30 @@ export class CashierWorkspaceView {
       });
     }
 
-    // Date range filter buttons handler
-    this.container.querySelectorAll('.btn-date-filter').forEach(btn => {
-      btn.addEventListener('click', () => {
-        this.dateFilter = btn.dataset.dateFilter;
-        const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
-        this.updateContent(sessionUser);
-      });
-    });
+    // Independent date controls for Invoice Register, Payments Ledger and Cashier Reports.
+    this.container.querySelectorAll('.btn-date-filter').forEach(btn => btn.addEventListener('click', () => {
+      const view = btn.dataset.dateView;
+      if (!this.viewDateFilters[view]) return;
+      this.viewDateFilters[view] = { preset: btn.dataset.dateFilter, from: '', to: '' };
+      this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
+    }));
+    this.container.querySelectorAll('.date-range-input').forEach(input => input.addEventListener('change', () => {
+      const view = input.dataset.dateView, bound = input.dataset.dateBound;
+      if (!this.viewDateFilters[view]) return;
+      this.viewDateFilters[view][bound] = input.value;
+      this.viewDateFilters[view].preset = '';
+      const f = this.viewDateFilters[view];
+      if (f.from && f.to && f.from > f.to) { alert('From Date must be on or before To Date.'); f[bound] = ''; }
+      this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
+    }));
+    this.container.querySelectorAll('.btn-clear-date-range').forEach(btn => btn.addEventListener('click', () => {
+      const view = btn.dataset.dateView;
+      if (this.viewDateFilters[view]) this.viewDateFilters[view] = { preset: 'all', from: '', to: '' };
+      this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
+    }));
+    this.container.querySelectorAll('.btn-export-data').forEach(btn => btn.addEventListener('click', () => {
+      this.exportViewData(btn.dataset.exportView, btn.dataset.exportScope, btn.dataset.exportFormat);
+    }));
 
     const reportSearch = this.container.querySelector('#input-cashier-report-search');
     if (reportSearch) reportSearch.addEventListener('input', () => {
@@ -971,20 +1046,7 @@ export class CashierWorkspaceView {
         row.style.display = row.dataset.search.includes(q) ? '' : 'none';
       });
     });
-    const exportBtn = this.container.querySelector('#btn-export-cashier-csv');
-    if (exportBtn) exportBtn.addEventListener('click', () => {
-      const tenant = tenantModel.getPrimaryTenant() || {};
-      const tenantId = tenant.tenantId || 'tenant_h0qc7wf';
-      const invoices = this.filterRecordsByDateRange(invoiceModel.getAllInvoices(tenantId), this.dateFilter, 'issuedAt');
-      const payments = paymentModel.getAllPayments(tenantId);
-      const header = ['Invoice','Bill','Session','Table','Issued At','Gross Sales','Discounts','Taxable Amount','Grand Total','Cashier'];
-      const data = invoices.map(inv => [inv.invoiceNumber,inv.billNumber,inv.sessionId||inv.session_id,inv.tableNumber,inv.issuedAt,inv.grossSales,inv.discountsTotal,inv.taxableAmount,inv.grandTotal,inv.cashierName]);
-      const csv = [header,...data].map(row => row.map(v => '"' + String(v == null ? '' : v).replace(/"/g,'""') + '"').join(',')).join('\\r\\n');
-      const blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a'); link.href=url; link.download='cashier-bill-register-'+this.dateFilter+'.csv';
-      document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
-    });
+
 
     // KPI cards click handler -> sets subtab
     this.container.querySelectorAll('.kpi-card').forEach(card => {
