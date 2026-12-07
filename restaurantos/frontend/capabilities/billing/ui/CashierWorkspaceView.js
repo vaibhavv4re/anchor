@@ -133,7 +133,8 @@ export class CashierWorkspaceView {
     const unsub2 = this.platformEventBus.subscribe('bill:recalled', refresh);
     const unsub3 = this.platformEventBus.subscribe('bill:reopened', refresh);
     const unsub4 = this.platformEventBus.subscribe('invoice:issued', refresh);
-    const unsub5 = this.platformEventBus.subscribe('payment:recorded', refresh);\n    const unsubComp = this.platformEventBus.subscribe('complimentary:settled', refresh);
+    const unsub5 = this.platformEventBus.subscribe('payment:recorded', refresh);
+    const unsubComp = this.platformEventBus.subscribe('complimentary:settled', refresh);
     const unsub6 = this.platformEventBus.subscribe('session:milestone:changed', refresh);
     const unsub7 = this.platformEventBus.subscribe('bill:revision:created', refresh);
     const unsub8 = this.platformEventBus.subscribe('session:projection:updated', refresh);
