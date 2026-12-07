@@ -143,11 +143,13 @@ export class CashierWorkspaceView {
   exportViewData(view, scope, format) {
     const config = this.getExportRows(view);
     const records = scope === 'all' ? config.records : this.filterViewRecords(config.records, view, config.dateField);
+    const getValue = (record, field) => record[field] !== undefined ? record[field] : record[field.replace(/[A-Z]/g, m => '_' + m.toLowerCase())];
     const quote = value => '"' + String(value == null ? '' : value).replace(/"/g, '""') + '"';
-    const rows = [config.fields, ...records.map(record => config.fields.map(field => record[field] !== undefined ? record[field] : record[field.replace(/[A-Z]/g, m => '_' + m.toLowerCase())]))];
-    const table = '<table><thead><tr>' + rows[0].map(v => '<th>' + quote(v) + '</th>').join('') + '</tr></thead><tbody>' + rows.slice(1).map(row => '<tr>' + row.map(v => '<td>' + quote(v) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+    const rows = [config.fields, ...records.map(record => config.fields.map(field => getValue(record, field)))];
     const csv = rows.map(row => row.map(quote).join(',')).join('\\r\\n');
-    const content = format === 'xls' ? '\\ufeff<html><head><meta charset="UTF-8"></head><body>' + table + '</body></html>' : '\\ufeff' + csv;
+    const htmlEscape = value => String(value == null ? '' : value).replace(/[&<>]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch]));
+    const htmlTable = '<table border="1"><thead><tr>' + rows[0].map(v => '<th>' + htmlEscape(v) + '</th>').join('') + '</tr></thead><tbody>' + rows.slice(1).map(row => '<tr>' + row.map(v => '<td>' + htmlEscape(v) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+    const content = format === 'xls' ? '\\ufeff<html><head><meta charset="UTF-8"></head><body>' + htmlTable + '</body></html>' : '\\ufeff' + csv;
     const blob = new Blob([content], { type: format === 'xls' ? 'application/vnd.ms-excel;charset=utf-8;' : 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a'); link.href = url; link.download = config.filename + '-' + scope + (format === 'xls' ? '.xls' : '.csv');
@@ -925,8 +927,11 @@ export class CashierWorkspaceView {
           </div>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;">
-          ${[['Bills',invoices.length],['Gross sales',money(grossSales)],['Discounts',money(discounts)],['Collected',money(paidCollection)],['Complimentary',money(compValue)],['Comp bills',compRows.length],['Recalled events',recalledEvents.length],['Unpaid bills',unpaid],['Average bill',money(avgBill)],['Covers recorded',covers],['Spend / guest',covers?money(avgPerGuest):'—'],['Cash / UPI / Card',money(cash)+' / '+money(upi)+' / '+money(card)]].map(([label,value])=>`
+          ${[['Bills',invoices.length],['Gross sales',money(grossSales)],['Discounts',money(discounts)],['Collected',money(paidCollection)],['Complimentary',money(compValue)],['Comp bills',compRows.length],['Recalled events',recalledEvents.length],['Unpaid bills',unpaid],['Average bill',money(avgBill)],['Covers recorded',covers],['Spend / guest',covers?money(avgPerGuest):'—']].map(([label,value])=>`
             <div class="card" style="padding:13px;background:var(--bg-surface-2);"><div style="font-size:.7rem;color:var(--text-muted);font-weight:800;text-transform:uppercase;">${label}</div><div style="font-size:1.18rem;font-weight:800;margin-top:5px;">${value}</div></div>`).join('')}
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(150px,1fr));gap:10px;">
+          ${[['Cash',cash],['UPI',upi],['Card',card]].map(([label,value])=>`<div class="card" style="padding:13px;background:var(--bg-surface-2);"><div style="font-size:.7rem;color:var(--text-muted);font-weight:800;text-transform:uppercase;">${label}</div><div style="font-size:1.18rem;font-weight:800;margin-top:5px;">${money(value)}</div></div>`).join('')}
         </div>
         <div class="card" style="padding:14px;background:var(--bg-surface-1);">
           <div style="font-weight:800;margin-bottom:10px;">Bill Register (${rows.length})</div>
