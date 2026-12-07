@@ -146,10 +146,10 @@ export class CashierWorkspaceView {
     const getValue = (record, field) => record[field] !== undefined ? record[field] : record[field.replace(/[A-Z]/g, m => '_' + m.toLowerCase())];
     const quote = value => '"' + String(value == null ? '' : value).replace(/"/g, '""') + '"';
     const rows = [config.fields, ...records.map(record => config.fields.map(field => getValue(record, field)))];
-    const csv = rows.map(row => row.map(quote).join(',')).join('\\r\\n');
+    const csv = rows.map(row => row.map(quote).join(',')).join('\r\n');
     const htmlEscape = value => String(value == null ? '' : value).replace(/[&<>]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch]));
     const htmlTable = '<table border="1"><thead><tr>' + rows[0].map(v => '<th>' + htmlEscape(v) + '</th>').join('') + '</tr></thead><tbody>' + rows.slice(1).map(row => '<tr>' + row.map(v => '<td>' + htmlEscape(v) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
-    const content = format === 'xls' ? '\\ufeff<html><head><meta charset="UTF-8"></head><body>' + htmlTable + '</body></html>' : '\\ufeff' + csv;
+    const content = format === 'xls' ? '\ufeff<html><head><meta charset="UTF-8"></head><body>' + htmlTable + '</body></html>' : '\ufeff' + csv;
     const blob = new Blob([content], { type: format === 'xls' ? 'application/vnd.ms-excel;charset=utf-8;' : 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a'); link.href = url; link.download = config.filename + '-' + scope + (format === 'xls' ? '.xls' : '.csv');
