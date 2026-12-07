@@ -40,6 +40,7 @@ export class CashierWorkspaceView {
     this.viewSearchQueries = { invoices: '', payments: '', reports: '' };
     this.paymentMethodFilters = { payments: 'ALL', reports: 'ALL' };
     this.exportFormats = { invoices: 'csv', payments: 'csv', reports: 'csv' };
+    this.selectedReportRows = { invoices: new Set(), payments: new Set(), reports: new Set() };
     this.authEngine = deps.authEngine || null;
     this.platformEventBus = deps.platformEventBus || platformEventBus;
     this.unsubscribeEvents = [];
@@ -130,7 +131,7 @@ export class CashierWorkspaceView {
     if (view === 'invoices') {
       const records = dateFiltered(invoiceModel.getAllInvoices(tenantId), 'issuedAt')
         .filter(i => matchText([i.invoiceNumber,i.billNumber,i.tableNumber,i.cashierName,i.billClass]));
-      return { fields:['Invoice Number','Type','Financial Year','Bill Number','Table','Taxable Value','Grand Total','Cashier','Issued At'],
+      return { fields:['Invoice Number','Type','Financial Year','Bill Number','Table','Taxable Value','Grand Total','Cashier','Issued At'], keys:records.map(i=>String(i.id||i.invoiceNumber||i.invoice_number||'')),
         rows:records.map(i=>[i.invoiceNumber||i.invoice_number||'',i.billClass==='BAR'?'Liquor':'Food',i.financialYear||'',i.billNumber||'',i.tableNumber??'',Number(i.taxableAmount||0),Number(i.grandTotal||0),i.cashierName||'',i.issuedAt||i.createdAt||i.created_at||'']),
         filename:'invoice-register' };
     }
@@ -138,7 +139,7 @@ export class CashierWorkspaceView {
       const records = dateFiltered(paymentModel.getAllPayments(tenantId), 'receivedAt')
         .filter(p => (method==='ALL'||String(p.paymentMethod||p.payment_method||'').toUpperCase()===method) &&
           matchText([p.paymentId,p.invoiceNumber,p.billNumber,p.tableNumber,p.paymentMethod,p.referenceNo,p.receivedByName]));
-      return { fields:['Payment ID','Date & Time','Bill Number','Invoice Number','Table','Payment Method','Reference Number','Amount','Cashier'],
+      return { fields:['Payment ID','Date & Time','Bill Number','Invoice Number','Table','Payment Method','Reference Number','Amount','Cashier'], keys:records.map(p=>String(p.paymentId||p.id||'')),
         rows:records.map(p=>[p.paymentId||p.id||'',p.receivedAt||p.createdAt||'',p.billNumber||'',p.invoiceNumber||p.invoice_number||'',p.tableNumber??'',p.paymentMethod||p.payment_method||'',p.referenceNo||p.reference_no||'',Number(p.amount||0),p.receivedByName||'']),
         filename:'payments-ledger' };
     }
@@ -164,7 +165,7 @@ export class CashierWorkspaceView {
       const billNo=invs[0]?.billNumber||latest.billNumber||'';
       return {g,invs,ps,latest,comp,billValue,collected,guest,billNo,selected};
     }).filter(r=>(method==='ALL'||r.selected.length>0)&&matchText([r.billNo,r.sid,r.g.session.tableNumber,r.invs.map(i=>i.invoiceNumber).join(' '),r.invs[0]?.cashierName]));
-    return { fields:['Bill Number','Date & Time','Table','Pax','Food Invoice','Liquor Invoice','Bill Value','Discount','Settlement Status','Payment Methods','Collected','Outstanding','Avg Spend / Pax','Cashier'],
+    return { fields:['Bill Number','Date & Time','Table','Pax','Food Invoice','Liquor Invoice','Bill Value','Discount','Settlement Status','Payment Methods','Collected','Outstanding','Avg Spend / Pax','Cashier'], keys:rows.map(r=>String(r.sid)),
       rows:rows.map(r=>[r.billNo,r.invs[0]?.issuedAt||'',r.g.session.tableNumber??r.invs[0]?.tableNumber??'',r.guest||'Not recorded',
         r.invs.find(i=>i.billClass==='FOOD')?.invoiceNumber||r.invs.find(i=>i.billClass!=='BAR')?.invoiceNumber||'',
         r.invs.find(i=>i.billClass==='BAR')?.invoiceNumber||'',r.billValue,
@@ -177,7 +178,10 @@ export class CashierWorkspaceView {
 
   exportViewData(view) {
     const config=this.getExportRows(view);
+    const selected=this.selectedReportRows[view]||new Set();
+    if(selected.size){const keep=[];(config.keys||[]).forEach((key,index)=>{if(selected.has(key))keep.push(index);});config.rows=config.rows.filter((_,index)=>keep.includes(index));}
     const quote=value=>'"'+String(value==null?'':value).replace(/"/g,'""')+'"';
+    if(!config.rows.length){alert(selected.size?'No selected records match the current filters.':'No records match the current filters.');return;}
     const rows=[config.fields,...config.rows];
     const csv='\ufeff'+rows.map(row=>row.map(quote).join(',')).join('\r\n');
     const htmlEscape=value=>String(value==null?'':value).replace(/[&<>]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch]));
@@ -792,20 +796,20 @@ export class CashierWorkspaceView {
     const invoices=this.filterViewRecords(invoiceModel.getAllInvoices(tenantId),'invoices','issuedAt')
       .filter(i=>{const q=String(this.viewSearchQueries.invoices||'').toLowerCase();return !q||[i.invoiceNumber,i.billNumber,i.tableNumber,i.cashierName,i.billClass].some(v=>String(v??'').toLowerCase().includes(q));});
     const money=n=>'₹'+Number(n||0).toFixed(2), esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-    return `<div style="display:flex;flex-direction:column;width:100%;padding:20px;overflow:auto;gap:14px;">
-      <div><h3 style="font-size:1.35rem;margin:0;font-weight:800;">🧾 Invoice Register</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per official fiscal invoice. Food and Liquor documents remain separate and link to the same customer bill.</p></div>
+    return `<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">
+      <div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">🧾 Invoice Register</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per official fiscal invoice. Food and Liquor documents remain separate and link to the same customer bill.</p></div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         ${this.renderDateFilterBar('invoices')}
         <input id="input-search-invoices" class="input-field" placeholder="Search invoice, bill, table or cashier…" value="${esc(this.viewSearchQueries.invoices)}" style="width:230px;padding:8px 10px;">
       </div>
       <div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1100px;">
-        <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;">Invoice Number</th><th>Type</th><th>FY</th><th>Table</th><th>Bill</th><th style="text-align:right;">Taxable Value</th><th style="text-align:right;">Grand Total</th><th>Cashier</th><th>Issued</th><th>Actions</th></tr></thead><tbody>
-        ${invoices.map(i=>`<tr style="border-top:1px solid var(--border-subtle);">
+        <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="invoices" aria-label="Select all invoices"></th><th style="padding:11px;">Invoice Number</th><th>Type</th><th>FY</th><th>Table</th><th>Bill</th><th style="text-align:right;">Taxable Value</th><th style="text-align:right;">Grand Total</th><th>Cashier</th><th>Issued</th><th>Actions</th></tr></thead><tbody>
+        ${invoices.map(i=>`<tr style="border-top:1px solid var(--border-subtle);transition:background .15s;"><td style="padding:10px;"><input type="checkbox" class="select-report-row" data-select-view="invoices" data-row-key="${esc(String(i.id||i.invoiceNumber||i.invoice_number||''))}" ${this.selectedReportRows.invoices.has(String(i.id||i.invoiceNumber||i.invoice_number||''))?'checked':''}></td>
           <td style="padding:10px;font-weight:800;color:var(--accent-primary);">${esc(i.invoiceNumber||i.invoice_number)}</td><td>${i.billClass==='BAR'?'Liquor':'Food'}</td><td>${esc(i.financialYear||'—')}</td><td>${esc(i.tableNumber??'—')}</td><td>${esc(i.billNumber||'—')}</td>
           <td style="text-align:right;">${money(i.taxableAmount)}</td><td style="text-align:right;font-weight:800;">${money(i.grandTotal)}</td><td>${esc(i.cashierName||'—')}</td>
           <td>${esc(new Date(i.issuedAt||i.createdAt||i.created_at||Date.now()).toLocaleString())}</td>
           <td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-reprint-invoice" data-session-id="${esc(i.sessionId||i.session_id)}" data-invoice-id="${esc(i.id)}" style="padding:5px 7px;">Invoice</button></td>
-        </tr>`).join('')||'<tr><td colspan="10" style="padding:22px;text-align:center;color:var(--text-muted);">No invoices for this period.</td></tr>'}
+        </tr>`).join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No invoices for this period.</td></tr>'}
         </tbody></table></div></div>`;
   }
 
@@ -817,16 +821,16 @@ export class CashierWorkspaceView {
     payments=payments.filter(p=>!q||[p.paymentId,p.invoiceNumber,p.billNumber,p.tableNumber,p.paymentMethod,p.referenceNo,p.receivedByName].some(v=>String(v??'').toLowerCase().includes(q)));
     const totals=['CASH','UPI','CARD'].map(m=>[m, this.filterViewRecords(all,'payments','receivedAt').filter(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()===m).reduce((n,p)=>n+Number(p.amount||0),0)]);
     const money=n=>'₹'+Number(n||0).toFixed(2),esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-    return `<div style="display:flex;flex-direction:column;width:100%;padding:20px;overflow:auto;gap:14px;">
-      <div><h3 style="font-size:1.35rem;margin:0;font-weight:800;">💳 Payments Ledger</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per actual payment received. Split Cash/UPI/Card payments remain separate transactions.</p></div>
+    return `<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">
+      <div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">💳 Payments Ledger</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per actual payment received. Split Cash/UPI/Card payments remain separate transactions.</p></div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;">${this.renderDateFilterBar('payments')}
         <input id="input-search-payments" class="input-field" placeholder="Search payment, bill, invoice, reference…" value="${esc(this.viewSearchQueries.payments)}" style="width:250px;padding:8px 10px;">
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;">${totals.map(([m,v])=>`<div class="card" style="padding:12px 16px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.7rem;color:var(--text-muted);font-weight:800;">${m} COLLECTIONS</div><div style="font-size:1.2rem;font-weight:800;margin-top:4px;">${money(v)}</div></div>`).join('')}</div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong style="font-size:.8rem;">Payment Type</strong><select id="payment-method-filter" class="input-field" style="padding:7px 10px;width:150px;"><option value="ALL" ${filter==='ALL'?'selected':''}>All Methods</option><option value="CASH" ${filter==='CASH'?'selected':''}>Cash</option><option value="UPI" ${filter==='UPI'?'selected':''}>UPI</option><option value="CARD" ${filter==='CARD'?'selected':''}>Card</option></select></div>
       <div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1150px;">
-        <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;">Payment ID</th><th>Date & Time</th><th>Bill</th><th>Invoice</th><th>Table</th><th>Method</th><th>Reference</th><th style="text-align:right;">Amount</th><th>Cashier</th><th>Actions</th></tr></thead><tbody>
-        ${payments.map(p=>`<tr style="border-top:1px solid var(--border-subtle);"><td style="padding:10px;font-family:monospace;">${esc(p.paymentId||p.id)}</td><td>${esc(new Date(p.receivedAt||p.createdAt||p.created_at||Date.now()).toLocaleString())}</td><td>${esc(p.billNumber||'—')}</td><td style="font-weight:700;color:var(--accent-primary);">${esc(p.invoiceNumber||p.invoice_number||'—')}</td><td>${esc(p.tableNumber??'—')}</td><td>${esc(p.paymentMethod||p.payment_method||'—')}</td><td>${esc(p.referenceNo||p.reference_no||'—')}</td><td style="text-align:right;font-weight:800;">${money(p.amount)}</td><td>${esc(p.receivedByName||'Cashier')}</td><td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(p.sessionId||p.session_id)}" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-view-linked-invoices" data-session-id="${esc(p.sessionId||p.session_id)}" style="padding:5px 7px;">Invoice(s)</button></td></tr>`).join('')||'<tr><td colspan="10" style="padding:22px;text-align:center;color:var(--text-muted);">No payments for this period and payment type.</td></tr>'}
+        <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="payments" aria-label="Select all payments"></th><th style="padding:11px;">Payment ID</th><th>Date & Time</th><th>Bill</th><th>Invoice</th><th>Table</th><th>Method</th><th>Reference</th><th style="text-align:right;">Amount</th><th>Cashier</th><th>Actions</th></tr></thead><tbody>
+        ${payments.map(p=>`<tr style="border-top:1px solid var(--border-subtle);"><td style="padding:10px;"><input type="checkbox" class="select-report-row" data-select-view="payments" data-row-key="${esc(String(p.paymentId||p.id||''))}" ${this.selectedReportRows.payments.has(String(p.paymentId||p.id||''))?'checked':''}></td><td style="padding:10px;font-family:monospace;">${esc(p.paymentId||p.id)}</td><td>${esc(new Date(p.receivedAt||p.createdAt||p.created_at||Date.now()).toLocaleString())}</td><td>${esc(p.billNumber||'—')}</td><td style="font-weight:700;color:var(--accent-primary);">${esc(p.invoiceNumber||p.invoice_number||'—')}</td><td>${esc(p.tableNumber??'—')}</td><td>${esc(p.paymentMethod||p.payment_method||'—')}</td><td>${esc(p.referenceNo||p.reference_no||'—')}</td><td style="text-align:right;font-weight:800;">${money(p.amount)}</td><td>${esc(p.receivedByName||'Cashier')}</td><td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(p.sessionId||p.session_id)}" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-view-linked-invoices" data-session-id="${esc(p.sessionId||p.session_id)}" style="padding:5px 7px;">Invoice(s)</button></td></tr>`).join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No payments for this period and payment type.</td></tr>'}
         </tbody></table></div></div>`;
   }
 
@@ -860,7 +864,7 @@ export class CashierWorkspaceView {
         cashier:invs[0]?.cashierName||'—',issuedAt:invs[0]?.issuedAt||invs[0]?.createdAt||''};
     }).filter(r=>(method==='ALL'||r.selectedPayments.length>0)&&(!q||[r.invs.map(i=>i.invoiceNumber).join(' '),r.invs[0]?.billNumber,r.sid,r.session.tableNumber,r.cashier].some(v=>String(v??'').toLowerCase().includes(q))));
     const reportSessionIds=new Set(rows.map(r=>r.sid));
-    const periodReportPayments=payments.filter(p=>reportSessionIds.has(p.sessionId||p.session_id));
+    const periodReportPayments=payments.filter(p=>reportSessionIds.has(p.sessionId||p.session_id)&&(method==='ALL'||String(p.paymentMethod||p.payment_method||'').toUpperCase()===method));
     const totalBills=rows.length,gross=rows.reduce((n,r)=>n+r.invs.reduce((a,i)=>a+Number(i.grossSales||0),0),0),
       discount=rows.reduce((n,r)=>n+r.discount,0),billValue=rows.reduce((n,r)=>n+r.billValue,0),
       collected=periodReportPayments.reduce((n,p)=>n+Number(p.amount||0),0),compValue=rows.filter(r=>r.comp).reduce((n,r)=>n+r.billValue,0),
@@ -870,15 +874,15 @@ export class CashierWorkspaceView {
     const cash=methodTotal('CASH'),upi=methodTotal('UPI'),card=methodTotal('CARD');
     const compRows=rows.filter(r=>r.comp);
     const recalled=sessions.flatMap(s=>sessionAuditModel.getAuditLogsForSession(s.id||s.sessionId,tenantId)).filter(e=>String(e.eventType||e.event_type).toUpperCase().includes('RECALL')&&this.isRecordInDateRange(e.timestamp||e.createdAt,this.getViewDateFilter('reports').preset)).length;
-    return `<div style="display:flex;flex-direction:column;width:100%;padding:20px;overflow:auto;gap:14px;">
-      <div><h3 style="font-size:1.35rem;margin:0;font-weight:800;">📊 Cashier Reports</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per customer bill. Bill activity uses invoice issue date; collection and settlement use payment received records.</p></div>
+    return `<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">
+      <div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">📊 Cashier Reports</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per customer bill. Bill activity uses invoice issue date; collection and settlement use payment received records.</p></div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">${this.renderDateFilterBar('reports')}<input id="input-cashier-report-search" class="input-field" placeholder="Search bill, invoice, table or cashier…" value="${esc(this.viewSearchQueries.reports)}" style="width:250px;padding:8px 10px;"></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong style="font-size:.8rem;">Payment Type</strong><select id="report-payment-method-filter" class="input-field" style="padding:7px 10px;width:150px;"><option value="ALL" ${method==='ALL'?'selected':''}>All Methods</option><option value="CASH" ${method==='CASH'?'selected':''}>Cash</option><option value="UPI" ${method==='UPI'?'selected':''}>UPI</option><option value="CARD" ${method==='CARD'?'selected':''}>Card</option></select><span style="font-size:.75rem;color:var(--text-muted);">Payment filter applies to bill rows and report export; totals below reflect the selected bills.</span></div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;">${[['Bills',totalBills],['Bill Value',money(billValue)],['Gross Sales',money(gross)],['Discounts',money(discount)],['Collected',money(collected)],['Outstanding Bills',unpaid],['Complimentary',money(compValue)],['Average Bill',money(avgBill)],['Covers',covers],['Spend / Pax',covers?money(avgSpend):'—']].map(([l,v])=>`<div class="card" style="padding:12px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;text-transform:uppercase;">${l}</div><div style="font-size:1.12rem;font-weight:800;margin-top:4px;">${v}</div></div>`).join('')}</div>
       <div style="display:grid;grid-template-columns:repeat(3,minmax(130px,1fr));gap:9px;">${[['Cash',cash],['UPI',upi],['Card',card]].map(([l,v])=>`<div class="card" style="padding:12px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;">${l} COLLECTIONS</div><div style="font-size:1.12rem;font-weight:800;margin-top:4px;">${money(v)}</div></div>`).join('')}</div>
       <div class="card" style="padding:0;overflow:auto;"><div style="padding:12px 14px;font-weight:800;">Bill Register (${rows.length})</div><table style="width:100%;border-collapse:collapse;font-size:.78rem;min-width:1500px;">
-        <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:10px;">Bill Number</th><th>Date & Time</th><th>Table</th><th>Pax</th><th>Food Invoice</th><th>Liquor Invoice</th><th style="text-align:right;">Bill Value</th><th style="text-align:right;">Discount</th><th>Settlement</th><th>Payment Method</th><th style="text-align:right;">Collected</th><th style="text-align:right;">Outstanding</th><th style="text-align:right;">Avg / Pax</th><th>Cashier</th><th>Actions</th></tr></thead><tbody>
-        ${rows.map(r=>{const food=r.invs.find(i=>i.billClass==='FOOD')||r.invs.find(i=>i.billClass!=='BAR'),bar=r.invs.find(i=>i.billClass==='BAR');return `<tr style="border-top:1px solid var(--border-subtle);"><td style="padding:9px;font-weight:800;">${esc(r.invs[0]?.billNumber||'—')}</td><td>${esc(r.issuedAt?new Date(r.issuedAt).toLocaleString():'—')}</td><td>${esc(r.session.tableNumber??r.invs[0]?.tableNumber??'—')}</td><td style="text-align:center;">${r.guest||'Not recorded'}</td><td>${food?esc(food.invoiceNumber):'—'}</td><td>${bar?esc(bar.invoiceNumber):'—'}</td><td style="text-align:right;font-weight:800;">${money(r.billValue)}</td><td style="text-align:right;">${money(r.discount)}</td><td>${r.status}</td><td>${esc(r.paymentMethods.join(' + ')||'—')}</td><td style="text-align:right;">${money(r.collected)}</td><td style="text-align:right;">${money(r.outstanding)}</td><td style="text-align:right;">${r.guest?money(r.billValue/r.guest):'—'}</td><td>${esc(r.cashier)}</td><td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(r.sid)}" style="padding:5px 7px;">Bill</button> ${food?'<button class="btn-secondary btn-reprint-invoice" data-session-id="'+esc(r.sid)+'" data-invoice-id="'+esc(food.id)+'" style="padding:5px 7px;">Food</button>':''} ${bar?'<button class="btn-secondary btn-reprint-invoice" data-session-id="'+esc(r.sid)+'" data-invoice-id="'+esc(bar.id)+'" style="padding:5px 7px;">Liquor</button>':''}</td></tr>`;}).join('')||'<tr><td colspan="15" style="padding:22px;text-align:center;color:var(--text-muted);">No bills match this period and payment type.</td></tr>'}
+        <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:10px;"><input type="checkbox" class="select-all-rows" data-select-view="reports" aria-label="Select all bills"></th><th style="padding:10px;">Bill Number</th><th>Date & Time</th><th>Table</th><th>Pax</th><th>Food Invoice</th><th>Liquor Invoice</th><th style="text-align:right;">Bill Value</th><th style="text-align:right;">Discount</th><th>Settlement</th><th>Payment Method</th><th style="text-align:right;">Collected</th><th style="text-align:right;">Outstanding</th><th style="text-align:right;">Avg / Pax</th><th>Cashier</th><th>Actions</th></tr></thead><tbody>
+        ${rows.map(r=>{const food=r.invs.find(i=>i.billClass==='FOOD')||r.invs.find(i=>i.billClass!=='BAR'),bar=r.invs.find(i=>i.billClass==='BAR');return `<tr style="border-top:1px solid var(--border-subtle);"><td style="padding:9px;"><input type="checkbox" class="select-report-row" data-select-view="reports" data-row-key="${esc(String(r.sid))}" ${this.selectedReportRows.reports.has(String(r.sid))?'checked':''}></td><td style="padding:9px;font-weight:800;">${esc(r.invs[0]?.billNumber||'—')}</td><td>${esc(r.issuedAt?new Date(r.issuedAt).toLocaleString():'—')}</td><td>${esc(r.session.tableNumber??r.invs[0]?.tableNumber??'—')}</td><td style="text-align:center;">${r.guest||'Not recorded'}</td><td>${food?esc(food.invoiceNumber):'—'}</td><td>${bar?esc(bar.invoiceNumber):'—'}</td><td style="text-align:right;font-weight:800;">${money(r.billValue)}</td><td style="text-align:right;">${money(r.discount)}</td><td>${r.status}</td><td>${esc(r.paymentMethods.join(' + ')||'—')}</td><td style="text-align:right;">${money(r.collected)}</td><td style="text-align:right;">${money(r.outstanding)}</td><td style="text-align:right;">${r.guest?money(r.billValue/r.guest):'—'}</td><td>${esc(r.cashier)}</td><td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(r.sid)}" style="padding:5px 7px;">Bill</button> ${food?'<button class="btn-secondary btn-reprint-invoice" data-session-id="'+esc(r.sid)+'" data-invoice-id="'+esc(food.id)+'" style="padding:5px 7px;">Food</button>':''} ${bar?'<button class="btn-secondary btn-reprint-invoice" data-session-id="'+esc(r.sid)+'" data-invoice-id="'+esc(bar.id)+'" style="padding:5px 7px;">Liquor</button>':''}</td></tr>`;}).join('')||'<tr><td colspan="16" style="padding:22px;text-align:center;color:var(--text-muted);">No bills match this period and payment type.</td></tr>'}
         </tbody></table></div>
       <div class="card" style="padding:13px;"><strong>Complimentary Register</strong>${compRows.length?compRows.map(r=>`<div style="display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid var(--border-subtle);font-size:.82rem;"><span>${esc(r.invs[0]?.billNumber||r.sid)} · ${esc(r.latest.complimentaryReason||r.latest.complimentary_reason||'')}</span><strong>${money(r.billValue)}</strong></div>`).join(''):'<div style="font-size:.82rem;color:var(--text-muted);margin-top:7px;">No complimentary bills in this period.</div>'}</div>
       <div style="font-size:.72rem;color:var(--text-muted);">Covers count unique table sessions once. Missing guest counts are excluded from average spend per guest. Outstanding is calculated against all recorded payments to date, not just payments received in the selected report period.</div>
@@ -970,8 +974,25 @@ export class CashierWorkspaceView {
       this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
     }));
     this.container.querySelectorAll('.btn-export-data').forEach(btn => btn.addEventListener('click', () => {
-      this.exportViewData(btn.dataset.exportView, btn.dataset.exportScope, btn.dataset.exportFormat);
+      this.exportViewData(btn.dataset.exportView);
     }));
+
+    // Row selection is scoped to each tab. Select-all applies to the currently visible (filtered) rows.
+    this.container.querySelectorAll('.select-report-row').forEach(box => box.addEventListener('change', () => {
+      const view=box.dataset.selectView,key=box.dataset.rowKey;if(!this.selectedReportRows[view])return;
+      if(box.checked)this.selectedReportRows[view].add(key);else this.selectedReportRows[view].delete(key);
+      const count=this.selectedReportRows[view].size,button=this.container.querySelector(`.btn-export-data[data-export-view="${view}"]`);
+      if(button)button.textContent=count?`↓ Download Selected (${count})`:'↓ Download Report';
+      const all=this.container.querySelector(`.select-all-rows[data-select-view="${view}"]`);
+      if(all){const visible=[...this.container.querySelectorAll(`.select-report-row[data-select-view="${view}"]`)];all.checked=visible.length>0&&visible.every(x=>x.checked);all.indeterminate=visible.some(x=>x.checked)&&!all.checked;}
+    }));
+    this.container.querySelectorAll('.select-all-rows').forEach(box=>box.addEventListener('change',()=>{
+      const view=box.dataset.selectView;if(!this.selectedReportRows[view])return;
+      this.container.querySelectorAll(`.select-report-row[data-select-view="${view}"]`).forEach(row=>{row.checked=box.checked;if(box.checked)this.selectedReportRows[view].add(row.dataset.rowKey);else this.selectedReportRows[view].delete(row.dataset.rowKey);});
+      const button=this.container.querySelector(`.btn-export-data[data-export-view="${view}"]`),count=this.selectedReportRows[view].size;
+      if(button)button.textContent=count?`↓ Download Selected (${count})`:'↓ Download Report';
+    }));
+    ['payments','reports'].forEach(view=>{const selector=view==='reports'?'#report-payment-method-filter':'#payment-method-filter';const control=this.container.querySelector(selector);if(control)control.addEventListener('change',()=>{this.paymentMethodFilters[view]=control.value;this.updateContent(this.authEngine?this.authEngine.getCurrentSession():null);});});
 
 
 
@@ -1029,6 +1050,10 @@ export class CashierWorkspaceView {
     });
 
     // Search query listener for Invoice Register
+    const reportSearch=this.container.querySelector('#input-cashier-report-search');
+    if(reportSearch)reportSearch.addEventListener('input',e=>{this.viewSearchQueries.reports=e.target.value;const pos=reportSearch.selectionStart;this.updateContent(this.authEngine?this.authEngine.getCurrentSession():null);const next=this.container.querySelector('#input-cashier-report-search');if(next){next.focus();next.setSelectionRange(pos,pos);}});
+    const paymentSearch=this.container.querySelector('#input-search-payments');
+    if(paymentSearch)paymentSearch.addEventListener('input',e=>{this.viewSearchQueries.payments=e.target.value;const pos=paymentSearch.selectionStart;this.updateContent(this.authEngine?this.authEngine.getCurrentSession():null);const next=this.container.querySelector('#input-search-payments');if(next){next.focus();next.setSelectionRange(pos,pos);}});
     const searchInput = this.container.querySelector('#input-search-invoices');
     if (searchInput) {
       searchInput.addEventListener('input', (e) => {
