@@ -167,7 +167,7 @@ export class CashierWorkspaceView {
       const billNo=invs[0]?.billNumber||latest.billNumber||'';
       return {g,invs,ps,latest,comp,billValue,collected,guest,billNo,selected};
     }).filter(r=>(method==='ALL'||r.selected.length>0)&&matchText([r.billNo,r.sid,r.g.session.tableNumber,r.invs.map(i=>i.invoiceNumber).join(' '),r.invs[0]?.cashierName]));
-    return { fields:['Bill Number','Date & Time','Table','Pax','Food Invoice','Liquor Invoice','Bill Value','Discount','Settlement Status','Payment Methods','Collected','Outstanding','Avg Spend / Pax','Cashier'], keys:rows.map(r=>String(r.sid)),
+    return { fields:['Bill Number','Date & Time','Table','Pax','Food Invoice','Liquor Invoice','Bill Value','Discount','Settlement Status','Payment Methods','Collected','Outstanding','Avg Spend / Pax','Cashier'], keys:rows.map(r=>String(r.g.sid)),
       rows:rows.map(r=>[r.billNo,r.invs[0]?.issuedAt||'',r.g.session.tableNumber??r.invs[0]?.tableNumber??'',r.guest||'Not recorded',
         r.invs.find(i=>i.billClass==='FOOD')?.invoiceNumber||r.invs.find(i=>i.billClass!=='BAR')?.invoiceNumber||'',
         r.invs.find(i=>i.billClass==='BAR')?.invoiceNumber||'',r.billValue,
