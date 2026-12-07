@@ -39,6 +39,22 @@ export function calculateSplitInvoiceTotals(foodSection = {}, barSection = {}, s
   };
 }
 
+function allocateSectionDiscountRecords(records = [], sectionDiscount = 0, totalDiscount = 0) {
+  const source = Array.isArray(records) ? records : [];
+  const sectionAmount = roundInvoiceMoney(sectionDiscount);
+  const totalAmount = roundInvoiceMoney(totalDiscount);
+  if (!source.length || sectionAmount <= 0 || totalAmount <= 0) return [];
+  let allocated = 0;
+  return source.map((record, index) => {
+    const original = Number(record.discountAmount) || 0;
+    const amount = index === source.length - 1
+      ? roundInvoiceMoney(sectionAmount - allocated)
+      : roundInvoiceMoney(sectionAmount * (original / totalAmount));
+    allocated = roundInvoiceMoney(allocated + amount);
+    return { ...record, discountAmount: amount, allocatedSectionDiscount: true };
+  }).filter(record => record.discountAmount > 0);
+}
+
 export function buildSplitInvoicePrintDocuments(invoices = [], fallback = {}) {
   return (Array.isArray(invoices) ? invoices : [])
     .filter(invoice => invoice && (invoice.billClass === 'FOOD' || invoice.billClass === 'BAR'))
@@ -59,7 +75,7 @@ export function buildSplitInvoicePrintDocuments(invoices = [], fallback = {}) {
       items: Array.isArray(invoice.items) ? invoice.items : [],
       grossSales: Number(invoice.grossSales ?? invoice.subtotal ?? 0) || 0,
       discountsTotal: Number(invoice.discountsTotal || 0) || 0,
-      discountRecords: [],
+      discountRecords: Array.isArray(invoice.discountRecords) ? invoice.discountRecords : [],
       taxableAmount: Number(invoice.taxableAmount ?? 0) || 0,
       taxLines: Array.isArray(invoice.taxLines) ? invoice.taxLines : [],
       charges: Array.isArray(invoice.charges) ? invoice.charges : [],
@@ -284,7 +300,8 @@ class InvoiceModel {
       financialYear: foodSeq.financialYear, invoiceSeries: foodSeq.invoiceSeries,
       invoiceSequence: foodSeq.invoiceSequence, invoiceNumber: foodSeq.invoiceNumber, invoice_number: foodSeq.invoiceNumber,
       items: foodSec.items,
-      grossSales: foodSec.subtotal, discountsTotal: foodSec.discounts || 0, discountRecords: [],
+      grossSales: foodSec.subtotal, discountsTotal: foodSec.discounts || 0,
+      discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], foodSec.discounts || 0, rev.discountsTotal || 0),
       taxableAmount: foodSec.taxableAmount, taxLines: foodSec.taxLines || [], charges: foodCharges,
       cgstAmount: foodSec.cgstAmount, sgstAmount: foodSec.sgstAmount, igstAmount: foodSec.igstAmount, vatAmount: 0,
       serviceChargeAmount: splitTotals.foodServiceChargeAmount, sectionTotal: splitTotals.foodGrandTotal, grandTotal: splitTotals.foodGrandTotal,
@@ -308,7 +325,8 @@ class InvoiceModel {
       financialYear: barSeq.financialYear, invoiceSeries: barSeq.invoiceSeries,
       invoiceSequence: barSeq.invoiceSequence, invoiceNumber: barSeq.invoiceNumber, invoice_number: barSeq.invoiceNumber,
       items: barSec.items,
-      grossSales: barSec.subtotal, discountsTotal: barSec.discounts || 0, discountRecords: [],
+      grossSales: barSec.subtotal, discountsTotal: barSec.discounts || 0,
+      discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], barSec.discounts || 0, rev.discountsTotal || 0),
       taxableAmount: barSec.taxableAmount, taxLines: barSec.taxLines || [], charges: barCharges,
       cgstAmount: 0, sgstAmount: 0, igstAmount: 0, vatAmount: barSec.vatAmount,
       serviceChargeAmount: splitTotals.barServiceChargeAmount, sectionTotal: splitTotals.barGrandTotal, grandTotal: splitTotals.barGrandTotal,

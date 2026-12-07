@@ -166,3 +166,36 @@ test('service charge is absent by default and never attracts GST even with legac
   assert.equal(cashierPreview.vatAmount, 10);
   assert.equal(cashierPreview.grandTotal, 225);
 });
+
+test('cashier percentage discount is additive to waiter discounts on original combined gross and allocated across Food + Bar', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  const result = model.computeBillTax({
+    config,
+    includeServiceCharge: false,
+    items: [
+      { itemCode: 'FOOD-DISC', category: 'BREADS', price: 4000, quantity: 1 },
+      { itemCode: 'BAR-DISC', category: 'SINGLE MALT', price: 2000, quantity: 1 }
+    ],
+    discountRecords: [
+      { discountType: 'WAITER', discountAmount: 300 },
+      { discountType: 'CASHIER_PERCENTAGE', discountPercent: 5, discountBase: 6000, discountAmount: 300 }
+    ]
+  });
+
+  assert.equal(result.grossSales, 6000);
+  assert.equal(result.discountsTotal, 600);
+  assert.equal(result.taxableAmount, 5400);
+  assert.equal(result.fiscalSections.find(section => section.section === 'FOOD').discounts, 400);
+  assert.equal(result.fiscalSections.find(section => section.section === 'BAR').discounts, 200);
+  assert.equal(result.serviceChargeAmount, 0);
+  assert.equal(result.grandTotal, 5400 + result.totalTax);
+});
+
+test('bill tax engine rejects total discounts greater than original gross sales', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  assert.throws(() => model.computeBillTax({
+    config,
+    items: [{ itemCode: 'FOOD-OVER', category: 'BREADS', price: 100, quantity: 1 }],
+    discountRecords: [{ discountAmount: 100.01 }]
+  }), /TOTAL_DISCOUNTS_CANNOT_EXCEED_GROSS_SALES/);
+});

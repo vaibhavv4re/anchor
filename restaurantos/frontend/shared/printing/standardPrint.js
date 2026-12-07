@@ -95,6 +95,11 @@ export async function printHtmlDocument({ title = 'Anchor document', bodyHtml = 
       #${PRINT_ROOT_ID} .ticket-note { font-size:11px; margin:3px 0 0 18px; }
       #${PRINT_ROOT_ID} .ticket-status { font-size:9px; margin:2px 0 0 18px; text-transform:uppercase; }
       #${PRINT_ROOT_ID} .ticket-footer { border-top:1px dashed #000; padding-top:6px; font-size:11px; }
+      #${PRINT_ROOT_ID} .invoice-print-doc { width:72mm; max-width:100%; padding:2mm 1mm !important; margin:0 auto !important; border:0 !important; font:10px/1.18 'Courier New',monospace !important; color:#000 !important; break-inside:auto !important; page-break-inside:auto !important; }
+      #${PRINT_ROOT_ID} .invoice-print-doc table { width:100%; table-layout:fixed; }
+      #${PRINT_ROOT_ID} .invoice-print-doc th, #${PRINT_ROOT_ID} .invoice-print-doc td { overflow-wrap:anywhere; }
+      #${PRINT_ROOT_ID} .invoice-print-doc strong, #${PRINT_ROOT_ID} .invoice-print-doc b { font-weight:400 !important; }
+      #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:900"], #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:800"], #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:700"] { font-weight:400 !important; }
       #${PRINT_ROOT_ID} [data-print-doc] { break-inside:avoid; }
     }
   `;

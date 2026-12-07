@@ -509,7 +509,11 @@ export class TaxConfigurationModel {
     const lineBase = (it) => parseFloat(it.lineTotal || it.total || ((parseFloat(it.price || 0)) * (parseInt(it.quantity || 1, 10)))) || 0;
     const grossSales = Math.round(lines.reduce((s, it) => s + lineBase(it), 0) * 100) / 100;
     const discountsTotal = Math.round((Array.isArray(discountRecords) ? discountRecords : []).reduce((s, d) => s + (parseFloat(d.discountAmount) || 0), 0) * 100) / 100;
-    const discountRatio = grossSales > 0 ? Math.min(1, discountsTotal / grossSales) : 0;
+    if (discountsTotal < 0) throw new Error('DISCOUNT_TOTAL_CANNOT_BE_NEGATIVE');
+    if (discountsTotal > grossSales + 0.009) {
+      throw new Error('TOTAL_DISCOUNTS_CANNOT_EXCEED_GROSS_SALES');
+    }
+    const discountRatio = grossSales > 0 ? discountsTotal / grossSales : 0;
 
     const lineTaxes = [];
     const taxBreakdownByCategory = {};
