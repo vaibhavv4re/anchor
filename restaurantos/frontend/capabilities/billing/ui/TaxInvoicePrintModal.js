@@ -7,7 +7,7 @@
  * one fiscal document without duplicating the other section.
  */
 
-import { printHtmlDocument } from '../../../shared/printing/standardPrint.js';
+import { printHtmlDocument, escapePrintText } from '../../../shared/printing/standardPrint.js';
 import { sessionProjectionService } from '../../../../../businessos/platform/session/sessionProjectionService.js';
 import { billRevisionModel } from '../../../../../businessos/platform/billing/billRevisionModel.js';
 import { invoiceModel, buildSplitInvoicePrintDocuments } from '../../../../../businessos/platform/billing/invoiceModel.js';
@@ -19,6 +19,58 @@ import { tenantModel } from '../../../../../businessos/platform/tenant/tenantMod
  * Older tenant records may store address as a plain string; the current
  * profile stores it as { line1, line2, city, state, pinCode, country }.
  */
+/**
+ * Aggregate duplicate lines for receipt display only. Source orders/revisions
+ * are never mutated. Variants, modifiers, notes, rates and tax classes remain
+ * distinct when they differ.
+ */
+export function aggregatePrintableItems(items = []) {
+  const rows = new Map();
+  const stable = value => {
+    if (Array.isArray(value)) return value.map(stable);
+    if (value && typeof value === 'object') {
+      return Object.keys(value).sort().reduce((out, key) => {
+        out[key] = stable(value[key]);
+        return out;
+      }, {});
+    }
+    return value;
+  };
+  const fields = [
+    'name', 'itemName', 'itemCode', 'menuItemId', 'productId',
+    'variant', 'variantName', 'size', 'modifiers', 'addons', 'addOns',
+    'notes', 'note', 'taxCategory', 'taxType', 'taxRate', 'gstRate',
+    'vatRate', 'price', 'rate', 'unitPrice', 'discount',
+    'discountPercent', 'discountAmount'
+  ];
+  (Array.isArray(items) ? items : []).forEach(item => {
+    if (!item || typeof item !== 'object') return;
+    const identity = {};
+    fields.forEach(field => {
+      if (item[field] !== undefined && item[field] !== null) identity[field] = stable(item[field]);
+    });
+    const key = JSON.stringify(identity);
+    const q = Number(item.quantity ?? item.qty ?? 1);
+    const quantity = Number.isFinite(q) ? q : 1;
+    const unitPrice = Number(item.price ?? item.rate ?? item.unitPrice ?? 0) || 0;
+    const explicitAmount = item.lineTotal ?? item.totalAmount ?? item.amount;
+    const amountValue = explicitAmount == null ? unitPrice * quantity : Number(explicitAmount);
+    const amount = Number.isFinite(amountValue) ? amountValue : unitPrice * quantity;
+    const existing = rows.get(key);
+    if (existing) {
+      existing.quantity += quantity;
+      existing.lineTotal = Math.round((existing.lineTotal + amount + Number.EPSILON) * 100) / 100;
+    } else {
+      rows.set(key, { ...item, quantity, lineTotal: Math.round((amount + Number.EPSILON) * 100) / 100 });
+    }
+  });
+  return Array.from(rows.values()).map(item => {
+    const result = { ...item };
+    if (Object.prototype.hasOwnProperty.call(result, 'qty')) result.qty = result.quantity;
+    return result;
+  });
+}
+
 export function formatTenantAddress(address, fallback = '') {
   if (typeof address === 'string') return address.trim() || fallback;
   if (!address || typeof address !== 'object' || Array.isArray(address)) return fallback;
@@ -162,28 +214,25 @@ export class TaxInvoicePrintModal {
   /** Section grouping of line items for the item table. */
   _itemsTableHtml(model, sections) {
     const secs = (sections || []).filter(s => s && Array.isArray(s.items) && s.items.length);
-    if (!secs.length) {
-      return `<tbody>${(model.items || []).map(it => `
+    const renderRows = items => aggregatePrintableItems(items).map(it => {
+      const quantity = Number(it.quantity ?? it.qty ?? 1);
+      const price = Number(it.price ?? it.rate ?? it.unitPrice ?? 0) || 0;
+      const amount = Number(it.lineTotal ?? it.totalAmount ?? it.amount ?? (price * quantity)) || 0;
+      const name = escapePrintText(it.name || it.itemName || 'Item');
+      return \`
         <tr>
-          <td style="padding:4px 0; font-weight:700;">${it.name || it.itemName}</td>
-          <td style="padding:4px 0; text-align:center;">${it.quantity || 1}</td>
-          <td style="padding:4px 0; text-align:right;">${(it.price || 0).toFixed(2)}</td>
-          <td style="padding:4px 0; text-align:right; font-weight:700;">${(it.lineTotal || (it.price * it.quantity)).toFixed(2)}</td>
-        </tr>`).join('')}
-      </tbody>`;
-    }
-    return `<tbody>${secs.map(s => `
-      <tr><td colspan="4" style="padding:6px 0 2px; font-weight:900; text-transform:uppercase; border-bottom:1px solid #000;">${s.label || s.section}</td></tr>
-      ${s.items.map(it => `
-        <tr>
-          <td style="padding:4px 0; font-weight:700;">${it.name || it.itemName}</td>
-          <td style="padding:4px 0; text-align:center;">${it.quantity}</td>
-          <td style="padding:4px 0; text-align:right;">${(it.price || 0).toFixed(2)}</td>
-          <td style="padding:4px 0; text-align:right; font-weight:700;">${(it.lineTotal || (it.price * it.quantity)).toFixed(2)}</td>
-        </tr>`).join('')}
-      <tr><td colspan="3" style="padding:2px 0; text-align:right; font-weight:700;">${s.section === 'BAR' ? 'BAR' : 'FOOD'} Subtotal:</td><td style="padding:2px 0; text-align:right; font-weight:700;">${(s.subtotal || 0).toFixed(2)}</td></tr>
-    `).join('')}
-    </tbody>`;
+          <td style="padding:1.5px 0;vertical-align:top;">\${name}</td>
+          <td style="padding:1.5px 2px;text-align:center;white-space:nowrap;">\${Number.isInteger(quantity) ? quantity : quantity.toFixed(2)}</td>
+          <td style="padding:1.5px 0;text-align:right;white-space:nowrap;">\${price.toFixed(2)}</td>
+          <td style="padding:1.5px 0;text-align:right;white-space:nowrap;">\${amount.toFixed(2)}</td>
+        </tr>\`;
+    }).join('');
+    if (!secs.length) return \`<tbody>\${renderRows(model.items || [])}</tbody>\`;
+    return \`<tbody>\${secs.map(s => \`
+      <tr><td colspan="4" style="padding:4px 0 1px;text-transform:uppercase;border-bottom:1px solid #777;">\${escapePrintText(s.label || s.section || '')}</td></tr>
+      \${renderRows(s.items)}
+      <tr><td colspan="3" style="padding:1px 0;text-align:right;">\${s.section === 'BAR' ? 'BAR' : 'FOOD'} Subtotal:</td><td style="padding:1px 0;text-align:right;">\${(Number(s.subtotal) || 0).toFixed(2)}</td></tr>
+    \`).join('')}</tbody>\`;
   }
 
   /**
@@ -220,40 +269,40 @@ export class TaxInvoicePrintModal {
     const itemRows = (sections && sections.length) ? this._itemsTableHtml({ items }, sections) : this._itemsTableHtml({ items }, []);
 
     return `
-      <div class="invoice-print-doc" data-print-doc="1" style="border:1px solid #000; padding:20px; margin:0 auto 16px; max-width:480px; line-height:1.4;">
+      <div class="invoice-print-doc" data-print-doc="1" style="border:0; padding:6px 4px; margin:0 auto 8px; max-width:480px; line-height:1.18;">
 
-        <div style="text-align:center; border-bottom:1px dashed #000; padding-bottom:12px; margin-bottom:12px;">
-          <div style="font-size:1.3rem; font-weight:900; letter-spacing:1px; text-transform:uppercase;">${name}</div>
+        <div style="text-align:center; border-bottom:1px solid #777; padding-bottom:5px; margin-bottom:5px;">
+          <div style="font-size:1rem; font-weight:400; letter-spacing:0.3px; text-transform:uppercase;">${name}</div>
           <div style="font-size:0.8rem;">${address || ''}</div>
-          <div style="font-size:0.8rem; font-weight:700;">TEL: ${phone || ''}</div>
-          <div style="font-size:0.8rem; font-weight:700; margin-top:4px;">GSTIN: ${gstin || ''}${fssai ? ' • FSSAI: ' + fssai : ''}</div>
-          <div style="font-size:1rem; font-weight:800; text-transform:uppercase; margin-top:8px; border:1px solid #000; display:inline-block; padding:2px 10px;">
+          <div style="font-size:0.72rem; font-weight:400;">TEL: ${phone || ''}</div>
+          <div style="font-size:0.72rem; font-weight:400; margin-top:1px;">GSTIN: ${gstin || ''}${fssai ? ' • FSSAI: ' + fssai : ''}</div>
+          <div style="font-size:0.78rem; font-weight:400; text-transform:uppercase; margin-top:3px; display:inline-block; padding:1px 5px;">
             ${this.provisional ? 'PROVISIONAL SETTLEMENT COPY' : (isDraft ? 'DRAFT ' + title : title)}
           </div>
         </div>
 
-        <div style="display:flex; justify-content:space-between; font-size:0.8rem; border-bottom:1px dashed #000; padding-bottom:8px; margin-bottom:12px;">
+        <div style="display:flex; justify-content:space-between; gap:6px; font-size:0.7rem; border-bottom:1px solid #777; padding-bottom:4px; margin-bottom:5px;">
           <div>
-            <div><strong>INVOICE NO:</strong> ${invoiceNo}</div>
-            ${barInvoiceNo ? `<div><strong>BAR TAX INVOICE:</strong> ${barInvoiceNo}</div>` : ''}
-            ${settlementId ? `<div><strong>SETTLEMENT:</strong> ${settlementId}</div>` : ''}
-            <div><strong>TABLE:</strong> Table ${tableNo} (${tableCode})</div>
-            <div><strong>WAITER:</strong> ${waiterName}</div>
+            <div>INVOICE NO: ${invoiceNo}</div>
+            ${barInvoiceNo ? `<div>BAR TAX INVOICE: ${barInvoiceNo}</div>` : ''}
+            ${settlementId ? `<div>SETTLEMENT: ${settlementId}</div>` : ''}
+            <div>TABLE: Table ${tableNo} (${tableCode})</div>
+            <div>WAITER: ${waiterName}</div>
           </div>
           <div style="text-align:right;">
-            <div><strong>DATE:</strong> ${new Date().toLocaleDateString('en-IN')}</div>
-            <div><strong>TIME:</strong> ${new Date().toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit'})}</div>
-            <div><strong>STATUS:</strong> ${this.provisional ? 'AWAITING CUSTOMER APPROVAL' : (isPaid ? 'PAID / SETTLED' : 'UNPAID')}</div>
+            <div>DATE: ${new Date().toLocaleDateString('en-IN')}</div>
+            <div>TIME: ${new Date().toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit'})}</div>
+            <div>STATUS: ${this.provisional ? 'AWAITING CUSTOMER APPROVAL' : (isPaid ? 'PAID / SETTLED' : 'UNPAID')}</div>
           </div>
         </div>
 
-        <table style="width:100%; border-collapse:collapse; font-size:0.8rem; margin-bottom:12px;">
+        <table style="width:100%; border-collapse:collapse; font-size:0.72rem; margin-bottom:5px;">
           <thead>
             <tr style="border-bottom:1px solid #000; text-align:left;">
-              <th style="padding:4px 0;">ITEM DESCRIPTION</th>
-              <th style="padding:4px 0; text-align:center;">QTY</th>
-              <th style="padding:4px 0; text-align:right;">RATE</th>
-              <th style="padding:4px 0; text-align:right;">AMOUNT</th>
+              <th style="padding:2px 0;">ITEM DESCRIPTION</th>
+              <th style="padding:2px 0; text-align:center;">QTY</th>
+              <th style="padding:2px 0; text-align:right;">RATE</th>
+              <th style="padding:2px 0; text-align:right;">AMOUNT</th>
             </tr>
           </thead>
           ${itemRows}
