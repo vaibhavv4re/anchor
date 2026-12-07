@@ -859,12 +859,14 @@ export class CashierWorkspaceView {
         paymentMethods:Array.from(new Set(allSessionPayments.map(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()))),
         cashier:invs[0]?.cashierName||'—',issuedAt:invs[0]?.issuedAt||invs[0]?.createdAt||''};
     }).filter(r=>(method==='ALL'||r.selectedPayments.length>0)&&(!q||[r.invs.map(i=>i.invoiceNumber).join(' '),r.invs[0]?.billNumber,r.sid,r.session.tableNumber,r.cashier].some(v=>String(v??'').toLowerCase().includes(q))));
+    const reportSessionIds=new Set(rows.map(r=>r.sid));
+    const periodReportPayments=payments.filter(p=>reportSessionIds.has(p.sessionId||p.session_id));
     const totalBills=rows.length,gross=rows.reduce((n,r)=>n+r.invs.reduce((a,i)=>a+Number(i.grossSales||0),0),0),
       discount=rows.reduce((n,r)=>n+r.discount,0),billValue=rows.reduce((n,r)=>n+r.billValue,0),
-      collected=rows.reduce((n,r)=>n+r.collected,0),compValue=rows.filter(r=>r.comp).reduce((n,r)=>n+r.billValue,0),
+      collected=periodReportPayments.reduce((n,p)=>n+Number(p.amount||0),0),compValue=rows.filter(r=>r.comp).reduce((n,r)=>n+r.billValue,0),
       unpaid=rows.filter(r=>r.status==='UNPAID'||r.status==='PARTIAL').length,covers=rows.reduce((n,r)=>n+r.guest,0),
       knownCovers=rows.filter(r=>r.guest>0).length,avgBill=totalBills?billValue/totalBills:0,avgSpend=covers?billValue/covers:0;
-    const methodTotal=m=>rows.reduce((sum,r)=>sum+r.periodPayments.filter(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()===m).reduce((n,p)=>n+Number(p.amount||0),0),0);
+    const methodTotal=m=>periodReportPayments.filter(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()===m).reduce((n,p)=>n+Number(p.amount||0),0);
     const cash=methodTotal('CASH'),upi=methodTotal('UPI'),card=methodTotal('CARD');
     const compRows=rows.filter(r=>r.comp);
     const recalled=sessions.flatMap(s=>sessionAuditModel.getAuditLogsForSession(s.id||s.sessionId,tenantId)).filter(e=>String(e.eventType||e.event_type).toUpperCase().includes('RECALL')&&this.isRecordInDateRange(e.timestamp||e.createdAt,this.getViewDateFilter('reports').preset)).length;
@@ -1004,7 +1006,7 @@ export class CashierWorkspaceView {
       const linked=invoiceModel.getAllInvoicesForSession(sid);
       if(!linked.length){alert('No official invoice is linked to this bill.');return;}
       const first=linked.find(i=>i.billClass==='FOOD')||linked[0];
-      const modal=new TaxInvoicePrintModal({sessionId:sid,invoiceId:first.id,onClose:()=>{}});
+      const modal=new TaxInvoicePrintModal({sessionId:sid,onClose:()=>{}});
       const mount=this.container.querySelector('#cashier-modal-mount');if(mount)mount.appendChild(modal.render());
     }));
 
@@ -1019,13 +1021,7 @@ export class CashierWorkspaceView {
           sessionId: sid,
           invoiceId: btn.dataset.invoiceId || null,
           onClose: () => {},
-          // Sessions issued before auto-split may still be single-doc; printing
-          // a mixed one commits the linked FOOD/BAR pair idempotently.
-          onIssueSplit: () => invoiceModel.issueSplitInvoices({
-            sessionId: sid,
-            cashierId,
-            cashierName
-          })
+          // Register reprint is read-only: it must never issue or allocate a new invoice number.
         });
         const mount = this.container.querySelector('#cashier-modal-mount');
         if (mount) mount.appendChild(modal.render());
