@@ -112,14 +112,14 @@ export class TaxInvoicePrintModal {
 
         <!-- PRINT/ACTION HEADER BAR -->
         <div style="background:#1e293b; color:#ffffff; padding:12px 20px; display:flex; justify-content:space-between; align-items:center;">
-          <div style="font-weight:700; font-size:0.9rem; display:flex; align-items:center; gap:8px;">
+          <div style="font-weight:400; font-size:0.9rem; display:flex; align-items:center; gap:8px;">
             <span>🖨️</span> ${this.provisional ? 'Customer Settlement Copy' : 'Invoice Print Preview'}
           </div>
           <div style="display:flex; gap:10px;">
-            <button id="btn-do-browser-print" class="btn-primary" style="padding:6px 14px; font-weight:700; font-size:0.85rem; background:#10b981; color:#000; border:none; cursor:pointer;">
+            <button id="btn-do-browser-print" class="btn-primary" style="padding:6px 14px; font-weight:400; font-size:0.75rem; background:#10b981; color:#000; border:none; cursor:pointer;">
               🖨️ Print Now
             </button>
-            <button id="btn-close-print-modal" class="btn-secondary" style="padding:6px 12px; font-weight:700; font-size:0.85rem; background:#334155; color:#fff; border:none; cursor:pointer;">
+            <button id="btn-close-print-modal" class="btn-secondary" style="padding:6px 12px; font-weight:400; font-size:0.75rem; background:#334155; color:#fff; border:none; cursor:pointer;">
               ✕ Close
             </button>
           </div>
@@ -241,16 +241,16 @@ export class TaxInvoicePrintModal {
   _fiscalTotalsHtml(sections = [], serviceCharge = 0, serviceChargePercent = 0, docTotal = 0, discountRecords = [], discountsTotal = 0) {
     const money = value => `₹${(Number(value) || 0).toFixed(2)}`;
     const discountRows = Number(discountsTotal) > 0
-      ? `<div style="display:flex;justify-content:space-between;font-weight:800;"><span>TOTAL DISCOUNTS:</span><span>-${money(discountsTotal)}</span></div>${(discountRecords || []).map(d => `<div style="font-size:0.75rem;text-align:right;color:#333;">• ${d.reason || d.discountType || 'Discount'}${Number(d.discountPercent) > 0 ? ` (${Number(d.discountPercent)}%)` : ''}: -${money(d.discountAmount)}</div>`).join('')}`
+      ? `<div style="display:flex;justify-content:space-between;font-weight:400;"><span>TOTAL DISCOUNTS:</span><span>-${money(discountsTotal)}</span></div>${(discountRecords || []).map(d => `<div style="font-size:0.75rem;text-align:right;color:#333;">• ${d.reason || d.discountType || 'Discount'}${Number(d.discountPercent) > 0 ? ` (${Number(d.discountPercent)}%)` : ''}: -${money(d.discountAmount)}</div>`).join('')}`
       : '';
     const sectionRows = (sections || []).filter(s => s && Array.isArray(s.items) && s.items.length).map(s => {
       const label = s.label || (s.section === 'BAR' ? 'BAR & LIQUOR (EXCISE VAT)' : 'FOOD & NON-ALCOHOLIC BEVERAGES');
       const taxRows = (s.taxLines || []).map(t => `<div style="display:flex;justify-content:space-between;"><span>${t.type === 'LIQUOR_VAT' ? 'LIQUOR VAT' : t.type} (${Number(t.rate)||0}%):</span><span>${money(t.amount)}</span></div>`).join('');
       const otherCharges = (s.charges || []).filter(c => String(c.type||'').toUpperCase() !== 'SERVICE_CHARGE').map(c => `<div style="display:flex;justify-content:space-between;"><span>${String(c.type||'').replace(/_/g,' ')} (${Number(c.rate)||0}%):</span><span>${money(c.amount)}</span></div>`).join('');
-      return `<div style="margin:8px 0;padding:7px 0;border-top:1px dashed #555;"><div style="font-weight:900;text-transform:uppercase;margin-bottom:4px;">${label}</div><div style="display:flex;justify-content:space-between;"><span>Section Subtotal:</span><span>${money(s.subtotal)}</span></div>${Number(s.discounts)>0?`<div style="display:flex;justify-content:space-between;"><span>Discount:</span><span>-${money(s.discounts)}</span></div>`:''}<div style="display:flex;justify-content:space-between;font-weight:700;"><span>Taxable Value:</span><span>${money(s.taxableAmount)}</span></div>${taxRows}${otherCharges}<div style="display:flex;justify-content:space-between;font-weight:900;border-top:1px solid #777;margin-top:4px;padding-top:3px;"><span>Section Total:</span><span>${money(s.sectionTotal)}</span></div></div>`;
+      return `<div style="margin:4px 0;padding:3px 0;border-top:1px solid #999;"><div style="font-weight:400;text-transform:uppercase;margin-bottom:2px;">${label}</div><div style="display:flex;justify-content:space-between;"><span>Section Subtotal:</span><span>${money(s.subtotal)}</span></div>${Number(s.discounts)>0?`<div style="display:flex;justify-content:space-between;"><span>Discount:</span><span>-${money(s.discounts)}</span></div>`:''}<div style="display:flex;justify-content:space-between;font-weight:400;"><span>Taxable Value:</span><span>${money(s.taxableAmount)}</span></div>${taxRows}${otherCharges}<div style="display:flex;justify-content:space-between;font-weight:400;border-top:1px solid #777;margin-top:4px;padding-top:3px;"><span>Section Total:</span><span>${money(s.sectionTotal)}</span></div></div>`;
     }).join('');
-    const chargeRow = Number(serviceCharge)>0 ? `<div style="display:flex;justify-content:space-between;border-top:1px dashed #555;padding-top:5px;margin-top:5px;"><span>SERVICE CHARGE (${Number(serviceChargePercent)||0}%):</span><span>${money(serviceCharge)}</span></div>` : '';
-    return `<div style="border-top:1px dashed #000;border-bottom:1px dashed #000;padding:8px 0;margin-bottom:12px;font-size:0.85rem;">${discountRows}${sectionRows}${chargeRow}<div style="display:flex;justify-content:space-between;font-size:1.15rem;font-weight:900;border-top:2px solid #000;margin-top:7px;padding-top:6px;"><span>GRAND TOTAL:</span><span>${money(docTotal)}</span></div></div>`;
+    const chargeRow = Number(serviceCharge)>0 ? `<div style="display:flex;justify-content:space-between;border-top:1px solid #999;padding-top:5px;margin-top:5px;"><span>SERVICE CHARGE (${Number(serviceChargePercent)||0}%):</span><span>${money(serviceCharge)}</span></div>` : '';
+    return `<div style="border-top:1px dashed #000;border-bottom:1px dashed #000;padding:4px 0;margin-bottom:5px;font-size:0.75rem;">${discountRows}${sectionRows}${chargeRow}<div style="display:flex;justify-content:space-between;font-size:0.95rem;font-weight:400;border-top:1px solid #777;margin-top:4px;padding-top:3px;"><span>GRAND TOTAL:</span><span>${money(docTotal)}</span></div></div>`;
   }
 
   /**
@@ -296,32 +296,32 @@ export class TaxInvoicePrintModal {
           </div>
         </div>
 
-        <table style="width:100%; border-collapse:collapse; font-size:0.72rem; margin-bottom:5px;">
+        <table style="width:100%; table-layout:fixed; border-collapse:collapse; font-size:0.72rem; margin-bottom:5px;">
           <thead>
             <tr style="border-bottom:1px solid #000; text-align:left;">
-              <th style="padding:2px 0;">ITEM DESCRIPTION</th>
-              <th style="padding:2px 0; text-align:center;">QTY</th>
-              <th style="padding:2px 0; text-align:right;">RATE</th>
-              <th style="padding:2px 0; text-align:right;">AMOUNT</th>
+              <th style="padding:2px 0;width:52%;font-weight:400;">ITEM DESCRIPTION</th>
+              <th style="padding:2px 0; text-align:center;width:10%;font-weight:400;">QTY</th>
+              <th style="padding:2px 0; text-align:right;width:17%;font-weight:400;">RATE</th>
+              <th style="padding:2px 0; text-align:right;width:21%;font-weight:400;">AMOUNT</th>
             </tr>
           </thead>
           ${itemRows}
         </table>
 
-${this.provisional && sections && sections.some(section => section && Array.isArray(section.items) && section.items.length) ? this._fiscalTotalsHtml(sections, serviceCharge, serviceChargePercent, docTotal, discountRecords, discountsTotal) : `        <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; padding:8px 0; margin-bottom:12px; font-size:0.85rem;">
+${this.provisional && sections && sections.some(section => section && Array.isArray(section.items) && section.items.length) ? this._fiscalTotalsHtml(sections, serviceCharge, serviceChargePercent, docTotal, discountRecords, discountsTotal) : `        <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; padding:8px 0; margin-bottom:12px; font-size:0.75rem;">
           <div style="display:flex; justify-content:space-between;"><span>GROSS SUBTOTAL:</span> <span>₹${(grossSales || 0).toFixed(2)}</span></div>
           ${(discountsTotal > 0) ? `
-            <div style="display:flex; justify-content:space-between; font-weight:700;"><span>LESS DISCOUNTS:</span> <span>-₹${(discountsTotal || 0).toFixed(2)}</span></div>
+            <div style="display:flex; justify-content:space-between; font-weight:400;"><span>LESS DISCOUNTS:</span> <span>-₹${(discountsTotal || 0).toFixed(2)}</span></div>
             ${(discountRecords || []).map(d => `<div style="font-size:0.75rem; text-align:right; color:#333;">• ${d.reason || d.discountType}: -₹${parseFloat(d.discountAmount).toFixed(2)}</div>`).join('')}
           ` : ''}
-          <div style="display:flex; justify-content:space-between; font-weight:700; border-top:1px dotted #000; padding-top:4px; margin-top:2px;"><span>NET TAXABLE VALUE:</span> <span>₹${(taxableAmount || 0).toFixed(2)}</span></div>
+          <div style="display:flex; justify-content:space-between; font-weight:400; border-top:1px dotted #000; padding-top:4px; margin-top:2px;"><span>NET TAXABLE VALUE:</span> <span>₹${(taxableAmount || 0).toFixed(2)}</span></div>
           ${(taxLines || []).map(t => `
             <div style="display:flex; justify-content:space-between;"><span>${t.type === 'LIQUOR_VAT' ? 'VAT' : t.type} (${t.rate}%):</span> <span>₹${(t.amount || 0).toFixed(2)}</span></div>`).join('')}
           ${(charges || []).map(c => `
             <div style="display:flex; justify-content:space-between;"><span>${String(c.type || '').replace('_', ' ')} (${c.rate}%):</span> <span>₹${(c.amount || 0).toFixed(2)}</span></div>`).join('')}
           ${(!(charges || []).length && serviceCharge > 0) ? `
             <div style="display:flex; justify-content:space-between;"><span>SERVICE CHARGE:</span> <span>₹${(serviceCharge || 0).toFixed(2)}</span></div>` : ''}
-          <div style="display:flex; justify-content:space-between; font-size:1.15rem; font-weight:900; border-top:2px solid #000; margin-top:6px; padding-top:6px;"><span>GRAND TOTAL:</span> <span>₹${(docTotal || 0).toFixed(2)}</span></div>
+          <div style="display:flex; justify-content:space-between; font-size:0.95rem; font-weight:400; border-top:2px solid #000; margin-top:6px; padding-top:6px;"><span>GRAND TOTAL:</span> <span>₹${(docTotal || 0).toFixed(2)}</span></div>
         </div>`}
 
         ${barInvoiceNo ? `
