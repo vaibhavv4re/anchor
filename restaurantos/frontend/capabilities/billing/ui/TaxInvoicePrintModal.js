@@ -219,20 +219,20 @@ export class TaxInvoicePrintModal {
       const price = Number(it.price ?? it.rate ?? it.unitPrice ?? 0) || 0;
       const amount = Number(it.lineTotal ?? it.totalAmount ?? it.amount ?? (price * quantity)) || 0;
       const name = escapePrintText(it.name || it.itemName || 'Item');
-      return \`
+      return `
         <tr>
-          <td style="padding:1.5px 0;vertical-align:top;">\${name}</td>
-          <td style="padding:1.5px 2px;text-align:center;white-space:nowrap;">\${Number.isInteger(quantity) ? quantity : quantity.toFixed(2)}</td>
-          <td style="padding:1.5px 0;text-align:right;white-space:nowrap;">\${price.toFixed(2)}</td>
-          <td style="padding:1.5px 0;text-align:right;white-space:nowrap;">\${amount.toFixed(2)}</td>
-        </tr>\`;
+          <td style="padding:1.5px 0;vertical-align:top;">${name}</td>
+          <td style="padding:1.5px 2px;text-align:center;white-space:nowrap;">${Number.isInteger(quantity) ? quantity : quantity.toFixed(2)}</td>
+          <td style="padding:1.5px 0;text-align:right;white-space:nowrap;">${price.toFixed(2)}</td>
+          <td style="padding:1.5px 0;text-align:right;white-space:nowrap;">${amount.toFixed(2)}</td>
+        </tr>`;
     }).join('');
-    if (!secs.length) return \`<tbody>\${renderRows(model.items || [])}</tbody>\`;
-    return \`<tbody>\${secs.map(s => \`
-      <tr><td colspan="4" style="padding:4px 0 1px;text-transform:uppercase;border-bottom:1px solid #777;">\${escapePrintText(s.label || s.section || '')}</td></tr>
-      \${renderRows(s.items)}
-      <tr><td colspan="3" style="padding:1px 0;text-align:right;">\${s.section === 'BAR' ? 'BAR' : 'FOOD'} Subtotal:</td><td style="padding:1px 0;text-align:right;">\${(Number(s.subtotal) || 0).toFixed(2)}</td></tr>
-    \`).join('')}</tbody>\`;
+    if (!secs.length) return `<tbody>${renderRows(model.items || [])}</tbody>`;
+    return `<tbody>${secs.map(s => `
+      <tr><td colspan="4" style="padding:4px 0 1px;text-transform:uppercase;border-bottom:1px solid #777;">${escapePrintText(s.label || s.section || '')}</td></tr>
+      ${renderRows(s.items)}
+      <tr><td colspan="3" style="padding:1px 0;text-align:right;">${s.section === 'BAR' ? 'BAR' : 'FOOD'} Subtotal:</td><td style="padding:1px 0;text-align:right;">${(Number(s.subtotal) || 0).toFixed(2)}</td></tr>
+    `).join('')}</tbody>`;
   }
 
   /**
