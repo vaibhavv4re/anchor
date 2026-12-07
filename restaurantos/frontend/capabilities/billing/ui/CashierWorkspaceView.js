@@ -818,7 +818,7 @@ export class CashierWorkspaceView {
     const payments = this.filterRecordsByDateRange(allPayments, this.dateFilter, 'receivedAt');
     const sessions = sessionModel.getAllSessions() || [];
     const sessionById = new Map(sessions.map(s => [s.id || s.sessionId, s]));
-    const revisions = (offlineStoreSafeCollection('bill_revisions') || []).filter(r => (r.tenantId || r.tenant_id) === tenantId);
+    const revisions = (offlineStore.getCollection('bill_revisions') || []).filter(r => (r.tenantId || r.tenant_id) === tenantId);
     const compRevisions = revisions.filter(r => r.settlementType === 'COMPLIMENTARY' || r.settlement_type === 'COMPLIMENTARY');
     const compInPeriod = compRevisions.filter(r => this.isRecordInDateRange(r.complimentaryAt || r.complimentary_at || r.updatedAt, this.dateFilter));
     const invoiceSessionIds = new Set(invoices.map(i => i.sessionId || i.session_id));
@@ -830,7 +830,7 @@ export class CashierWorkspaceView {
     const upi = payments.filter(p => String(p.paymentMethod || p.payment_method).toUpperCase() === 'UPI').reduce((n,p)=>n+Number(p.amount||0),0);
     const card = payments.filter(p => String(p.paymentMethod || p.payment_method).toUpperCase() === 'CARD').reduce((n,p)=>n+Number(p.amount||0),0);
     const compValue = compRows.reduce((n,r)=>n+Number(r.complimentaryAmount || r.complimentary_amount || r.grandTotal || 0),0);
-    const recalledEvents = (sessionAuditModel.getAllAuditLogs ? sessionAuditModel.getAllAuditLogs(tenantId) : [])
+    const recalledEvents = sessions.flatMap(session => sessionAuditModel.getAuditLogsForSession(session.id || session.sessionId, tenantId))
       .filter(e => String(e.eventType || e.event_type).toUpperCase().includes('RECALL') && this.isRecordInDateRange(e.timestamp || e.createdAt, this.dateFilter));
     const covers = invoices.reduce((n, inv) => {
       const s = sessionById.get(inv.sessionId || inv.session_id);
