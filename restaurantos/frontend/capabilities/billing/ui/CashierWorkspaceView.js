@@ -102,12 +102,14 @@ export class CashierWorkspaceView {
 
   renderDateFilterBar(view) {
     const filter = this.getViewDateFilter(view);
+    const selectedCount = (this.selectedReportRows[view] || new Set()).size;
+    const exportFormat = this.exportFormats[view] || 'csv';
     const filters = [
       { id: 'today', label: 'Today' }, { id: 'yesterday', label: 'Yesterday' },
       { id: 'week', label: 'Last 7 Days' }, { id: 'month', label: 'Last 30 Days' }, { id: 'all', label: 'All Time' }
     ];
     return `
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;background:var(--bg-surface-1);border:1px solid var(--border-subtle);border-radius:12px;box-shadow:var(--shadow-sm);">
         <div style="display:flex;align-items:center;gap:3px;padding:3px;background:var(--bg-surface-2);border:1px solid var(--border-subtle);border-radius:8px;">
           ${filters.map(f => `<button class="btn-date-filter" data-date-view="${view}" data-date-filter="${f.id}" style="padding:6px 9px;font-size:.73rem;font-weight:700;border-radius:6px;cursor:pointer;background:${!filter.from && !filter.to && filter.preset===f.id?'var(--accent-primary)':'transparent'};color:${!filter.from && !filter.to && filter.preset===f.id?'#fff':'var(--text-secondary)'};border:none;">${f.label}</button>`).join('')}
         </div>
@@ -115,9 +117,9 @@ export class CashierWorkspaceView {
         <label style="font-size:.72rem;color:var(--text-muted);">To <input type="date" class="input-field date-range-input" data-date-view="${view}" data-date-bound="to" value="${filter.to}" style="padding:5px 6px;width:130px;"></label>
         <button class="btn-secondary btn-clear-date-range" data-date-view="${view}" style="padding:5px 8px;font-size:.72rem;">Clear</button>
         <select class="input-field export-format-select" data-export-view="${view}" style="padding:6px 8px;font-size:.75rem;width:90px;">
-          <option value="csv" selected>CSV</option><option value="xls">Excel</option>
+          <option value="csv" ${exportFormat==='csv'?'selected':''}>CSV</option><option value="xls" ${exportFormat==='xls'?'selected':''}>Excel</option>
         </select>
-        <button class="btn-primary btn-export-data" data-export-view="${view}" style="padding:6px 11px;font-size:.75rem;font-weight:800;">↓ Download Report</button>
+        <button class="btn-primary btn-export-data" data-export-view="${view}" style="padding:6px 11px;font-size:.75rem;font-weight:800;">${selectedCount?`↓ Download Selected (${selectedCount})`:'↓ Download Report'}</button>
       </div>`;
   }
 
@@ -973,6 +975,7 @@ export class CashierWorkspaceView {
       if (this.viewDateFilters[view]) this.viewDateFilters[view] = { preset: 'all', from: '', to: '' };
       this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
     }));
+    this.container.querySelectorAll('.export-format-select').forEach(select=>select.addEventListener('change',()=>{this.exportFormats[select.dataset.exportView]=select.value;}));
     this.container.querySelectorAll('.btn-export-data').forEach(btn => btn.addEventListener('click', () => {
       this.exportViewData(btn.dataset.exportView);
     }));
