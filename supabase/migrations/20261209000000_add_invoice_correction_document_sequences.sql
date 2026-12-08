@@ -34,7 +34,7 @@ AS $$
 DECLARE
   v_sequence bigint;
 BEGIN
-  IF p_tenant_id IS NULL OR p_document_series NOT IN ('GSCN', 'GSDN', 'MVCN', 'MVDN')
+  IF p_tenant_id IS NULL OR p_document_series NOT IN ('GSCN', 'GSDN', 'MVCN', 'MVDN', 'SCAN', 'SCDN')
      OR p_financial_year !~ '^20[0-9]{2}-[0-9]{2}$' THEN
     RAISE EXCEPTION 'INVALID_CORRECTION_DOCUMENT_SEQUENCE_REQUEST';
   END IF;
