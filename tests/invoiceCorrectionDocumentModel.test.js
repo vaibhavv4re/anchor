@@ -193,3 +193,23 @@ test('does not attach a BAR correction to an unrelated FOOD invoice', async () =
     tenantId: 'tenant-test'
   }), /SOURCE_BAR_INVOICE_REFERENCE_REQUIRED/);
 });
+
+test('validates all source invoices before consuming any correction document number', async () => {
+  const calls = setupGateway();
+  await assert.rejects(() => invoiceCorrectionDocumentModel.createDocuments({
+    correction: {
+      id: 'ICN-PREVALIDATE',
+      reason: 'Mixed fiscal correction',
+      lineChanges: [],
+      taxAdjustments: [
+        { fiscalClass: 'FOOD', taxableDelta: -10, taxDelta: -0.5, serviceChargeDelta: 0 },
+        { fiscalClass: 'BAR', taxableDelta: -20, taxDelta: -2, serviceChargeDelta: 0 }
+      ]
+    },
+    invoices: [invoices[0]],
+    recipient: { name: 'Customer', address: 'Mumbai', state: 'Maharashtra', stateCode: '27' },
+    issuedBy: 'Authorised Signatory',
+    tenantId: 'tenant-test'
+  }), /SOURCE_BAR_INVOICE_REFERENCE_REQUIRED/);
+  assert.equal(calls.length, 0);
+});
