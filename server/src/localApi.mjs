@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { hashPin, verifyPin, issueToken, tokenHash } from "./security.mjs";
 
 const SESSION_HOURS = 12;
@@ -99,9 +99,14 @@ export function createLocalApi(database) {
       if(!body.sessionId||!lines.length||lines.length>100)return send(response,400,{error:"INVALID_ORDER"});
       const correlationId=String(body.idempotencyKey||"");
       if(!/^[A-Za-z0-9._:-]{8,128}$/.test(correlationId))return send(response,400,{error:"IDEMPOTENCY_KEY_REQUIRED"});
+      const requestFingerprint=createHash("sha256").update(JSON.stringify({sessionId:String(body.sessionId),items:lines.map(line=>({itemCode:String(line.itemCode||""),quantity:Number(line.quantity),notes:String(line.notes||"").slice(0,500)}))})).digest("hex");
       const order=await database.transaction(async client=>{
-        const prior=await client.query("SELECT id,payload FROM anchor_local_orders WHERE tenant_id=$1 AND idempotency_key=$2",[actor.tenant_id,correlationId]);
-        if(prior.rowCount)return {...prior.rows[0].payload,replayed:true};
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[actor.tenant_id+":"+correlationId]);
+        const prior=await client.query("SELECT id,payload,request_hash FROM anchor_local_orders WHERE tenant_id=$1 AND idempotency_key=$2",[actor.tenant_id,correlationId]);
+        if(prior.rowCount){
+          if(prior.rows[0].request_hash && prior.rows[0].request_hash!==requestFingerprint)throw httpError(409,"IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_ORDER");
+          return {...prior.rows[0].payload,replayed:true};
+        }
         const session=await client.query("SELECT id,table_code FROM anchor_local_table_sessions WHERE id=$1 AND tenant_id=$2 AND status='OCCUPIED' FOR UPDATE",[body.sessionId,actor.tenant_id]);
         if(!session.rowCount)throw httpError(404,"ACTIVE_SESSION_NOT_FOUND");
         const codes=[...new Set(lines.map(x=>String(x.itemCode||"")))];
@@ -123,7 +128,7 @@ export function createLocalApi(database) {
         if(kot.length)tickets.push({id:randomUUID(),orderId:id,station:"KITCHEN",items:kot,status:"QUEUED"});
         if(bot.length)tickets.push({id:randomUUID(),orderId:id,station:"BAR",items:bot,status:"QUEUED"});
         payload.tickets=tickets;
-        await client.query("INSERT INTO anchor_local_orders (id,tenant_id,session_id,idempotency_key,payload,subtotal) VALUES ($1,$2,$3,$4,$5::jsonb,$6)",[id,actor.tenant_id,body.sessionId,correlationId,JSON.stringify(payload),subtotal]);
+        await client.query("INSERT INTO anchor_local_orders (id,tenant_id,session_id,idempotency_key,request_hash,payload,subtotal) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)",[id,actor.tenant_id,body.sessionId,correlationId,requestFingerprint,JSON.stringify(payload),subtotal]);
         for(const ticket of tickets)await client.query("INSERT INTO anchor_local_tickets (id,tenant_id,order_id,station,payload,status) VALUES ($1,$2,$3,$4,$5::jsonb,'QUEUED')",[ticket.id,actor.tenant_id,id,ticket.station,JSON.stringify(ticket)]);
         await client.query("INSERT INTO anchor_audit_events (tenant_id,actor_id,action,entity_type,entity_id,correlation_id,details) VALUES ($1,$2,'ORDER_CONFIRMED','order',$3,$4,$5::jsonb)",[actor.tenant_id,actor.staff_id,id,correlationId,JSON.stringify({subtotal,ticketCount:tickets.length})]);
         return payload;
