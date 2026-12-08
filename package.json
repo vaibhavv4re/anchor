@@ -25,6 +25,7 @@
     "test:table-and-split-invoice": "node --experimental-default-type=module --test tests/tableAndSplitInvoiceRegression.test.js",
     "test:customer-copy-fiscal": "node --experimental-default-type=module --test tests/provisionalCustomerCopyFiscalBreakdown.test.js",
     "test:recalled-bill-editing": "node --experimental-default-type=module --test tests/recalledBillWaiterEditing.test.js",
-    "test:cashier-empty-session": "node --experimental-default-type=module --test tests/cashierEmergencyAndEmptySession.test.js"
+    "test:cashier-empty-session": "node --experimental-default-type=module --test tests/cashierEmergencyAndEmptySession.test.js",
+    "test:waiter-item-transfer": "node --experimental-default-type=module --test tests/waiterItemTransfer.test.js"
   }
 }
