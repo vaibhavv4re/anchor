@@ -86,7 +86,7 @@ Database migrations should be forward-compatible where practical. Do not automat
 ## 7. Backup and recovery
 
 - Scheduled local database backups to a separate disk or network destination.
-- Encrypted off-device/cloud backup when internet is available.
+- Optional encrypted backup to a locally attached or LAN-accessible backup target; cloud backup is deferred with Supabase integration.
 - Retention policy and disk-space monitoring.
 - Restore procedure tested before pilot.
 - Durable print queue and all local operational data survive service restarts. No cloud outbox is required in the MVP.
