@@ -15,6 +15,7 @@ import { platformEventBus } from '../../../../../businessos/platform/events/plat
 import { billRevisionModel } from '../../../../../businessos/platform/billing/billRevisionModel.js';
 import { invoiceModel } from '../../../../../businessos/platform/billing/invoiceModel.js';
 import { paymentModel } from '../../../../../businessos/platform/billing/paymentModel.js';
+import { invoiceCorrectionModel } from '../../../../../businessos/platform/billing/invoiceCorrectionModel.js';
 import { sessionAuditModel } from '../../../../../businessos/platform/session/sessionAuditModel.js';
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
 import { TaxInvoicePrintModal } from './TaxInvoicePrintModal.js';
@@ -823,9 +824,156 @@ export class CashierWorkspaceView {
           <td style="padding:10px;font-weight:800;color:var(--accent-primary);">${esc(i.invoiceNumber||i.invoice_number)}</td><td>${i.billClass==='BAR'?'Liquor':'Food'}</td><td>${esc(i.financialYear||'—')}</td><td>${esc(this.getCashierTableLabel(i))}</td><td>${esc(i.billNumber||'—')}</td>
           <td style="text-align:right;">${money(i.taxableAmount)}</td><td style="text-align:right;font-weight:800;">${money(i.grandTotal)}</td><td>${esc(i.cashierName||'—')}</td>
           <td>${esc(new Date(i.issuedAt||i.createdAt||i.created_at||Date.now()).toLocaleString())}</td>
-          <td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-reprint-invoice" data-session-id="${esc(i.sessionId||i.session_id)}" data-invoice-id="${esc(i.id)}" style="padding:5px 7px;">Invoice</button></td>
+          <td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-reprint-invoice" data-session-id="${esc(i.sessionId||i.session_id)}" data-invoice-id="${esc(i.id)}" style="padding:5px 7px;">Invoice</button> ${i.billClass!=='BAR' ? '<button class="btn-secondary btn-open-invoice-correction" data-session-id="'+esc(i.sessionId||i.session_id)+'" style="padding:5px 7px;color:var(--status-warning);">Correct</button>' : ''}</td>
         </tr>`).join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No invoices for this period.</td></tr>'}
         </tbody></table></div></div>`;
+  }
+
+  openInvoiceCorrectionModal(sessionId) {
+    const tenant = tenantModel.getPrimaryTenant() || {};
+    const tenantId = tenant.tenantId || 'tenant_h0qc7wf';
+    const invoices = invoiceModel.getAllInvoicesForSession(sessionId, tenantId);
+    const revisionRows = billRevisionModel.getRevisionsForSession(sessionId, tenantId);
+    const revision = revisionRows[revisionRows.length - 1] || null;
+    const originalPayments = paymentModel.getPaymentsForSession(sessionId, tenantId)
+      .filter(row => !row.correctionId && Number(row.amount) > 0);
+    if (!invoices.length || !revision || !Array.isArray(revision.items) || !revision.items.length) {
+      alert('Cannot correct this invoice: the original invoice lines or bill snapshot are unavailable.');
+      return;
+    }
+    if (invoiceCorrectionModel.getForSession(sessionId, tenantId).length) {
+      alert('This bill already has a recorded post-issuance correction. Multiple corrections to the same issued bill are not enabled yet.');
+      return;
+    }
+    if (!originalPayments.length) {
+      alert('No original settled payment was found. Use the normal payment flow for unpaid invoices.');
+      return;
+    }
+    const invoiceTotal = Number(invoices[0].combinedGrandTotal)
+      || invoices.reduce((sum, invoice) => sum + Number(invoice.grandTotal || 0), 0);
+    const items = revision.items.map(item => ({ ...item }));
+    const esc = value => String(value ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+    const money = value => '₹' + Number(value || 0).toFixed(2);
+    const modal = document.createElement('div');
+    modal.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.68);display:flex;align-items:center;justify-content:center;padding:18px;';
+    modal.innerHTML = `
+      <div class="card" style="width:min(760px,96vw);max-height:92vh;overflow:auto;padding:22px;background:var(--bg-surface-1);">
+        <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;">
+          <div><h3 style="margin:0;font-size:1.2rem;">Correct Issued Invoice</h3><p style="margin:4px 0;color:var(--text-muted);font-size:.8rem;">Original invoice remains unchanged. A correction and payment audit trail will be appended.</p></div>
+          <button type="button" id="btn-close-invoice-correction" class="btn-secondary">Close</button>
+        </div>
+        <div style="padding:10px;background:var(--bg-surface-2);border-radius:8px;margin:12px 0;font-size:.82rem;">
+          <strong>Original invoice(s):</strong> ${invoices.map(inv => esc(inv.invoiceNumber)).join(' · ')}<br/>
+          <strong>Original billed total:</strong> ${money(invoiceTotal)}<br/>
+          <strong>Previously recorded payment:</strong> ${money(originalPayments.reduce((sum,row)=>sum+Number(row.amount||0),0))}
+        </div>
+        <label style="font-weight:800;font-size:.82rem;">Corrected item prices</label>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr) 100px 130px;gap:8px;padding:8px 0;font-size:.75rem;color:var(--text-muted);"><span>Item</span><span>Qty</span><span>Correct unit price</span></div>
+        <div id="invoice-correction-lines">
+          ${items.map((item,index)=>`<div style="display:grid;grid-template-columns:minmax(0,1fr) 100px 130px;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--border-subtle);">
+            <div style="font-size:.82rem;font-weight:700;">${esc(item.name||item.itemName||'Item')}<div style="font-size:.7rem;color:var(--text-muted);">Original ${money(item.price||item.unitPrice)} / unit</div></div>
+            <div style="font-size:.82rem;text-align:center;">${Number(item.quantity||item.qty||1)}</div>
+            <input class="input-field correction-unit-price" data-index="${index}" type="number" min="0" step="0.01" value="${Number(item.price||item.unitPrice||0)}" style="width:100%;padding:8px;" />
+          </div>`).join('')}
+        </div>
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Reason (mandatory)</label>
+        <textarea id="invoice-correction-reason" class="input-field" rows="2" maxlength="500" placeholder="e.g. Incorrect item price entered by cashier" style="width:100%;padding:9px;"></textarea>
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Actual amount received (₹)</label>
+        <input id="invoice-correction-actual-paid" class="input-field" type="number" min="0" step="0.01" value="${invoiceTotal.toFixed(2)}" style="width:100%;padding:9px;" />
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Actual tender method</label>
+        <select id="invoice-correction-method" class="input-field" style="width:100%;padding:9px;"><option value="CASH">Cash</option><option value="UPI">UPI</option><option value="CARD">Card</option></select>
+        <div id="invoice-correction-preview" style="margin-top:12px;padding:12px;background:var(--bg-surface-2);border-radius:8px;font-size:.82rem;">Update a price and select Preview to calculate corrected GST / VAT.</div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+          <button type="button" id="btn-preview-invoice-correction" class="btn-secondary">Preview correction</button>
+          <button type="button" id="btn-submit-invoice-correction" class="btn-primary" disabled>Record correction</button>
+        </div>
+        <p style="font-size:.7rem;color:var(--text-muted);margin:10px 0 0;">This records the internal correction and payment ledger adjustment. It does not yet issue a statutory GST credit note or Maharashtra VAT document; do not use it as a substitute for those fiscal documents.</p>
+      </div>`;
+    const mount = this.container.querySelector('#cashier-modal-mount');
+    if (!mount) return;
+    mount.appendChild(modal);
+    const close = () => modal.remove();
+    modal.querySelector('#btn-close-invoice-correction').addEventListener('click', close);
+    let preview = null;
+    const getChanges = () => items.map((item,index) => ({
+      itemId: item.itemId || item.itemCode || item.id || null,
+      itemName: item.name || item.itemName || 'Item',
+      quantity: Number(item.quantity || item.qty || 1),
+      originalUnitPrice: Number(item.price || item.unitPrice || 0),
+      correctedUnitPrice: Number(modal.querySelector('.correction-unit-price[data-index="'+index+'"]').value),
+      taxCategoryCode: item.taxCategoryCode || null,
+      fiscalClass: item.fiscalClassification || item.fiscalClass || null
+    })).filter(line => Math.abs(line.originalUnitPrice-line.correctedUnitPrice) > 0.0001);
+    modal.querySelector('#btn-preview-invoice-correction').addEventListener('click', () => {
+      try {
+        const changes = getChanges();
+        if (!changes.length) throw new Error('Change at least one item price.');
+        preview = invoiceCorrectionModel.previewCorrection({
+          items, priceChanges: changes, discountRecords: revision.discountRecords || [],
+          tenantId, includeServiceCharge: Number(revision.serviceChargeAmount || 0) > 0
+        });
+        const actual = Number(modal.querySelector('#invoice-correction-actual-paid').value);
+        if (!Number.isFinite(actual) || actual < 0) throw new Error('Enter the actual amount received.');
+        const delta = preview.correctedGrandTotal - actual;
+        modal.querySelector('#invoice-correction-preview').innerHTML =
+          '<strong>Corrected bill:</strong> '+money(preview.correctedGrandTotal)+'<br/>'+
+          '<strong>Original recorded bill:</strong> '+money(invoiceTotal)+'<br/>'+
+          '<strong>Taxable adjustment:</strong> '+money(preview.taxableDelta)+' · <strong>Tax adjustment:</strong> '+money(preview.taxDelta)+'<br/>'+
+          '<strong>Settlement:</strong> '+(Math.abs(delta)<=.01?'Matched':delta>0?'Balance due '+money(delta):'Customer credit due '+money(-delta))+
+          '<div style="color:var(--status-warning);margin-top:7px;">Check original invoice total against tax preview: '+money(preview.originalGrandTotal)+'.</div>';
+        modal.querySelector('#btn-submit-invoice-correction').disabled = false;
+      } catch (error) {
+        preview = null;
+        modal.querySelector('#btn-submit-invoice-correction').disabled = true;
+        alert(error.message || 'Unable to preview invoice correction.');
+      }
+    });
+    modal.querySelector('#btn-submit-invoice-correction').addEventListener('click', () => {
+      try {
+        if (!preview) throw new Error('Preview the correction before recording it.');
+        const reason = modal.querySelector('#invoice-correction-reason').value.trim();
+        if (!reason) throw new Error('A correction reason is mandatory.');
+        const actual = Number(modal.querySelector('#invoice-correction-actual-paid').value);
+        const method = modal.querySelector('#invoice-correction-method').value;
+        const user = this.authEngine ? this.authEngine.getCurrentSession() : null;
+        const actorId = user && (user.employeeId || user.id);
+        const actorName = user && (user.employeeName || user.name);
+        if (!actorId || !actorName) throw new Error('A signed-in cashier identity is required.');
+        if (Math.abs(preview.originalGrandTotal - invoiceTotal) > .02) {
+          throw new Error('The saved tax engine preview does not reconcile to the issued invoice total. This bill needs manual investigation; no correction was recorded.');
+        }
+        const changes = getChanges();
+        const correction = invoiceCorrectionModel.submit({
+          sessionId, invoiceNumbers: invoices.map(inv => inv.invoiceNumber),
+          reason, originalGrandTotal: invoiceTotal,
+          correctedGrandTotal: preview.correctedGrandTotal,
+          actualPaidAmount: actual, lineChanges: changes,
+          taxAdjustments: preview.taxAdjustments,
+          submittedBy: actorId, submittedByName: actorName, tenantId,
+          operationId: 'CORR-' + sessionId + '-' + Date.now(),
+          paymentMethod: method,
+          correctionDocumentType: 'INTERNAL_CORRECTION_RECORD_TAX_DOCUMENT_REQUIRED'
+        });
+        paymentModel.recordCorrectionSettlement({
+          correctionId: correction.id, sessionId,
+          invoiceNumber: invoices.map(inv => inv.invoiceNumber).join(','),
+          originalPayments, actualEntries: actual > 0 ? [{ paymentMethod: method, amount: actual }] : [],
+          receivedBy: actorId, receivedByName: actorName, tenantId, reason
+        });
+        sessionAuditModel.logEvent({
+          sessionId, eventType: 'POST_ISSUANCE_INVOICE_CORRECTED',
+          actorId, actorName, actorRole: 'CASHIER',
+          description: 'Issued invoice corrected with reason and append-only payment reconciliation',
+          metadata: { correctionId: correction.id, invoiceNumbers: correction.invoiceNumbers, originalGrandTotal: invoiceTotal, correctedGrandTotal: preview.correctedGrandTotal, actualPaidAmount: actual, reason },
+          tenantId
+        });
+        alert('Correction and payment ledger adjustment recorded. Original invoice is preserved. Statutory GST / VAT correction documents still require the configured fiscal-document workflow.');
+        close();
+        this.updateContent(user);
+      } catch (error) {
+        alert(error.message || 'Unable to record invoice correction.');
+      }
+    });
   }
 
   renderPaymentsLedger() {
@@ -1064,6 +1212,10 @@ export class CashierWorkspaceView {
         if (mount) mount.appendChild(modal.render());
       });
     });
+
+    this.container.querySelectorAll('.btn-open-invoice-correction').forEach(btn => btn.addEventListener('click', () => {
+      this.openInvoiceCorrectionModal(btn.dataset.sessionId);
+    }));
 
     // Search query listener for Invoice Register
     const reportSearch=this.container.querySelector('#input-cashier-report-search');
