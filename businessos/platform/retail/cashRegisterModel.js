@@ -317,8 +317,6 @@ class CashRegisterModel {
   registerCorrectionAdjustment(opts = {}) {
     const tenantId = this._getTenantId(opts.tenantId);
     const { businessUnit, registerId } = this._ctx(opts, null);
-    const open = this.getCurrentRegister(tenantId, registerId, businessUnit);
-    if (!open) return null;
     const amount = Math.round((Number(opts.amount) || 0) * 100) / 100;
     if (!amount) return null;
     const correlationId = String(opts.correlationId || '').trim();
@@ -327,6 +325,8 @@ class CashRegisterModel {
       .find(row => String(this._field(row, 'correlationId', 'correlation_id') || '') === correlationId
         && String(this._field(row, 'transactionType', 'transaction_type') || '').toUpperCase() === 'CORRECTION_ADJUSTMENT');
     if (duplicate) return duplicate;
+    const open = this.getCurrentRegister(tenantId, registerId, businessUnit);
+    if (!open) return null;
     const paymentMethod = String(opts.paymentMethod || 'CASH').toUpperCase();
     if (!['CASH', 'UPI', 'CARD'].includes(paymentMethod)) throw new Error('INVALID_CORRECTION_TENDER');
     const now = new Date().toISOString();
@@ -345,7 +345,7 @@ class CashRegisterModel {
       occurredAt: now, occurred_at: now, createdAt: now
     };
     offlineStore.appendItem('register_transactions', txn);
-    this._cloudCreate('register_transactions', txn);
+    if (!opts.deferCloudSync) this._cloudCreate('register_transactions', txn);
     platformEventBus.publish('register:cash', { businessUnit, registerId, direction: 'CORRECTION_ADJUSTMENT', amount, paymentMethod, timestamp: now });
     return txn;
   }

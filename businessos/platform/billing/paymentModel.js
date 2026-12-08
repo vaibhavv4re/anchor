@@ -246,15 +246,14 @@ class PaymentModel {
    */
   recordCorrectionSettlement({
     correctionId, sessionId, invoiceNumber = null, originalPayments = [],
-    actualEntries = [], receivedBy, receivedByName, tenantId = null, reason = ''
+    actualEntries = [], receivedBy, receivedByName, tenantId = null, reason = '', deferCloudSync = false
   } = {}) {
     const targetTenantId = this._getTenantId(tenantId);
     if (!correctionId || !sessionId || !receivedBy || !receivedByName) {
       throw new Error('CORRECTION_SETTLEMENT_CONTEXT_REQUIRED');
     }
     const existing = this.getAllPayments(targetTenantId)
-      .filter(row => row.correctionId === correctionId);
-    if (existing.length) return existing;
+      .filter(row => (row.correctionId || row.correction_id) === correctionId);
     const allowed = ['CASH', 'UPI', 'CARD'];
     const actual = (Array.isArray(actualEntries) ? actualEntries : []).map(entry => ({
       paymentMethod: String(entry.paymentMethod || '').toUpperCase(),
@@ -266,8 +265,12 @@ class PaymentModel {
     }
     const originals = (Array.isArray(originalPayments) ? originalPayments : [])
       .filter(row => row && (row.status === 'SETTLED' || !row.status)
-        && !row.correctionId && Number(row.amount) > 0);
-    if (!originals.length) throw new Error('ORIGINAL_SETTLED_PAYMENTS_NOT_FOUND');
+        && !(row.correctionId || row.correction_id) && Number(row.amount) > 0);
+    if (!existing.length && !originals.length) throw new Error('ORIGINAL_SETTLED_PAYMENTS_NOT_FOUND');
+    if (originals.some(row => !allowed.includes(String(row.paymentMethod || row.payment_method || '').toUpperCase()))) {
+      throw new Error('UNKNOWN_ORIGINAL_PAYMENT_TENDER');
+    }
+
     const now = new Date().toISOString();
     const makeRow = (source, entryType, amount, method, referenceNo, index) => {
       const id = 'PAY-CORR-' + String(correctionId).replace(/[^a-zA-Z0-9]/g, '').slice(-18) + '-' + index;
@@ -286,39 +289,92 @@ class PaymentModel {
         correlationId: id, settlementId: correctionId
       };
     };
-    const rows = [];
-    let index = 1;
-    originals.forEach(source => rows.push(makeRow(source, 'CORRECTION_REVERSAL', -Math.abs(Number(source.amount)), String(source.paymentMethod || source.payment_method || 'CASH').toUpperCase(), source.referenceNo || source.reference_no, index++)));
-    actual.forEach(entry => rows.push(makeRow(null, 'CORRECTED_COLLECTION', entry.amount, entry.paymentMethod, entry.referenceNo, index++)));
 
-    const all = offlineStore.getCollection('payments') || [];
-    const next = all.concat(rows);
-    offlineStore.setCollection('payments', next);
-    const dg = this._getDataGateway();
-    if (dg && typeof dg.create === 'function') {
-      rows.forEach(row => Promise.resolve(dg.create('payments', row)).catch(error =>
-        console.warn('[paymentModel] Correction ledger sync queued/failed:', error && error.message)));
+    let rows = existing;
+    if (!existing.length) {
+      rows = [];
+      let index = 1;
+      originals.forEach(source => rows.push(makeRow(
+        source, 'CORRECTION_REVERSAL', -Math.abs(Number(source.amount)),
+        String(source.paymentMethod || source.payment_method || 'CASH').toUpperCase(),
+        source.referenceNo || source.reference_no, index++
+      )));
+      actual.forEach(entry => rows.push(makeRow(
+        null, 'CORRECTED_COLLECTION', entry.amount, entry.paymentMethod, entry.referenceNo, index++
+      )));
+
+      // Refuse to append the payment ledger if a non-zero till adjustment
+      // cannot be posted. This avoids a half-recorded correction when the
+      // cashier register is closed.
+      const plannedNetByMethod = new Map();
+      rows.forEach(row => {
+        const method = String(row.paymentMethod || row.payment_method || 'CASH').toUpperCase();
+        plannedNetByMethod.set(method, Math.round(((plannedNetByMethod.get(method) || 0) + Number(row.amount)) * 100) / 100);
+      });
+      const requiresTillPosting = Array.from(plannedNetByMethod.values()).some(amount => Math.abs(amount) >= 0.01);
+      if (requiresTillPosting && !cashRegisterModel.getCurrentRegister(targetTenantId, 'CASHIER-01', 'RESTAURANT')) {
+        throw new Error('CORRECTION_REGISTER_NOT_OPEN');
+      }
+
+      const all = offlineStore.getCollection('payments') || [];
+      offlineStore.setCollection('payments', all.concat(rows));
+      const dg = this._getDataGateway();
+      if (!deferCloudSync && dg && typeof dg.create === 'function') {
+        rows.forEach(row => Promise.resolve(dg.create('payments', row)).catch(error =>
+          console.warn('[paymentModel] Correction ledger sync queued/failed:', error && error.message)));
+      }
     }
 
-    // Till receives only the signed net delta per tender. It is not booked as
-    // a physical refund because the correction changes the recorded sale value.
+    // Till receives only the signed net delta per tender. This is a ledger
+    // adjustment, not a physical refund. Correlation IDs make retries safe.
     const netByMethod = new Map();
     rows.forEach(row => {
-      const method = row.paymentMethod;
+      const method = String(row.paymentMethod || row.payment_method || 'CASH').toUpperCase();
       netByMethod.set(method, Math.round(((netByMethod.get(method) || 0) + Number(row.amount)) * 100) / 100);
     });
     netByMethod.forEach((amount, method) => {
-      if (!amount) return;
-      cashRegisterModel.registerCorrectionAdjustment({
+      if (Math.abs(amount) < 0.01) return;
+      const adjustment = cashRegisterModel.registerCorrectionAdjustment({
         tenantId: targetTenantId, businessUnit: 'RESTAURANT', registerId: 'CASHIER-01',
         amount, paymentMethod: method, correctionId,
         correlationId: correctionId + '-TILL-' + method,
-        performedBy: receivedByName, reason
+        performedBy: receivedByName, reason, deferCloudSync
       });
+      if (!adjustment) throw new Error('CORRECTION_REGISTER_NOT_OPEN');
     });
     platformEventBus.publish('payment:correction_recorded', {
       correctionId, sessionId, invoiceNumber, entries: rows, timestamp: now
     });
+    return rows;
+  }
+
+  async recordCorrectionSettlementAndSync(params = {}) {
+    const rows = this.recordCorrectionSettlement({ ...params, deferCloudSync: true });
+    const dg = this._getDataGateway();
+    if (!dg || typeof dg.createWithStatus !== 'function' || dg.isOnline === false) {
+      throw new Error('CORRECTION_SETTLEMENT_CLOUD_SYNC_UNAVAILABLE');
+    }
+    for (const row of rows) {
+      const outcome = await dg.createWithStatus('payments', row);
+      if (!outcome || outcome.status !== 'synced') {
+        throw new Error('CORRECTION_PAYMENT_SYNC_PENDING: ' +
+          (outcome && outcome.error && outcome.error.message ? outcome.error.message : 'Payment ledger write was queued'));
+      }
+    }
+    const correctionId = params.correctionId;
+    const registerRows = (offlineStore.getCollection('register_transactions') || []).filter(row => {
+      const tenant = row.tenantId || row.tenant_id;
+      const correlation = row.correlationId || row.correlation_id || '';
+      return tenant === this._getTenantId(params.tenantId)
+        && String(correlation).startsWith(String(correctionId) + '-TILL-');
+    });
+    for (const row of registerRows) {
+      const outcome = await dg.createWithStatus('register_transactions', row);
+      if (!outcome || outcome.status !== 'synced') {
+        throw new Error('CORRECTION_TILL_SYNC_PENDING: ' +
+          (outcome && outcome.error && outcome.error.message ? outcome.error.message : 'Till adjustment write was queued'));
+      }
+    }
     return rows;
   }
 

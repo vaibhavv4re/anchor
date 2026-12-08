@@ -12,6 +12,7 @@
  */
 import { offlineStore } from '../offline_store/offlineStore.js';
 import { platformEventBus } from '../events/platformEvents.js';
+import { calculateSplitInvoiceTotals } from './invoiceModel.js';
 import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 
 const money = value => Math.round((Number(value) || 0) * 100) / 100;
@@ -42,9 +43,22 @@ class InvoiceCorrectionModel {
     return null;
   }
 
+  _normalizeRecord(row) {
+    if (!row || typeof row !== 'object') return row;
+    const payload = row.data && typeof row.data === 'object' ? row.data : {};
+    return {
+      ...payload, ...row,
+      id: row.id || payload.id,
+      tenantId: row.tenantId || row.tenant_id || payload.tenantId || payload.tenant_id,
+      sessionId: row.sessionId || row.session_id || payload.sessionId || payload.session_id,
+      status: row.status || row.correction_status || payload.status
+    };
+  }
+
   getAll(tenantId = null) {
     const tenant = this._tenantId(tenantId);
     return (offlineStore.getCollection('invoice_corrections') || [])
+      .map(row => this._normalizeRecord(row))
       .filter(row => (row.tenantId || row.tenant_id) === tenant);
   }
 
@@ -73,7 +87,7 @@ class InvoiceCorrectionModel {
       String(change.itemId || change.itemCode || ''), Number(change.correctedUnitPrice)
     ]));
     const correctedItems = items.map(item => {
-      const key = String(item.itemId || item.itemCode || item.item_id || '');
+      const key = String(item.itemId || item.itemCode || item.item_id || item.id || '');
       if (!byItem.has(key)) return { ...item };
       const price = Number(byItem.get(key));
       if (!Number.isFinite(price) || price < 0) throw new Error('INVALID_CORRECTED_UNIT_PRICE');
@@ -86,15 +100,34 @@ class InvoiceCorrectionModel {
     const corrected = taxConfigurationModel.computeBillTax({
       items: correctedItems, discountRecords, config, tenantId, isIntraState, includeServiceCharge
     });
+    const originalSections = original.fiscalSections || [];
+    const correctedSections = corrected.fiscalSections || [];
+    const originalFood = originalSections.find(row => row.section === 'FOOD') || {};
+    const originalBar = originalSections.find(row => row.section === 'BAR') || {};
+    const correctedFood = correctedSections.find(row => row.section === 'FOOD') || {};
+    const correctedBar = correctedSections.find(row => row.section === 'BAR') || {};
+    const originalSplit = calculateSplitInvoiceTotals(originalFood, originalBar, original.serviceChargeAmount || 0);
+    const correctedSplit = calculateSplitInvoiceTotals(correctedFood, correctedBar, corrected.serviceChargeAmount || 0);
     const taxAdjustments = ['FOOD', 'BAR'].map(section => {
-      const before = original.fiscalSections.find(row => row.section === section) || {};
-      const after = corrected.fiscalSections.find(row => row.section === section) || {};
+      const before = originalSections.find(row => row.section === section) || {};
+      const after = correctedSections.find(row => row.section === section) || {};
+      const serviceKey = section === 'FOOD' ? 'foodServiceChargeAmount' : 'barServiceChargeAmount';
+      const beforeTaxLines = before.taxLines || [];
+      const afterTaxLines = after.taxLines || [];
+      const taxTypes = new Set([...beforeTaxLines, ...afterTaxLines].map(line => String(line.type || '')));
+      const taxLineAdjustments = Array.from(taxTypes).map(type => {
+        const oldLine = beforeTaxLines.find(line => String(line.type || '') === type) || {};
+        const newLine = afterTaxLines.find(line => String(line.type || '') === type) || {};
+        return { type, rate: Number(newLine.rate ?? oldLine.rate) || 0, amountDelta: money((newLine.amount || 0) - (oldLine.amount || 0)) };
+      }).filter(line => line.amountDelta);
       return {
         fiscalClass: section,
         taxableDelta: money((after.taxableAmount || 0) - (before.taxableAmount || 0)),
         taxDelta: money((after.totalTax || 0) - (before.totalTax || 0)),
-        serviceChargeDelta: money((after.serviceChargeAmount || 0) - (before.serviceChargeAmount || 0)),
-        taxLines: (after.taxLines || []).map(line => ({ ...line }))
+        serviceChargeDelta: money((correctedSplit[serviceKey] || 0) - (originalSplit[serviceKey] || 0)),
+        taxLines: afterTaxLines.map(line => ({ ...line })),
+        originalTaxLines: beforeTaxLines.map(line => ({ ...line })),
+        taxLineAdjustments
       };
     }).filter(row => row.taxableDelta || row.taxDelta || row.serviceChargeDelta);
     return {
@@ -118,7 +151,8 @@ class InvoiceCorrectionModel {
     sessionId, invoiceNumbers = [], reason, notes = '', originalGrandTotal,
     correctedGrandTotal, actualPaidAmount, lineChanges = [], submittedBy,
     submittedByName, tenantId = null, operationId = null, taxAdjustments = [],
-    paymentMethod = null, correctionDocumentType = 'PENDING_TAX_RULE_VALIDATION'
+    paymentMethod = null, correctionDocumentType = 'PENDING_TAX_RULE_VALIDATION',
+    correctionDocuments = [], correctionId = null, deferCloudSync = false
   } = {}) {
     const tenant = this._tenantId(tenantId);
     const key = idempotencyKey(operationId);
@@ -147,14 +181,14 @@ class InvoiceCorrectionModel {
       throw new Error('Each correction line needs an item, positive quantity and valid original/corrected prices.');
     }
 
-    const rows = offlineStore.getCollection('invoice_corrections') || [];
+    const rows = this.getAll(tenant);
     const existing = key && rows.find(row => row.tenantId === tenant && row.operationId === key);
     if (existing) return existing;
 
     const now = new Date().toISOString();
     const balance = money(corrected - paid);
     const correction = {
-      id: 'ICN-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+      id: correctionId || ('ICN-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7)),
       tenantId: tenant, tenant_id: tenant, sessionId,
       invoiceNumbers: [...new Set(invoiceNumbers.map(String))],
       reason: String(reason).trim(), notes: String(notes || '').trim(),
@@ -180,10 +214,14 @@ class InvoiceCorrectionModel {
         taxDelta: money(line.taxDelta),
         taxType: line.taxType || (line.fiscalClass === 'BAR' ? 'LIQUOR_VAT' : 'GST'),
         serviceChargeDelta: money(line.serviceChargeDelta),
-        taxLines: Array.isArray(line.taxLines) ? line.taxLines.map(taxLine => ({ ...taxLine })) : []
+        taxLines: Array.isArray(line.taxLines) ? line.taxLines.map(taxLine => ({ ...taxLine })) : [],
+        originalTaxLines: Array.isArray(line.originalTaxLines) ? line.originalTaxLines.map(taxLine => ({ ...taxLine })) : [],
+        taxLineAdjustments: Array.isArray(line.taxLineAdjustments) ? line.taxLineAdjustments.map(taxLine => ({ ...taxLine, amountDelta: money(taxLine.amountDelta) })) : []
       })),
       paymentMethod: paymentMethod ? String(paymentMethod).toUpperCase() : null,
       correctionDocumentType,
+      correctionDocuments: Array.isArray(correctionDocuments) ? correctionDocuments.map(doc => ({ ...doc })) : [],
+      documentsIssuedAt: correctionDocuments.length ? now : null,
       status: 'RECORDED',
       settlementStatus: Math.abs(balance) <= 0.01
         ? 'MATCHED'
@@ -198,9 +236,24 @@ class InvoiceCorrectionModel {
     };
 
     offlineStore.appendItem('invoice_corrections', correction);
-    this._syncToCloud(correction);
+    if (!deferCloudSync) this._syncToCloud(correction);
     platformEventBus.publish('invoice_correction:recorded', correction);
     return correction;
+  }
+
+  async syncToCloudAndConfirm(correction) {
+    if (!correction || !correction.id) throw new Error('CORRECTION_RECORD_REQUIRED');
+    const dg = this._dataGateway();
+    if (!dg || typeof dg.createWithStatus !== 'function') {
+      throw new Error('CORRECTION_CLOUD_PERSISTENCE_UNAVAILABLE');
+    }
+    if (dg.isOnline === false) throw new Error('CORRECTION_CLOUD_PERSISTENCE_REQUIRES_ONLINE_CONNECTION');
+    const outcome = await dg.createWithStatus('invoice_corrections', correction);
+    if (!outcome || outcome.status !== 'synced') {
+      throw new Error('CORRECTION_CLOUD_PERSISTENCE_PENDING: ' +
+        (outcome && outcome.error && outcome.error.message ? outcome.error.message : 'Cloud write was queued, not acknowledged'));
+    }
+    return outcome.record || correction;
   }
 
   _syncToCloud(correction) {

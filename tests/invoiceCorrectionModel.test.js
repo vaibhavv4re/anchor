@@ -5,6 +5,7 @@ import { invoiceCorrectionModel } from '../businessos/platform/billing/invoiceCo
 import { paymentModel } from '../businessos/platform/billing/paymentModel.js';
 import { taxConfigurationModel } from '../businessos/platform/accounting/taxConfigurationModel.js';
 import { cashRegisterModel } from '../businessos/platform/retail/cashRegisterModel.js';
+import { DataGateway } from '../businessos/platform/data/dataGateway.js';
 
 const validInput = overrides => ({
   sessionId: 'session-correction-1',
@@ -85,6 +86,10 @@ test('invalid corrections are rejected before persistence', () => {
 
 
 test('payment correction appends reversal and actual collection without mutating original rows', () => {
+  offlineStore.setCollection('payments', []);
+  offlineStore.setCollection('cash_registers', []);
+  offlineStore.setCollection('register_transactions', []);
+  cashRegisterModel.openRegister({ tenantId: 'tenant-payment-correction', businessUnit: 'RESTAURANT', registerId: 'CASHIER-01', openingBalance: 100 }, null);
   offlineStore.setCollection('payments', [{
     id: 'PAY-ORIGINAL-1', paymentId: 'PAY-ORIGINAL-1',
     tenantId: 'tenant-payment-correction', tenant_id: 'tenant-payment-correction',
@@ -118,6 +123,7 @@ test('payment correction appends reversal and actual collection without mutating
   });
   assert.equal(replay.length, 2);
   assert.equal(paymentModel.getPaymentsForSession('session-payment-correction', 'tenant-payment-correction').length, 3);
+  assert.equal((offlineStore.getCollection('register_transactions') || []).filter(row => row.correlationId === 'ICN-PAYMENT-1-TILL-CASH').length, 1);
 });
 
 
@@ -137,6 +143,7 @@ test('correction preview reuses invoice-time tax snapshot and keeps GST / VAT fi
   assert.equal(preview.taxAdjustments.find(row => row.fiscalClass === 'FOOD').taxableDelta, -20);
   assert.equal(preview.taxAdjustments.find(row => row.fiscalClass === 'FOOD').taxDelta, -1);
   assert.equal(preview.taxAdjustments.some(row => row.fiscalClass === 'BAR'), false);
+  assert.ok(preview.taxAdjustments.find(row => row.fiscalClass === 'FOOD').serviceChargeDelta < 0);
   assert.equal(preview.corrected.fiscalSections.find(row => row.section === 'BAR').vatAmount, 10);
 });
 
@@ -165,4 +172,152 @@ test('cash register signed correction adjustment reconciles drawer to actual col
   assert.equal(summary.totalRefunds, 0);
   assert.equal(summary.totalCorrectionAdjustments, -21);
   assert.equal(summary.netCollections, 210);
+});
+
+
+test('correction ledger preserves signed tax-line deltas for the issued adjustment document', () => {
+  offlineStore.setCollection('invoice_corrections', []);
+  const correction = invoiceCorrectionModel.submit(validInput({
+    sessionId: 'session-tax-line-retention',
+    operationId: 'tax-line-retention',
+    taxAdjustments: [{
+      fiscalClass: 'BAR',
+      taxableDelta: -50,
+      taxDelta: -5,
+      serviceChargeDelta: -2.5,
+      taxLines: [{ type: 'LIQUOR_VAT', rate: 10, amount: 45 }],
+      originalTaxLines: [{ type: 'LIQUOR_VAT', rate: 10, amount: 50 }],
+      taxLineAdjustments: [{ type: 'LIQUOR_VAT', rate: 10, amountDelta: -5 }]
+    }]
+  }));
+  assert.deepEqual(correction.taxAdjustments[0].taxLineAdjustments, [
+    { type: 'LIQUOR_VAT', rate: 10, amountDelta: -5 }
+  ]);
+  assert.equal(correction.taxAdjustments[0].originalTaxLines[0].amount, 50);
+});
+
+
+test('correction settlement refuses to append payment reversals when the till is closed', () => {
+  offlineStore.setCollection('payments', [{
+    id: 'PAY-CLOSED-REGISTER-1', paymentId: 'PAY-CLOSED-REGISTER-1',
+    tenantId: 'tenant-closed-register', tenant_id: 'tenant-closed-register',
+    sessionId: 'session-closed-register', session_id: 'session-closed-register',
+    invoiceNumber: 'INV/26-27/3001', amount: 231, paymentMethod: 'CASH',
+    status: 'SETTLED', receivedBy: 'cashier-1', receivedByName: 'Test Cashier'
+  }]);
+  offlineStore.setCollection('cash_registers', []);
+  offlineStore.setCollection('register_transactions', []);
+  assert.throws(() => paymentModel.recordCorrectionSettlement({
+    correctionId: 'ICN-CLOSED-REGISTER',
+    sessionId: 'session-closed-register',
+    invoiceNumber: 'INV/26-27/3001',
+    originalPayments: paymentModel.getPaymentsForSession('session-closed-register', 'tenant-closed-register'),
+    actualEntries: [{ paymentMethod: 'CASH', amount: 210 }],
+    receivedBy: 'cashier-1',
+    receivedByName: 'Test Cashier',
+    tenantId: 'tenant-closed-register',
+    reason: 'Incorrect item price'
+  }), /CORRECTION_REGISTER_NOT_OPEN/);
+  assert.equal(offlineStore.getCollection('payments').length, 1);
+});
+
+
+test('DataGateway createWithStatus distinguishes acknowledged writes from queued writes', async () => {
+  offlineStore.setCollection('offline_journal', []);
+  const localAdapter = {
+    rows: [],
+    create(collection, record) { this.rows.push({ collection, ...record }); },
+    getById(collection, id) { return this.rows.find(row => row.collection === collection && row.id === id) || null; },
+    update(collection, id, record) {
+      const index = this.rows.findIndex(row => row.collection === collection && row.id === id);
+      if (index >= 0) this.rows[index] = { collection, ...record };
+    }
+  };
+  const onlineGateway = new DataGateway({
+    localAdapter,
+    cloudAdapter: { create: async (_collection, record) => ({ ...record, cloudAcknowledged: true }) },
+    isOnline: true
+  });
+  const synced = await onlineGateway.createWithStatus('invoice_corrections', {
+    id: 'ICN-GATEWAY-1', tenantId: 'tenant-gateway-test'
+  });
+  assert.equal(synced.status, 'synced');
+  assert.equal(synced.record.cloudAcknowledged, true);
+  await onlineGateway.createWithStatus('invoice_corrections', {
+    id: 'ICN-GATEWAY-1', tenantId: 'tenant-gateway-test'
+  });
+  assert.equal(localAdapter.rows.filter(row => row.id === 'ICN-GATEWAY-1').length, 1);
+
+  const offlineGateway = new DataGateway({ localAdapter, cloudAdapter: null, isOnline: false });
+  const queued = await offlineGateway.createWithStatus('invoice_corrections', {
+    id: 'ICN-GATEWAY-2', tenantId: 'tenant-gateway-test'
+  });
+  assert.equal(queued.status, 'queued');
+  assert.equal((offlineStore.getCollection('offline_journal') || []).some(row =>
+    (row.entityName || row.entity_name) === 'invoice_corrections'
+  ), true);
+});
+
+
+test('correction settlement retries through cloud acknowledgement for payments and till rows', async () => {
+  const originalWindow = globalThis.window;
+  const calls = [];
+  const tenantId = 'tenant-correction-cloud-sync';
+  offlineStore.setCollection('payments', [{
+    id: 'PAY-CLOUD-ORIGINAL', paymentId: 'PAY-CLOUD-ORIGINAL',
+    tenantId, tenant_id: tenantId,
+    sessionId: 'session-correction-cloud-sync', session_id: 'session-correction-cloud-sync',
+    invoiceNumber: 'INV/26-27/4001', amount: 231, paymentMethod: 'CASH',
+    status: 'SETTLED', receivedBy: 'cashier-1', receivedByName: 'Test Cashier'
+  }]);
+  offlineStore.setCollection('cash_registers', []);
+  offlineStore.setCollection('register_transactions', []);
+  cashRegisterModel.openRegister({
+    tenantId, businessUnit: 'RESTAURANT', registerId: 'CASHIER-01',
+    openingBalance: 100, operatorName: 'Test Cashier'
+  });
+  let failFirstPaymentWrite = true;
+  globalThis.window = {
+    __APP__: {
+      platform: {
+        dataGateway: {
+          isOnline: true,
+          createWithStatus: async (collection, record) => {
+            calls.push({ collection, record });
+            if (collection === 'payments' && failFirstPaymentWrite) {
+              failFirstPaymentWrite = false;
+              return { status: 'queued', record, error: new Error('simulated temporary cloud failure') };
+            }
+            return { status: 'synced', record };
+          }
+        }
+      }
+    }
+  };
+  try {
+    const params = {
+      correctionId: 'ICN-CLOUD-SYNC',
+      sessionId: 'session-correction-cloud-sync',
+      invoiceNumber: 'INV/26-27/4001',
+      originalPayments: paymentModel.getPaymentsForSession('session-correction-cloud-sync', tenantId),
+      actualEntries: [{ paymentMethod: 'CASH', amount: 210 }],
+      receivedBy: 'cashier-1',
+      receivedByName: 'Test Cashier',
+      tenantId,
+      reason: 'Incorrect item price'
+    };
+    await assert.rejects(
+      () => paymentModel.recordCorrectionSettlementAndSync(params),
+      /CORRECTION_PAYMENT_SYNC_PENDING/
+    );
+    const rows = await paymentModel.recordCorrectionSettlementAndSync(params);
+    assert.equal(rows.length, 2);
+    assert.equal(calls.filter(call => call.collection === 'payments').length, 3);
+    assert.equal(calls.filter(call => call.collection === 'register_transactions').length, 1);
+    assert.equal(offlineStore.getCollection('payments').length, 3);
+    assert.equal(offlineStore.getCollection('register_transactions').length, 1);
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  }
 });
