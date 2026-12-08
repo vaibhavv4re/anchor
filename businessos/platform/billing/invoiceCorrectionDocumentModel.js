@@ -167,7 +167,15 @@ class InvoiceCorrectionDocumentModel {
 
   getForSession(sessionId, tenantId) {
     return (offlineStore.getCollection('invoice_corrections') || [])
-      .filter(row => (row.tenantId || row.tenant_id) === tenantId && row.sessionId === sessionId)
+      .map(row => {
+        const payload = row && row.data && typeof row.data === 'object' ? row.data : {};
+        return { ...payload, ...row,
+          tenantId: row.tenantId || row.tenant_id || payload.tenantId || payload.tenant_id,
+          sessionId: row.sessionId || row.session_id || payload.sessionId || payload.session_id,
+          correctionDocuments: row.correctionDocuments || payload.correctionDocuments || []
+        };
+      })
+      .filter(row => (row.tenantId || row.tenant_id) === tenantId && (row.sessionId || row.session_id) === sessionId)
       .flatMap(row => row.correctionDocuments || []);
   }
 
