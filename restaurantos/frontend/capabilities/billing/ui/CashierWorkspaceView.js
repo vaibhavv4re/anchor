@@ -910,7 +910,8 @@ export class CashierWorkspaceView {
         if (!changes.length) throw new Error('Change at least one item price.');
         preview = invoiceCorrectionModel.previewCorrection({
           items, priceChanges: changes, discountRecords: revision.discountRecords || [],
-          tenantId, includeServiceCharge: Number(revision.serviceChargeAmount || 0) > 0
+          tenantId, config: invoices[0].taxConfigurationSnapshot || null,
+          includeServiceCharge: Number(revision.serviceChargeAmount || 0) > 0
         });
         const actual = Number(modal.querySelector('#invoice-correction-actual-paid').value);
         if (!Number.isFinite(actual) || actual < 0) throw new Error('Enter the actual amount received.');
