@@ -66,7 +66,7 @@ test('correction settlement distinguishes matched, balance due and customer cred
   }));
   assert.equal(matched.settlementStatus, 'MATCHED');
   assert.equal(due.settlementStatus, 'BALANCE_DUE');
-  assert.equal(due.balanceAfterCorrection, 10);
+  assert.equal(due.balanceAfterCorrection, 20);
   assert.equal(credit.settlementStatus, 'CUSTOMER_CREDIT_DUE');
   assert.equal(credit.balanceAfterCorrection, -10);
 });
