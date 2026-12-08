@@ -90,7 +90,7 @@ test('rejects missing recipient identity and refuses local-only numbering', asyn
     correction: { id: 'ICN-TEST-3', reason: 'Price correction', taxAdjustments: [{ fiscalClass: 'FOOD', taxableDelta: -1, taxDelta: -0.05 }] },
     invoices: [invoices[0]],
     recipient: { name: 'Customer', address: 'Mumbai', state: 'Maharashtra', stateCode: '27' },
-    tenantId: 'tenant-test'
+    issuedBy: 'Authorised Signatory', tenantId: 'tenant-test'
   }), /CORRECTION_DOCUMENT_NUMBER_ALLOCATION_FAILED/);
 });
 
