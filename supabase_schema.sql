@@ -444,6 +444,17 @@ CREATE TABLE IF NOT EXISTS payments (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS invoice_corrections (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'RECORDED' CHECK (status = 'RECORDED'),
+  data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_invoice_corrections_tenant_session UNIQUE (tenant_id, session_id)
+);
+
 -- 🍷 5c. Retail (Wine Store) Business Domain.
 -- Retail is a second commercial business unit that reuses the Inventory Core,
 -- Invoice Engine and Payment Engine, but keeps a hard boundary from the
