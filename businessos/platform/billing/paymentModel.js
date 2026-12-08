@@ -246,7 +246,7 @@ class PaymentModel {
    */
   recordCorrectionSettlement({
     correctionId, sessionId, invoiceNumber = null, originalPayments = [],
-    actualEntries = [], receivedBy, receivedByName, tenantId = null, reason = ''
+    actualEntries = [], receivedBy, receivedByName, tenantId = null, reason = '', deferCloudSync = false
   } = {}) {
     const targetTenantId = this._getTenantId(tenantId);
     if (!correctionId || !sessionId || !receivedBy || !receivedByName) {
@@ -316,7 +316,7 @@ class PaymentModel {
       const all = offlineStore.getCollection('payments') || [];
       offlineStore.setCollection('payments', all.concat(rows));
       const dg = this._getDataGateway();
-      if (dg && typeof dg.create === 'function') {
+      if (!deferCloudSync && dg && typeof dg.create === 'function') {
         rows.forEach(row => Promise.resolve(dg.create('payments', row)).catch(error =>
           console.warn('[paymentModel] Correction ledger sync queued/failed:', error && error.message)));
       }
@@ -335,13 +335,43 @@ class PaymentModel {
         tenantId: targetTenantId, businessUnit: 'RESTAURANT', registerId: 'CASHIER-01',
         amount, paymentMethod: method, correctionId,
         correlationId: correctionId + '-TILL-' + method,
-        performedBy: receivedByName, reason
+        performedBy: receivedByName, reason, deferCloudSync
       });
       if (!adjustment) throw new Error('CORRECTION_REGISTER_NOT_OPEN');
     });
     platformEventBus.publish('payment:correction_recorded', {
       correctionId, sessionId, invoiceNumber, entries: rows, timestamp: now
     });
+    return rows;
+  }
+
+  async recordCorrectionSettlementAndSync(params = {}) {
+    const rows = this.recordCorrectionSettlement({ ...params, deferCloudSync: true });
+    const dg = this._getDataGateway();
+    if (!dg || typeof dg.createWithStatus !== 'function' || dg.isOnline === false) {
+      throw new Error('CORRECTION_SETTLEMENT_CLOUD_SYNC_UNAVAILABLE');
+    }
+    for (const row of rows) {
+      const outcome = await dg.createWithStatus('payments', row);
+      if (!outcome || outcome.status !== 'synced') {
+        throw new Error('CORRECTION_PAYMENT_SYNC_PENDING: ' +
+          (outcome && outcome.error && outcome.error.message ? outcome.error.message : 'Payment ledger write was queued'));
+      }
+    }
+    const correctionId = params.correctionId;
+    const registerRows = (offlineStore.getCollection('register_transactions') || []).filter(row => {
+      const tenant = row.tenantId || row.tenant_id;
+      const correlation = row.correlationId || row.correlation_id || '';
+      return tenant === this._getTenantId(params.tenantId)
+        && String(correlation).startsWith(String(correctionId) + '-TILL-');
+    });
+    for (const row of registerRows) {
+      const outcome = await dg.createWithStatus('register_transactions', row);
+      if (!outcome || outcome.status !== 'synced') {
+        throw new Error('CORRECTION_TILL_SYNC_PENDING: ' +
+          (outcome && outcome.error && outcome.error.message ? outcome.error.message : 'Till adjustment write was queued'));
+      }
+    }
     return rows;
   }
 
