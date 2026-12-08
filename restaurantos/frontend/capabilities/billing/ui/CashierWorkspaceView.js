@@ -904,6 +904,8 @@ export class CashierWorkspaceView {
           <input id="invoice-correction-recipient-state-code" class="input-field" type="text" maxlength="2" placeholder="State code (e.g. 27)" style="width:100%;padding:9px;" />
         </div>
         <label style="display:flex;gap:8px;align-items:flex-start;font-size:.78rem;margin-top:10px;"><input id="invoice-correction-tax-incidence" type="checkbox" /> I confirm the GST on the excess amount was not passed on to the customer (for Section 34 output-tax adjustment eligibility).</label>
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Authorised signatory name (required on fiscal documents)</label>
+        <input id="invoice-correction-authorised-signatory" class="input-field" type="text" maxlength="120" placeholder="Name of authorised supplier representative" style="width:100%;padding:9px;" />
         <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Actual amount received (₹)</label>
         <input id="invoice-correction-actual-paid" class="input-field" type="number" min="0" step="0.01" value="${invoiceTotal.toFixed(2)}" style="width:100%;padding:9px;" />
         <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Actual tender method</label>
@@ -995,6 +997,8 @@ export class CashierWorkspaceView {
             fiscalClass: taxLine && String(taxLine.taxType || '').toUpperCase() === 'LIQUOR_VAT' ? 'BAR' : 'FOOD'
           };
         });
+        const authorisedSignatory = modal.querySelector('#invoice-correction-authorised-signatory').value.trim();
+        if (!authorisedSignatory) throw new Error('An authorised signatory name is required for the correction document.');
         const recipient = {
           name: modal.querySelector('#invoice-correction-recipient-name').value.trim(),
           address: modal.querySelector('#invoice-correction-recipient-address').value.trim(),
@@ -1014,7 +1018,7 @@ export class CashierWorkspaceView {
             lineChanges: changes
           };
           const correctionDocuments = await invoiceCorrectionDocumentModel.createDocuments({
-            correction: documentDraft, invoices, recipient, issuedBy: actorName, tenantId,
+            correction: documentDraft, invoices, recipient, issuedBy: authorisedSignatory, tenantId,
             taxIncidenceNotPassedOn: modal.querySelector('#invoice-correction-tax-incidence').checked
           });
           correction = invoiceCorrectionModel.submit({
@@ -1052,7 +1056,7 @@ export class CashierWorkspaceView {
           metadata: { correctionId: correction.id, invoiceNumbers: correction.invoiceNumbers, originalGrandTotal: correction.originalGrandTotal, correctedGrandTotal: correction.correctedGrandTotal, actualPaidAmount: settlementAmount, reason: correction.reason },
           tenantId
         });
-        alert('Correction, linked GST / Maharashtra VAT document(s), and payment ledger adjustment recorded. Original invoice is preserved.');
+        alert('Correction and payment ledger adjustment recorded. Linked correction document(s) are generated and ready to print; the supplier or authorised representative must sign them before issue. Original invoice is preserved.');
         close();
         this.updateContent(user);
       } catch (error) {
