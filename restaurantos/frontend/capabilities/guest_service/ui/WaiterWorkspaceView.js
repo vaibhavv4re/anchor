@@ -22,6 +22,11 @@ import { MenuBrowserView } from '../../order_management/ui/MenuBrowserView.js';
 import { AttendanceView } from '../../attendance/ui/AttendanceView.js';
 import { ActiveOrdersWidget } from '../../order_management/ui/ActiveOrdersWidget.js';
 import { toastNotificationManager } from './ToastNotificationManager.js';
+import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
+import { tableMasterModel } from '../../../../../businessos/platform/layout/tableMasterModel.js';
+import { OrderBuilderDrawer } from '../../order_management/ui/OrderBuilderDrawer.js';
+import { OrderReviewModal } from '../../order_management/ui/OrderReviewModal.js';
+
 
 export class WaiterWorkspaceView {
   constructor(deps = {}) {
@@ -34,6 +39,9 @@ export class WaiterWorkspaceView {
     this.selectedTableSessionId = null;
     this.rootMount = null;
     this.unsubscribeEvents = [];
+    this.posMenuSessionId = null;
+    this.posMenuDraftItems = [];
+    this.posMenuState = { domain: 'FOOD', activeCategoryId: 'ALL', searchQuery: '' };
   }
 
   async render(mount, session) {
@@ -500,41 +508,234 @@ export class WaiterWorkspaceView {
   }
 
   renderPosMenuView(mount, waiterName, waiterId, tenantId, session) {
+    const activeSessions = sessionModel.getActiveSessions(tenantId)
+      .filter(s => !['CLOSED', 'PAYMENT_RECEIVED'].includes(String(s.status || '').toUpperCase()))
+      .sort((a, b) => compareTableSequence(a, b));
+    const tables = tableMasterModel.getAllMasterTables()
+      .filter(t => !t.tenantId || t.tenantId === tenantId)
+      .sort(compareTableSequence);
+    const activeByTable = new Map();
+    activeSessions.forEach(s => {
+      const key = String(s.tableId || s.tableCode || s.tableNumber);
+      activeByTable.set(key, s);
+    });
+    if (this.posMenuSessionId && !activeSessions.some(s => (s.id || s.sessionId) === this.posMenuSessionId)) {
+      this.posMenuSessionId = null;
+      this.posMenuDraftItems = [];
+    }
+    const selectedSession = activeSessions.find(s => (s.id || s.sessionId) === this.posMenuSessionId) || null;
+    const selectedLabel = selectedSession?.tableCode || (selectedSession ? `Table ${selectedSession.tableNumber}` : null);
+
     mount.innerHTML = `
-      <div class="animate-fade-in" style="display:flex; flex-direction:column; gap:16px;">
+      <div class="animate-fade-in" style="display:flex; flex-direction:column; gap:14px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
           <div>
             <h2 style="font-size:1.75rem; margin:0;">🍽️ POS Menu & Price Catalog</h2>
             <p style="color:var(--text-muted); font-size:0.85rem; margin-top:2px;">
-              Inspect active menu items, live prices, recipes, and 86 availability status.
+              Choose a table, add dishes continuously, then review and send the order.
             </p>
           </div>
-          <button class="btn-primary" id="btn-menu-go-floor" style="padding:10px 18px; font-weight:700;">
-            🪑 Open Floor Map
-          </button>
+          <button class="btn-secondary" id="btn-menu-go-floor" style="padding:10px 16px; font-weight:700;">🪑 Open Floor Map</button>
         </div>
 
-        <div id="waiter-pos-menu-mount"></div>
+        <section class="card" style="padding:14px; display:flex; gap:12px; align-items:end; flex-wrap:wrap; background:var(--bg-surface-1); border:1px solid var(--border-subtle);">
+          <div style="flex:1; min-width:220px;">
+            <label for="pos-menu-table-select" style="display:block; font-size:.76rem; font-weight:800; color:var(--text-muted); margin-bottom:6px;">ORDER DESTINATION</label>
+            <select id="pos-menu-table-select" style="width:100%; min-height:44px; padding:10px 12px; border:1px solid var(--border-subtle); border-radius:8px; background:var(--bg-surface-2); color:var(--text-primary);">
+              <option value="">Select an active session or available table…</option>
+              <optgroup label="Active sessions">
+                ${activeSessions.map(s => {
+                  const id = s.id || s.sessionId;
+                  const label = s.tableCode || `Table ${s.tableNumber}`;
+                  return `<option value="session:${id}" ${id === this.posMenuSessionId ? 'selected' : ''}>${label} · ${s.guestCount || 2} guests</option>`;
+                }).join('')}
+              </optgroup>
+              <optgroup label="Available tables">
+                ${tables.filter(t => !sessionModel.getActiveSessionForTable(t.id, tenantId)
+                  && tableStateMachine.getTableRuntimeState(t.id, tenantId).currentState === 'AVAILABLE')
+                  .map(t => `<option value="table:${t.id}">${t.tableCode} · Available</option>`).join('')}
+              </optgroup>
+            </select>
+          </div>
+          <button class="btn-primary" id="btn-pos-menu-start-session" style="min-height:44px; padding:10px 16px; font-weight:800;">＋ New Table Session</button>
+          ${selectedSession ? `<div style="padding:8px 12px; border-radius:8px; background:var(--bg-surface-2); font-size:.82rem;"><strong>${selectedLabel}</strong><br><span style="color:var(--text-muted);">${selectedSession.guestCount || 2} guests · Session active</span></div>` : ''}
+        </section>
+
+        ${selectedSession ? `
+          <div style="display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,340px); gap:16px; align-items:start;" class="pos-menu-order-layout">
+            <div id="waiter-pos-menu-mount" style="min-width:0;"></div>
+            <div id="waiter-pos-menu-drawer-mount" style="min-width:0; position:sticky; top:12px;"></div>
+          </div>
+          <style>
+            @media(max-width:850px) {
+              .pos-menu-order-layout { grid-template-columns:minmax(0,1fr) !important; }
+              #waiter-pos-menu-drawer-mount { position:static !important; }
+            }
+          </style>
+        ` : `
+          <div class="card" style="padding:28px 18px; text-align:center; background:var(--bg-surface-1); border:1px dashed var(--border-subtle);">
+            <div style="font-size:2.2rem; margin-bottom:8px;">🪑</div>
+            <h3 style="margin:0 0 6px;">Choose where this order belongs</h3>
+            <p style="color:var(--text-muted); font-size:.88rem; margin:0;">Select an active table to add more items, or start a new session at an available table.</p>
+          </div>
+          <div id="waiter-pos-menu-mount"></div>
+        `}
       </div>
     `;
 
     const menuMount = mount.querySelector('#waiter-pos-menu-mount');
-    if (menuMount) {
-      const browser = new MenuBrowserView({
-        isWaiterView: true,
-        onSelectItem: (item) => {
-          alert(`ℹ️ Item "${item.itemName || item.name}" (Price: ₹${item.price}) - Select an active table from the Floor Map to place guest orders.`);
+    const drawerMount = mount.querySelector('#waiter-pos-menu-drawer-mount');
+    const select = mount.querySelector('#pos-menu-table-select');
+    if (select) {
+      select.addEventListener('change', () => {
+        const value = select.value;
+        if (!value) {
+          this.posMenuSessionId = null;
+          this.posMenuDraftItems = [];
+        } else if (value.startsWith('session:')) {
+          this.posMenuSessionId = value.slice(8);
+          const map = offlineStore.getCollection('order_drafts') || {};
+          this.posMenuDraftItems = Array.isArray(map[this.posMenuSessionId]?.items) ? [...map[this.posMenuSessionId].items] : [];
+        } else if (value.startsWith('table:')) {
+          const tableId = value.slice(6);
+          const table = tableMasterModel.getTableMaster(tableId);
+          const runtime = table ? tableStateMachine.getTableRuntimeState(table.id, tenantId) : null;
+          if (!table || !runtime || runtime.currentState !== 'AVAILABLE' || sessionModel.getActiveSessionForTable(table.id, tenantId)) {
+            this.toastManager.showToast({ type: 'info', title: 'Table unavailable', message: 'This table is no longer available. Refresh the menu and choose another table.' });
+            this.renderPosMenuView(mount, waiterName, waiterId, tenantId, session);
+            return;
+          }
+          const guestCount = Math.max(1, parseInt(window.prompt(`Guest count for ${table.tableCode}`, '2') || '0', 10));
+          if (!guestCount) {
+            this.renderPosMenuView(mount, waiterName, waiterId, tenantId, session);
+            return;
+          }
+          const created = sessionModel.createSession({
+            tableNumber: table.tableNumber, guestCount,
+            assignedWaiterId: waiterId, tenantId
+          });
+          this.posMenuSessionId = created.id || created.sessionId;
+          this.posMenuDraftItems = [];
         }
+        this.renderPosMenuView(mount, waiterName, waiterId, tenantId, session);
       });
-      menuMount.appendChild(browser.render());
+    }
+
+    const startBtn = mount.querySelector('#btn-pos-menu-start-session');
+    if (startBtn) {
+      startBtn.addEventListener('click', () => {
+        const available = tables.filter(t => !sessionModel.getActiveSessionForTable(t.id, tenantId)
+          && tableStateMachine.getTableRuntimeState(t.id, tenantId).currentState === 'AVAILABLE');
+        if (!available.length) {
+          this.toastManager.showToast({ type: 'info', title: 'No available tables', message: 'There are no available tables to start a session.' });
+          return;
+        }
+        const overlay = document.createElement('div');
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center;padding:16px;';
+        const dialog = document.createElement('div');
+        dialog.style.cssText = 'width:min(420px,100%);padding:20px;border-radius:12px;background:var(--bg-surface-1);color:var(--text-primary);border:1px solid var(--border-subtle);';
+        dialog.innerHTML = `
+          <h3 style="margin:0 0 12px;">Start a new table session</h3>
+          <label style="display:block;font-size:.8rem;font-weight:700;margin-bottom:6px;">Available table</label>
+          <select id="pos-new-session-table" style="width:100%;padding:10px;border-radius:7px;background:var(--bg-surface-2);color:inherit;border:1px solid var(--border-subtle);">
+            ${available.map(t => `<option value="${t.id}">${t.tableCode}</option>`).join('')}
+          </select>
+          <label style="display:block;font-size:.8rem;font-weight:700;margin:12px 0 6px;">Guest count</label>
+          <input id="pos-new-session-guests" type="number" min="1" max="50" value="2" style="width:100%;box-sizing:border-box;padding:10px;border-radius:7px;background:var(--bg-surface-2);color:inherit;border:1px solid var(--border-subtle);">
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
+            <button type="button" id="pos-new-session-cancel" class="btn-secondary">Cancel</button>
+            <button type="button" id="pos-new-session-confirm" class="btn-primary">Start session</button>
+          </div>
+        `;
+        overlay.appendChild(dialog);
+        document.body.appendChild(overlay);
+        const close = () => overlay.remove();
+        dialog.querySelector('#pos-new-session-cancel').addEventListener('click', close);
+        overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+        dialog.querySelector('#pos-new-session-confirm').addEventListener('click', () => {
+          const table = tableMasterModel.getTableMaster(dialog.querySelector('#pos-new-session-table').value);
+          const guests = Math.max(1, Math.min(50, parseInt(dialog.querySelector('#pos-new-session-guests').value, 10) || 2));
+          if (!table || sessionModel.getActiveSessionForTable(table.id, tenantId)
+            || tableStateMachine.getTableRuntimeState(table.id, tenantId).currentState !== 'AVAILABLE') {
+            close();
+            this.toastManager.showToast({ type: 'info', title: 'Table unavailable', message: 'Choose another available table.' });
+            this.renderPosMenuView(mount, waiterName, waiterId, tenantId, session);
+            return;
+          }
+          const created = sessionModel.createSession({ tableNumber: table.tableNumber, guestCount: guests, assignedWaiterId: waiterId, tenantId });
+          this.posMenuSessionId = created.id || created.sessionId;
+          this.posMenuDraftItems = [];
+          close();
+          this.renderPosMenuView(mount, waiterName, waiterId, tenantId, session);
+        });
+      });
     }
 
     const goFloorBtn = mount.querySelector('#btn-menu-go-floor');
-    if (goFloorBtn) {
-      goFloorBtn.addEventListener('click', () => {
-        this.activeSubView = 'floor';
-        this.updateWorkspaceShell(waiterName, waiterId, tenantId, session);
+    if (goFloorBtn) goFloorBtn.addEventListener('click', () => {
+      this.activeSubView = 'floor';
+      this.updateWorkspaceShell(waiterName, waiterId, tenantId, session);
+    });
+
+    if (selectedSession && menuMount && drawerMount) {
+      const projection = sessionProjectionService.getSessionProjection(selectedSession.id || selectedSession.sessionId, tenantId);
+      const table = tableMasterModel.getTableMaster(selectedSession.tableId || selectedSession.tableCode || selectedSession.tableNumber);
+      const area = table ? (await Promise.resolve(null)) : null;
+      const pricingMode = area?.pricingMode || null;
+      const browser = new MenuBrowserView({
+        pricingMode,
+        initialState: this.posMenuState,
+        onStateChange: state => { this.posMenuState = state; },
+        draftItems: this.posMenuDraftItems,
+        onSelectItem: item => {
+          const key = item.itemCode || item.itemId || item.id;
+          const existing = this.posMenuDraftItems.find(d => (d.itemCode || d.itemId || d.id) === key
+            && (d.variantId || d.selectedVariantId || null) === (item.variantId || item.selectedVariantId || null));
+          if (existing) existing.quantity = (existing.quantity || 1) + 1;
+          else this.posMenuDraftItems.push({ ...item, quantity: 1 });
+          this.savePosMenuDraft(this.posMenuSessionId, this.posMenuDraftItems);
+          browser.setDraftItems(this.posMenuDraftItems);
+          drawer.setDraftItems(this.posMenuDraftItems);
+        }
       });
+      menuMount.appendChild(browser.render());
+      const drawer = new OrderBuilderDrawer({
+        draftItems: this.posMenuDraftItems,
+        onUpdateItems: items => {
+          this.posMenuDraftItems = items;
+          this.savePosMenuDraft(this.posMenuSessionId, items);
+          browser.setDraftItems(items);
+        },
+        onReviewOrder: items => {
+          const liveProjection = sessionProjectionService.getSessionProjection(this.posMenuSessionId, tenantId);
+          if (!liveProjection) {
+            this.toastManager.showToast({ type: 'info', title: 'Session unavailable', message: 'Refresh and select the table again.' });
+            return;
+          }
+          const modal = new OrderReviewModal({
+            sessionId: this.posMenuSessionId,
+            tableNumber: liveProjection.tableNumber,
+            tableCode: liveProjection.tableCode,
+            draftItems: items,
+            onClose: () => {},
+            onOrderConfirmed: () => {
+              this.posMenuDraftItems = [];
+              this.savePosMenuDraft(this.posMenuSessionId, []);
+              this.renderPosMenuView(mount, waiterName, waiterId, tenantId, session);
+            }
+          });
+          document.body.appendChild(modal.render());
+        }
+      });
+      drawerMount.appendChild(drawer.render());
     }
+  }
+
+  savePosMenuDraft(sessionId, items) {
+    if (!sessionId) return;
+    const drafts = offlineStore.getCollection('order_drafts') || {};
+    if (items && items.length) drafts[sessionId] = { items, updatedAt: new Date().toISOString() };
+    else delete drafts[sessionId];
+    offlineStore.setCollection('order_drafts', drafts);
   }
 }
