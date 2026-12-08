@@ -71,7 +71,7 @@ class InvoiceCorrectionDocumentModel {
     if (!recipientName) throw new Error('CORRECTION_RECIPIENT_NAME_REQUIRED');
     const recipientStateCode = String(recipient.stateCode || '').trim();
     if (recipientGstin && !/^[0-9A-Z]{15}$/.test(recipientGstin)) throw new Error('INVALID_RECIPIENT_GSTIN');
-    if (!recipientAddress || (!recipientGstin && (!recipientState || !/^\\d{2}$/.test(recipientStateCode)))) {
+    if (!recipientAddress || (!recipientGstin && (!recipientState || !/^\d{2}$/.test(recipientStateCode)))) {
       throw new Error('UNREGISTERED_RECIPIENT_ADDRESS_AND_STATE_REQUIRED');
     }
     if (!String(issuedBy || '').trim()) throw new Error('AUTHORISED_SIGNATORY_REQUIRED');
