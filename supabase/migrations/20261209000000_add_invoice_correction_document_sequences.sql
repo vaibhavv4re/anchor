@@ -1,6 +1,54 @@
--- Tenant-scoped, atomic serial allocation for post-issuance correction notes.
--- The documents themselves remain nested in invoice_corrections.data so their
--- audit history is stored with the correction record.
+-- Tenant-scoped persistence and atomic serial allocation for post-issuance corrections.
+-- Correction rows are immutable per tenant/session; retry upserts may only repeat
+-- the exact same payload. Original invoices and payment rows are never rewritten.
+
+CREATE TABLE IF NOT EXISTS public.invoice_corrections (
+  id text PRIMARY KEY,
+  tenant_id text NOT NULL,
+  session_id text NOT NULL,
+  status text NOT NULL DEFAULT 'RECORDED' CHECK (status = 'RECORDED'),
+  data jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT uq_invoice_corrections_tenant_session UNIQUE (tenant_id, session_id)
+);
+
+ALTER TABLE public.invoice_corrections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.invoice_corrections FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS tenant_isolation_invoice_corrections ON public.invoice_corrections;
+CREATE POLICY tenant_isolation_invoice_corrections
+  ON public.invoice_corrections
+  USING (tenant_id = public.jwt_tenant_id())
+  WITH CHECK (tenant_id = public.jwt_tenant_id());
+
+-- The DataGateway uses idempotent upserts. Permit those while a trigger below
+-- prevents changes to the financial correction payload after the first insert.
+REVOKE ALL ON public.invoice_corrections FROM anon;
+GRANT SELECT, INSERT, UPDATE ON public.invoice_corrections TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.reject_invoice_correction_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $
+BEGIN
+  IF OLD.tenant_id IS DISTINCT FROM NEW.tenant_id
+     OR OLD.session_id IS DISTINCT FROM NEW.session_id
+     OR OLD.status IS DISTINCT FROM NEW.status
+     OR OLD.data IS DISTINCT FROM NEW.data
+     OR OLD.created_at IS DISTINCT FROM NEW.created_at THEN
+    RAISE EXCEPTION 'INVOICE_CORRECTIONS_IMMUTABLE';
+  END IF;
+  RETURN NEW;
+END;
+$;
+
+REVOKE ALL ON FUNCTION public.reject_invoice_correction_mutation() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS trg_invoice_corrections_immutable ON public.invoice_corrections;
+CREATE TRIGGER trg_invoice_corrections_immutable
+  BEFORE UPDATE ON public.invoice_corrections
+  FOR EACH ROW EXECUTE FUNCTION public.reject_invoice_correction_mutation();
 CREATE TABLE IF NOT EXISTS public.invoice_correction_document_sequences (
   tenant_id text NOT NULL,
   document_series text NOT NULL,
@@ -29,7 +77,7 @@ CREATE OR REPLACE FUNCTION public.allocate_invoice_correction_document_number(
 ) RETURNS text
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
   v_sequence bigint;
@@ -56,5 +104,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.allocate_invoice_correction_document_number(text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.allocate_invoice_correction_document_number(text, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.allocate_invoice_correction_document_number(text, text, text) TO authenticated;
