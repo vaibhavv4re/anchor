@@ -31,7 +31,7 @@ CREATE OR REPLACE FUNCTION public.reject_invoice_correction_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = ''
-AS $
+AS $function$
 BEGIN
   IF OLD.tenant_id IS DISTINCT FROM NEW.tenant_id
      OR OLD.session_id IS DISTINCT FROM NEW.session_id
@@ -42,7 +42,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END;
-$;
+$function$;
 
 REVOKE ALL ON FUNCTION public.reject_invoice_correction_mutation() FROM PUBLIC, anon, authenticated;
 DROP TRIGGER IF EXISTS trg_invoice_corrections_immutable ON public.invoice_corrections;
