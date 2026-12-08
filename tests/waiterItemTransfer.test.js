@@ -39,3 +39,26 @@ test('waiter UI exposes Move only for queued items and invokes the transfer serv
   assert.match(waiterView, /itemTransferService\.transferQueuedItem\(/);
   assert.match(waiterView, /Destination table/);
 });
+
+test('whole-session transfer only targets an available same-tenant table and preserves session identity', () => {
+  assert.match(service, /async transferSessionToTable\(/);
+  assert.match(service, /SOURCE_SESSION_LOCKED/);
+  assert.match(service, /DESTINATION_TENANT_MISMATCH/);
+  assert.match(service, /DESTINATION_TABLE_OCCUPIED/);
+  assert.match(service, /PhysicalTableStates\.AVAILABLE/);
+  assert.match(service, /sessionModel\.updateSession\(sessionId, updates, targetTenantId\)/);
+});
+
+test('whole-session transfer retags linked orders and KOT/BOT ticket snapshots', () => {
+  assert.match(service, /orderModel\.getOrdersForSession\(sessionId, targetTenantId\)/);
+  assert.match(service, /tableCode: destination\.tableCode/);
+  assert.match(service, /linkedTicketIds/);
+  assert.match(service, /SESSION_TABLE_TRANSFERRED/);
+  assert.match(service, /session:table_transferred/);
+});
+
+test('waiter session header exposes the whole-table transfer action', () => {
+  assert.match(waiterView, /id="btn-transfer-session-table"/);
+  assert.match(waiterView, /itemTransferService\.transferSessionToTable\(/);
+  assert.match(waiterView, /Available destination table/);
+});
