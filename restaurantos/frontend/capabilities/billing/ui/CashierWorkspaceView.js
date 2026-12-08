@@ -941,6 +941,8 @@ export class CashierWorkspaceView {
         });
         const actual = Number(modal.querySelector('#invoice-correction-actual-paid').value);
         if (!Number.isFinite(actual) || actual < 0) throw new Error('Enter the actual amount received.');
+        preview.priceChanges = changes.map(change => ({ ...change }));
+        preview.actualPaidAmount = actual;
         const delta = preview.correctedGrandTotal - actual;
         modal.querySelector('#invoice-correction-preview').innerHTML =
           '<strong>Corrected bill:</strong> '+money(preview.correctedGrandTotal)+'<br/>'+
@@ -975,7 +977,12 @@ export class CashierWorkspaceView {
         if (Math.abs(preview.originalGrandTotal - invoiceTotal) > .02) {
           throw new Error('The saved tax engine preview does not reconcile to the issued invoice total. This bill needs manual investigation; no correction was recorded.');
         }
-        const changes = getChanges().map(change => {
+        const currentChanges = getChanges();
+        if (Math.abs(Number(preview.actualPaidAmount) - actual) > 0.01 || JSON.stringify(currentChanges) !== JSON.stringify(preview.priceChanges || [])) {
+          preview = null;
+          throw new Error('The prices or actual received amount changed after preview. Preview the correction again.');
+        }
+        const changes = currentChanges.map(change => {
           const taxLine = (preview.original.lineTaxes || []).find(line =>
             (change.itemId && String(line.itemCode || '') === String(change.itemId)) ||
             String(line.name || '') === String(change.itemName || '')
