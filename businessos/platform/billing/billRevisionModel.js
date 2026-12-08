@@ -407,6 +407,56 @@ class BillRevisionModel {
    * Update revision status upon payment settlement with explicit settlement verification.
    * Settled amount is verified against payable grand total before setting PAID.
    */
+  markRevisionComplimentary(sessionId, { reason, actorId, actorName, tenantId = null } = {}) {
+    const targetTenantId = this._getTenantId(tenantId);
+    const cleanReason = String(reason || '').trim();
+    if (!sessionId || !cleanReason) throw new Error('A complimentary reason is required.');
+    if (!actorId || !actorName) throw new Error('Cashier identity is required to record a complimentary bill.');
+    const latest = this.getLatestRevisionForSession(sessionId, targetTenantId);
+    if (!latest) throw new Error('Bill revision not found.');
+    if (String(latest.invoiceStatus || '').toUpperCase() !== 'ISSUED' || !(latest.invoiceNumber || latest.invoice_number)) {
+      throw new Error('Issue the official invoice before marking this bill complimentary.');
+    }
+    if (latest.paymentStatus === 'PAID' || latest.settlementType === 'COMPLIMENTARY') {
+      throw new Error('This bill is already settled.');
+    }
+    const amount = Number(latest.grandTotal || latest.grand_total || 0);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('Complimentary bill value must be greater than zero.');
+    const now = new Date().toISOString();
+    const all = offlineStore.getCollection('bill_revisions') || [];
+    const idx = all.findIndex(r => r.id === latest.id || r.revisionId === latest.id);
+    if (idx < 0) throw new Error('Bill revision could not be located for settlement.');
+    Object.assign(all[idx], {
+      settlementType: 'COMPLIMENTARY', settlement_type: 'COMPLIMENTARY',
+      complimentaryAmount: amount, complimentary_amount: amount,
+      amountCollected: 0, amount_collected: 0,
+      complimentaryReason: cleanReason, complimentary_reason: cleanReason,
+      complimentaryById: actorId, complimentary_by_id: actorId,
+      complimentaryByName: actorName, complimentary_by_name: actorName,
+      complimentaryAt: now, complimentary_at: now,
+      paymentStatus: 'PAID', payment_status: 'PAID',
+      settledAmount: 0, settled_amount: 0, status: 'PAID', updatedAt: now
+    });
+    offlineStore.setCollection('bill_revisions', all);
+    const dg = this._getDataGateway();
+    if (dg) dg.update('bill_revisions', all[idx].id || all[idx].revisionId, all[idx])
+      .catch(e => console.warn('[billRevisionModel] Complimentary settlement sync error:', e.message));
+    const sessions = offlineStore.getCollection('table_sessions', targetTenantId) || offlineStore.getCollection('table_sessions') || [];
+    const sIdx = sessions.findIndex(s => s.id === sessionId || s.sessionId === sessionId);
+    if (sIdx >= 0) {
+      Object.assign(sessions[sIdx], {
+        billStatus: 'PAID', bill_status: 'PAID', paymentStatus: 'SETTLED',
+        settlementType: 'COMPLIMENTARY', settlement_type: 'COMPLIMENTARY',
+        complimentaryAmount: amount, amountCollected: 0, status: 'PAYMENT_RECEIVED', updatedAt: now
+      });
+      offlineStore.setCollection('table_sessions', sessions);
+      if (dg) dg.update('table_sessions', sessions[sIdx].id || sessions[sIdx].sessionId, sessions[sIdx])
+        .catch(e => console.warn('[billRevisionModel] Complimentary session sync error:', e.message));
+    }
+    platformEventBus.publish('complimentary:settled', { sessionId, revisionId: latest.id, amount, reason: cleanReason, actorId, actorName, timestamp: now });
+    return all[idx];
+  }
+
   markRevisionPaid(sessionId, tenantId = null) {
     const targetTenantId = this._getTenantId(tenantId);
     const latest = this.getLatestRevisionForSession(sessionId, targetTenantId);

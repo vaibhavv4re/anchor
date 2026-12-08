@@ -75,7 +75,7 @@ export class CashierEmergencyBillModal {
         <header style="display:flex;justify-content:space-between;align-items:center;gap:16px;padding:14px 22px;border-bottom:1px solid var(--border-subtle);flex-wrap:wrap;">
           <div><div style="font-size:12px;font-weight:800;color:var(--status-warning);">EMERGENCY CASHIER MODE</div><h2 style="margin:3px 0;">Generate Bill Manually</h2><small>No KOT/BOT • No inventory deduction • No stock consumption</small></div>
           <div style="display:flex;gap:12px;align-items:end;flex-wrap:wrap;">
-            <label>Table<select id="eb-table" class="input-field" style="display:block;min-width:150px;padding:9px;"><option value="">Select table…</option>${tables.map(t=>`<option value="${escapeHtml(t.id)}" ${this.selectedTableId===t.id?'selected':''}>${escapeHtml(t.tableCode)} (Table ${t.tableNumber})</option>`).join('')}</select></label>
+            <label>Table<select id="eb-table" class="input-field" style="display:block;min-width:150px;padding:9px;"><option value="">Select table…</option>${tables.map(t=>`<option value="${escapeHtml(t.id)}" ${this.selectedTableId===t.id?'selected':''}>${escapeHtml(t.tableCode)}</option>`).join('')}</select></label>
             <label>Serving employee<select id="eb-employee" class="input-field" style="display:block;min-width:190px;padding:9px;"><option value="">Select employee…</option>${employees.map(e=>`<option value="${escapeHtml(e.id)}" ${this.selectedEmployeeId===e.id?'selected':''}>${escapeHtml(e.name)} — ${escapeHtml(e.role)}</option>`).join('')}</select></label>
             <button id="eb-close" class="btn-secondary" style="padding:10px 16px;">✕ Exit</button>
           </div>

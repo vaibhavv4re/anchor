@@ -13,6 +13,7 @@ import { billRevisionModel } from '../../../../../businessos/platform/billing/bi
 import { invoiceModel, buildSplitInvoicePrintDocuments } from '../../../../../businessos/platform/billing/invoiceModel.js';
 import { paymentModel } from '../../../../../businessos/platform/billing/paymentModel.js';
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
+import { tableMasterModel, getTableDisplayLabel } from '../../../../../businessos/platform/layout/tableMasterModel.js';
 
 /**
  * Format the tenant's structured address for printed documents.
@@ -164,7 +165,13 @@ export class TaxInvoicePrintModal {
     const phone = tenant.phone || '+91 98200 12345';
 
     const tableNo = proj ? proj.tableNumber : (activeRev ? activeRev.tableNumber : 1);
-    const tableCode = proj ? proj.tableCode : (activeRev ? activeRev.tableCode : 'T-01');
+    const tableMaster = tableMasterModel.getTableMaster(
+      (proj && (proj.tableId || proj.tableCode || proj.tableNumber))
+      || (activeRev && (activeRev.tableId || activeRev.tableCode || activeRev.tableNumber))
+    );
+    const tableCode = (tableMaster ? getTableDisplayLabel(tableMaster) : '')
+      || (proj && proj.tableCode) || (activeRev && activeRev.tableCode)
+      || getTableDisplayLabel({ tableNumber: tableNo }) || 'T-01';
     const waiterName = proj ? proj.waiter.name : (activeRev ? activeRev.waiterName : 'Staff');
 
     const items = activeRev ? activeRev.items : (proj ? proj.itemizedList : []);
@@ -286,7 +293,7 @@ export class TaxInvoicePrintModal {
             <div>INVOICE NO: ${invoiceNo}</div>
             ${barInvoiceNo ? `<div>BAR TAX INVOICE: ${barInvoiceNo}</div>` : ''}
             ${settlementId ? `<div>SETTLEMENT: ${settlementId}</div>` : ''}
-            <div>TABLE: Table ${tableNo} (${tableCode})</div>
+            <div>TABLE: ${escapePrintText(tableCode)}</div>
             <div>WAITER: ${waiterName}</div>
           </div>
           <div style="text-align:right;">

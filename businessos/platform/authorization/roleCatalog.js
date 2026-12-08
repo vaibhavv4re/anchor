@@ -84,7 +84,7 @@ export const ROLE_CATALOG = [
     name: 'Cashier',
     workspace: 'cashier',
     tenantScoped: true,
-    permissions: ['cashier.view', 'payment.process', 'invoice.create', 'bill.view']
+    permissions: ['cashier.view', 'cashier.reports.view', 'payment.process', 'invoice.create', 'bill.view']
   },
   {
     id: 'role-waiter',

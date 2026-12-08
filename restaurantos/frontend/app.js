@@ -331,7 +331,7 @@ export class ApplicationShell {
       'inbox': 'cashier.view',
       'invoices': 'cashier.view',
       'payments': 'cashier.view',
-      'reports': 'reports.view',
+      'reports': 'cashier.reports.view',
       'kitchen': 'kitchen.view',
       'kds': 'kitchen.view',
       'floor': 'floor.view',
@@ -396,7 +396,7 @@ export class ApplicationShell {
         <button class="nav-item ${this.activeSubView === 'cashier' || this.activeSubView === 'inbox' ? 'active' : ''}" data-view="cashier">📥 Bill Inbox</button>
         <button class="nav-item ${this.activeSubView === 'invoices' ? 'active' : ''}" data-view="invoices">🧾 Invoice Register</button>
         <button class="nav-item ${this.activeSubView === 'payments' ? 'active' : ''}" data-view="payments">💳 Payments Ledger</button>
-        <button class="nav-item ${this.activeSubView === 'reports' ? 'active' : ''}" data-view="reports">📊 Cashier Reports</button>
+        ${this._navItem(session, 'reports', this.activeSubView === 'reports', '📊 Cashier Reports')}
         <button class="nav-item ${this.activeSubView === 'shift' ? 'active' : ''}" data-view="shift">🕐 My Shift</button>
 
         <style>
