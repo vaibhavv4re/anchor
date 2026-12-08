@@ -68,11 +68,14 @@ class InvoiceCorrectionDocumentModel {
     const recipientAddress = String(recipient.address || '').trim();
     const recipientGstin = String(recipient.gstin || '').trim().toUpperCase();
     const recipientState = String(recipient.state || '').trim();
-    if (!recipientName) throw new Error('CORRECTION_RECIPIENT_NAME_REQUIRED');
     const recipientStateCode = String(recipient.stateCode || '').trim();
+    if (!recipientName) throw new Error('CORRECTION_RECIPIENT_NAME_REQUIRED');
     if (recipientGstin && !/^[0-9A-Z]{15}$/.test(recipientGstin)) throw new Error('INVALID_RECIPIENT_GSTIN');
     if (!recipientAddress || (!recipientGstin && (!recipientState || !/^\d{2}$/.test(recipientStateCode)))) {
       throw new Error('UNREGISTERED_RECIPIENT_ADDRESS_AND_STATE_REQUIRED');
+    }
+    if (recipientGstin && recipientStateCode && recipientGstin.slice(0, 2) !== recipientStateCode) {
+      throw new Error('RECIPIENT_GSTIN_STATE_CODE_MISMATCH');
     }
     if (!String(issuedBy || '').trim()) throw new Error('AUTHORISED_SIGNATORY_REQUIRED');
 
@@ -81,91 +84,113 @@ class InvoiceCorrectionDocumentModel {
     const issuedAt = new Date().toISOString();
     const financialYear = this._financialYear(new Date(issuedAt));
 
-    // Validate every fiscal document before consuming any statutory sequence.
+    // Validate all source references and supplier identities before allocating
+    // any serial numbers. Tax adjustments and non-taxable service-charge
+    // adjustments are always separate documents, even when they arise together.
     for (const adjustment of adjustments) {
       const fiscalClass = String(adjustment.fiscalClass || '').toUpperCase();
       if (!['FOOD', 'BAR'].includes(fiscalClass)) continue;
       const taxableDelta = money(adjustment.taxableDelta);
       const taxDelta = money(adjustment.taxDelta);
       const serviceChargeDelta = money(adjustment.serviceChargeDelta);
-      const totalDelta = money(taxableDelta + taxDelta + serviceChargeDelta);
-      if (Math.abs(totalDelta) < 0.01) continue;
-
-      const isServiceChargeOnly = Math.abs(taxableDelta) < 0.01 && Math.abs(taxDelta) < 0.01 && Math.abs(serviceChargeDelta) >= 0.01;
-      const isGst = fiscalClass === 'FOOD';
-      const direction = totalDelta < 0 ? 'CREDIT' : 'DEBIT';
-      const series = isServiceChargeOnly
-        ? (direction === 'CREDIT' ? 'SCAN' : 'SCDN')
-        : isGst
-          ? (direction === 'CREDIT' ? 'GSCN' : 'GSDN')
-          : (direction === 'CREDIT' ? 'MVCN' : 'MVDN');
       const sourceInvoice = invoices.find(inv => String(inv.billClass || '').toUpperCase() === fiscalClass);
       if (!sourceInvoice || !sourceInvoice.invoiceNumber) {
         throw new Error('SOURCE_' + fiscalClass + '_INVOICE_REFERENCE_REQUIRED');
       }
 
+      const isGst = fiscalClass === 'FOOD';
       const supplierGstin = String(gstRegistration.gstin || sourceInvoice.gstin || '').trim().toUpperCase();
       const barSupplierName = barConfig.separateExciseLicence && barConfig.licenceName ? barConfig.licenceName : supplierName;
       const barSupplierAddress = barConfig.separateExciseLicence && barConfig.address ? barConfig.address : supplierAddress;
       const supplierVatTin = String(barConfig.vatTin || sourceInvoice.vatTin || '').trim();
-      if (isServiceChargeOnly) {
-        if (!supplierName || !supplierAddress) throw new Error('CORRECTION_SUPPLIER_IDENTITY_REQUIRED');
-      } else if (isGst && (!supplierName || !supplierAddress || !/^[0-9A-Z]{15}$/.test(supplierGstin))) {
-        throw new Error('VALID_GST_SUPPLIER_IDENTITY_REQUIRED');
-      } else if (!isGst && (!barSupplierName || !barSupplierAddress || !supplierVatTin)) {
-        throw new Error('MAHARASHTRA_VAT_SUPPLIER_IDENTITY_REQUIRED');
+
+      if (Math.abs(taxableDelta) >= 0.01 || Math.abs(taxDelta) >= 0.01) {
+        const fiscalTotalDelta = money(taxableDelta + taxDelta);
+        if (Math.abs(fiscalTotalDelta) < 0.01) {
+          throw new Error('FISCAL_CORRECTION_NET_ZERO_REQUIRES_MANUAL_REVIEW');
+        }
+        if (isGst && (!supplierName || !supplierAddress || !/^[0-9A-Z]{15}$/.test(supplierGstin))) {
+          throw new Error('VALID_GST_SUPPLIER_IDENTITY_REQUIRED');
+        }
+        if (!isGst && (!barSupplierName || !barSupplierAddress || !supplierVatTin)) {
+          throw new Error('MAHARASHTRA_VAT_SUPPLIER_IDENTITY_REQUIRED');
+        }
+        const direction = fiscalTotalDelta < 0 ? 'CREDIT' : 'DEBIT';
+        prepared.push({
+          kind: 'FISCAL', adjustment, fiscalClass, taxableDelta, taxDelta,
+          serviceChargeDelta: 0, totalDelta: fiscalTotalDelta, isGst, direction,
+          series: isGst
+            ? (direction === 'CREDIT' ? 'GSCN' : 'GSDN')
+            : (direction === 'CREDIT' ? 'MVCN' : 'MVDN'),
+          sourceInvoice, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin
+        });
       }
 
-      prepared.push({ adjustment, fiscalClass, taxableDelta, taxDelta, serviceChargeDelta, totalDelta, isServiceChargeOnly, isGst, direction, series, sourceInvoice, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin });
+      if (Math.abs(serviceChargeDelta) >= 0.01) {
+        if (!supplierName || !supplierAddress) throw new Error('CORRECTION_SUPPLIER_IDENTITY_REQUIRED');
+        const direction = serviceChargeDelta < 0 ? 'CREDIT' : 'DEBIT';
+        prepared.push({
+          kind: 'SERVICE_CHARGE', adjustment, fiscalClass,
+          taxableDelta: 0, taxDelta: 0, serviceChargeDelta,
+          totalDelta: serviceChargeDelta, isGst, direction,
+          series: direction === 'CREDIT' ? 'SCAN' : 'SCDN',
+          sourceInvoice, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin
+        });
+      }
     }
 
     if (!prepared.length) throw new Error('NO_FISCAL_CORRECTION_DOCUMENT_REQUIRED');
     const documents = [];
     for (const entry of prepared) {
-      const { adjustment, fiscalClass, taxableDelta, taxDelta, serviceChargeDelta, totalDelta, isServiceChargeOnly, isGst, direction, series, sourceInvoice, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin } = entry;
+      const {
+        kind, adjustment, fiscalClass, taxableDelta, taxDelta, serviceChargeDelta,
+        totalDelta, isGst, direction, series, sourceInvoice, supplierGstin,
+        barSupplierName, barSupplierAddress, supplierVatTin
+      } = entry;
+      const isServiceChargeOnly = kind === 'SERVICE_CHARGE';
       const seriesNo = await this._allocateNumber(tenantId, series, financialYear);
-      const taxLineDeltas = (Array.isArray(adjustment.taxLineAdjustments)
-        ? adjustment.taxLineAdjustments : []).map(line => ({
+      const taxLineDeltas = isServiceChargeOnly ? [] : (Array.isArray(adjustment.taxLineAdjustments)
+        ? adjustment.taxLineAdjustments.map(line => ({
           type: String(line.type || ''),
           rate: Number(line.rate) || 0,
           amount: Math.abs(money(line.amountDelta))
-        })).filter(line => line.amount > 0);
+        })).filter(line => line.amount > 0) : []);
       const sourceInvoiceDate = sourceInvoice.issuedAt || sourceInvoice.createdAt || '';
-      const gstOuterDeadline = isGst && direction === 'CREDIT' ? this._gstCreditNoteOuterDeadline(sourceInvoiceDate) : null;
-      const document = {
-        id: 'ICD-' + correction.id + '-' + fiscalClass,
+      const gstOuterDeadline = !isServiceChargeOnly && isGst && direction === 'CREDIT'
+        ? this._gstCreditNoteOuterDeadline(sourceInvoiceDate) : null;
+      const documentType = isServiceChargeOnly
+        ? (direction === 'CREDIT' ? 'SERVICE_CHARGE_CREDIT_ADJUSTMENT' : 'SERVICE_CHARGE_DEBIT_ADJUSTMENT')
+        : isGst
+          ? (direction === 'CREDIT' ? 'GST_CREDIT_NOTE' : 'GST_DEBIT_NOTE')
+          : (direction === 'CREDIT' ? 'MAHARASHTRA_VAT_CREDIT_NOTE' : 'MAHARASHTRA_VAT_DEBIT_NOTE');
+      const documentTitle = isServiceChargeOnly
+        ? (direction === 'CREDIT' ? 'SERVICE CHARGE CREDIT ADJUSTMENT' : 'SERVICE CHARGE DEBIT ADJUSTMENT')
+        : isGst
+          ? (direction === 'CREDIT' ? 'GST CREDIT NOTE' : 'GST DEBIT NOTE')
+          : (direction === 'CREDIT' ? 'MAHARASHTRA VAT CREDIT NOTE' : 'MAHARASHTRA VAT DEBIT NOTE');
+      documents.push({
+        id: 'ICD-' + correction.id + '-' + fiscalClass + '-' + kind,
         tenantId, tenant_id: tenantId,
         correctionId: correction.id,
-        documentType: isServiceChargeOnly
-          ? (direction === 'CREDIT' ? 'SERVICE_CHARGE_CREDIT_ADJUSTMENT' : 'SERVICE_CHARGE_DEBIT_ADJUSTMENT')
-          : isGst
-            ? (direction === 'CREDIT' ? 'GST_CREDIT_NOTE' : 'GST_DEBIT_NOTE')
-            : (direction === 'CREDIT' ? 'MAHARASHTRA_VAT_CREDIT_NOTE' : 'MAHARASHTRA_VAT_DEBIT_NOTE'),
-        documentTitle: isServiceChargeOnly
-          ? (direction === 'CREDIT' ? 'SERVICE CHARGE CREDIT ADJUSTMENT' : 'SERVICE CHARGE DEBIT ADJUSTMENT')
-          : isGst
-            ? (direction === 'CREDIT' ? 'GST CREDIT NOTE' : 'GST DEBIT NOTE')
-            : (direction === 'CREDIT' ? 'MAHARASHTRA VAT CREDIT NOTE' : 'MAHARASHTRA VAT DEBIT NOTE'),
+        documentType, documentTitle,
         fiscalClass, direction, documentNumber: seriesNo, financialYear,
         issuedAt, issuedBy: String(issuedBy || ''),
         originalInvoiceNumber: sourceInvoice.invoiceNumber,
         originalInvoiceDate: sourceInvoiceDate,
         supplier: {
-          name: isGst ? supplierName : barSupplierName,
-          address: isGst ? supplierAddress : barSupplierAddress,
-          gstin: isGst ? supplierGstin : '',
-          vatTin: isGst ? '' : supplierVatTin
+          name: isGst || isServiceChargeOnly ? supplierName : barSupplierName,
+          address: isGst || isServiceChargeOnly ? supplierAddress : barSupplierAddress,
+          gstin: !isServiceChargeOnly && isGst ? supplierGstin : '',
+          vatTin: !isServiceChargeOnly && !isGst ? supplierVatTin : ''
         },
         recipient: {
           name: recipientName, address: recipientAddress,
-          gstin: recipientGstin, state: recipientState,
-          stateCode: recipientStateCode
+          gstin: recipientGstin, state: recipientState, stateCode: recipientStateCode
         },
         reason: correction.reason,
-        lines: (correction.lineChanges || []).filter(line => {
-          const cls = String(line.fiscalClass || '').toUpperCase();
-          return cls === fiscalClass || (!cls && fiscalClass === 'FOOD');
-        }),
+        lines: isServiceChargeOnly ? [] : (correction.lineChanges || []).filter(line =>
+          String(line.fiscalClass || '').toUpperCase() === fiscalClass
+        ),
         priceComponent: Math.abs(taxableDelta),
         taxComponent: Math.abs(taxDelta),
         serviceChargeComponent: Math.abs(serviceChargeDelta),
@@ -186,11 +211,8 @@ class InvoiceCorrectionDocumentModel {
           : 'NOT_APPLICABLE',
         status: 'GENERATED_PENDING_SIGNATURE',
         signatureStatus: 'MANUAL_SIGNATURE_REQUIRED'
-      };
-      documents.push(document);
+      });
     }
-
-    if (!documents.length) throw new Error('NO_FISCAL_CORRECTION_DOCUMENT_REQUIRED');
     return documents;
   }
 
