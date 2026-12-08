@@ -1,4 +1,6 @@
 import http from "node:http";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.mjs";
 import { createDatabase } from "./database.mjs";
 import { createLocalApi } from "./localApi.mjs";
@@ -19,6 +21,18 @@ export function createHttpServer({ database, startedAt = Date.now() }) {
         return sendJson(response, ready?200:503,{status:ready?"ready":"not_ready",checks:{postgres:ready},mode:"local-only"});
       } catch {
         return sendJson(response,503,{status:"not_ready",checks:{postgres:false},mode:"local-only"});
+      }
+    }
+    const staticFiles = { "/": ["../public/index.html","text/html; charset=utf-8"], "/lan": ["../public/index.html","text/html; charset=utf-8"], "/lan/": ["../public/index.html","text/html; charset=utf-8"], "/lan/app.js": ["../public/app.js","text/javascript; charset=utf-8"], "/lan/styles.css": ["../public/styles.css","text/css; charset=utf-8"] };
+    if (request.method === "GET" && staticFiles[url.pathname]) {
+      try {
+        const [relativePath, contentType] = staticFiles[url.pathname];
+        const body = await readFile(new URL(relativePath, import.meta.url));
+        response.writeHead(200, { "Content-Type": contentType, "Cache-Control": "no-cache" });
+        return response.end(body);
+      } catch (error) {
+        console.error("[anchor-lan] static asset read failed:", error.message);
+        return sendJson(response, 500, { error: "STATIC_ASSET_ERROR" });
       }
     }
     if (url.pathname.startsWith("/api/")) {
