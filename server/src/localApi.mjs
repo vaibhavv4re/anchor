@@ -6,6 +6,13 @@ const loginAttempts = new Map();
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
+export function buildOrderFingerprint(sessionId, lines) {
+  const canonical = { sessionId: String(sessionId), items: (Array.isArray(lines) ? lines : []).map(line => ({
+    itemCode: String(line.itemCode || ""), quantity: Number(line.quantity), notes: String(line.notes || "").slice(0, 500)
+  })) };
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
 export function createLocalApi(database) {
   async function authenticate(request) {
     const header = request.headers.authorization || "";
@@ -99,7 +106,7 @@ export function createLocalApi(database) {
       if(!body.sessionId||!lines.length||lines.length>100)return send(response,400,{error:"INVALID_ORDER"});
       const correlationId=String(body.idempotencyKey||"");
       if(!/^[A-Za-z0-9._:-]{8,128}$/.test(correlationId))return send(response,400,{error:"IDEMPOTENCY_KEY_REQUIRED"});
-      const requestFingerprint=createHash("sha256").update(JSON.stringify({sessionId:String(body.sessionId),items:lines.map(line=>({itemCode:String(line.itemCode||""),quantity:Number(line.quantity),notes:String(line.notes||"").slice(0,500)}))})).digest("hex");
+      const requestFingerprint=buildOrderFingerprint(body.sessionId,lines);
       const order=await database.transaction(async client=>{
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[actor.tenant_id+":"+correlationId]);
         const prior=await client.query("SELECT id,payload,request_hash FROM anchor_local_orders WHERE tenant_id=$1 AND idempotency_key=$2",[actor.tenant_id,correlationId]);
