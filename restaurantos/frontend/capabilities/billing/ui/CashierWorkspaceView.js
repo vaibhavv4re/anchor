@@ -924,6 +924,7 @@ export class CashierWorkspaceView {
     modal.querySelector('#btn-close-invoice-correction').addEventListener('click', close);
     let preview = null;
     const getChanges = () => items.map((item,index) => ({
+      itemIndex: index,
       itemId: item.itemId || item.itemCode || item.id || null,
       itemName: item.name || item.itemName || 'Item',
       quantity: Number(item.quantity || item.qty || 1),
@@ -990,7 +991,12 @@ export class CashierWorkspaceView {
         const changes = currentChanges.map(change => {
           const byCode = change.itemId ? taxLines.filter(line => String(line.itemCode || '') === String(change.itemId)) : [];
           const byName = taxLines.filter(line => String(line.name || '') === String(change.itemName || ''));
-          const taxLine = byCode.length === 1 ? byCode[0] : (byCode.length === 0 && byName.length === 1 ? byName[0] : null);
+          const indexedLine = Number.isInteger(change.itemIndex) ? taxLines[change.itemIndex] : null;
+          const indexedMatches = indexedLine && (
+            (change.itemId && String(indexedLine.itemCode || '') === String(change.itemId))
+            || String(indexedLine.name || '') === String(change.itemName || '')
+          );
+          const taxLine = indexedMatches ? indexedLine : (byCode.length === 1 ? byCode[0] : (byCode.length === 0 && byName.length === 1 ? byName[0] : null));
           if (!taxLine) throw new Error('Unable to uniquely match corrected item "' + change.itemName + '" to its original tax line. No correction was recorded.');
           const taxType = String(taxLine.taxType || '').toUpperCase();
           const fiscalClass = taxType === 'LIQUOR_VAT' ? 'BAR' : taxType === 'GST' ? 'FOOD' : change.fiscalClass;
