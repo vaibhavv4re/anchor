@@ -16,6 +16,8 @@ import { billRevisionModel } from '../../../../../businessos/platform/billing/bi
 import { invoiceModel } from '../../../../../businessos/platform/billing/invoiceModel.js';
 import { paymentModel } from '../../../../../businessos/platform/billing/paymentModel.js';
 import { invoiceCorrectionModel } from '../../../../../businessos/platform/billing/invoiceCorrectionModel.js';
+import { invoiceCorrectionDocumentModel } from '../../../../../businessos/platform/billing/invoiceCorrectionDocumentModel.js';
+import { printHtmlDocument } from '../../../shared/printing/standardPrint.js';
 import { sessionAuditModel } from '../../../../../businessos/platform/session/sessionAuditModel.js';
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
 import { TaxInvoicePrintModal } from './TaxInvoicePrintModal.js';
@@ -824,9 +826,23 @@ export class CashierWorkspaceView {
           <td style="padding:10px;font-weight:800;color:var(--accent-primary);">${esc(i.invoiceNumber||i.invoice_number)}</td><td>${i.billClass==='BAR'?'Liquor':'Food'}</td><td>${esc(i.financialYear||'—')}</td><td>${esc(this.getCashierTableLabel(i))}</td><td>${esc(i.billNumber||'—')}</td>
           <td style="text-align:right;">${money(i.taxableAmount)}</td><td style="text-align:right;font-weight:800;">${money(i.grandTotal)}</td><td>${esc(i.cashierName||'—')}</td>
           <td>${esc(new Date(i.issuedAt||i.createdAt||i.created_at||Date.now()).toLocaleString())}</td>
-          <td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-reprint-invoice" data-session-id="${esc(i.sessionId||i.session_id)}" data-invoice-id="${esc(i.id)}" style="padding:5px 7px;">Invoice</button> <button class="btn-secondary btn-open-invoice-correction" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;color:var(--status-warning);">Correct</button></td>
+          <td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-reprint-invoice" data-session-id="${esc(i.sessionId||i.session_id)}" data-invoice-id="${esc(i.id)}" style="padding:5px 7px;">Invoice</button> <button class="btn-secondary btn-open-invoice-correction" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;color:var(--status-warning);">Correct</button> ${invoiceCorrectionDocumentModel.getForSession(i.sessionId||i.session_id,tenantId).length ? `<button class="btn-secondary btn-print-invoice-correction" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;">Correction note</button>` : ''}</td>
         </tr>`).join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No invoices for this period.</td></tr>'}
         </tbody></table></div></div>`;
+  }
+
+  printInvoiceCorrectionDocuments(sessionId) {
+    const tenant = tenantModel.getPrimaryTenant() || {};
+    const tenantId = tenant.tenantId || 'tenant_h0qc7wf';
+    const documents = invoiceCorrectionDocumentModel.getForSession(sessionId, tenantId);
+    if (!documents.length) {
+      alert('No correction documents are available for this invoice.');
+      return;
+    }
+    const bodyHtml = documents.map(doc => invoiceCorrectionDocumentModel.buildPrintHtml(doc))
+      .join('<div style="page-break-after:always;"></div>');
+    printHtmlDocument({ title: 'Invoice Correction Documents', bodyHtml })
+      .catch(error => alert(error.message || 'Unable to print correction documents.'));
   }
 
   openInvoiceCorrectionModal(sessionId) {
@@ -878,6 +894,15 @@ export class CashierWorkspaceView {
         </div>
         <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Reason (mandatory)</label>
         <textarea id="invoice-correction-reason" class="input-field" rows="2" maxlength="500" placeholder="e.g. Incorrect item price entered by cashier" style="width:100%;padding:9px;"></textarea>
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Recipient name (required for correction document)</label>
+        <input id="invoice-correction-recipient-name" class="input-field" type="text" maxlength="120" value="" placeholder="Customer / registered recipient name" style="width:100%;padding:9px;" />
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:8px;">Recipient address (required if unregistered)</label>
+        <input id="invoice-correction-recipient-address" class="input-field" type="text" maxlength="250" value="" placeholder="Customer address" style="width:100%;padding:9px;" />
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+          <input id="invoice-correction-recipient-gstin" class="input-field" type="text" maxlength="15" placeholder="Recipient GSTIN (if registered)" style="width:100%;padding:9px;" />
+          <input id="invoice-correction-recipient-state" class="input-field" type="text" maxlength="80" placeholder="Recipient State" style="width:100%;padding:9px;" />
+        </div>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-size:.78rem;margin-top:10px;"><input id="invoice-correction-tax-incidence" type="checkbox" /> I confirm the GST on the excess amount was not passed on to the customer (for Section 34 output-tax adjustment eligibility).</label>
         <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Actual amount received (₹)</label>
         <input id="invoice-correction-actual-paid" class="input-field" type="number" min="0" step="0.01" value="${invoiceTotal.toFixed(2)}" style="width:100%;padding:9px;" />
         <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Actual tender method</label>
@@ -887,7 +912,7 @@ export class CashierWorkspaceView {
           <button type="button" id="btn-preview-invoice-correction" class="btn-secondary">Preview correction</button>
           <button type="button" id="btn-submit-invoice-correction" class="btn-primary" disabled>Record correction</button>
         </div>
-        <p style="font-size:.7rem;color:var(--text-muted);margin:10px 0 0;">This records the internal correction and payment ledger adjustment. It does not yet issue a statutory GST credit note or Maharashtra VAT document; do not use it as a substitute for those fiscal documents.</p>
+        <p style="font-size:.7rem;color:var(--text-muted);margin:10px 0 0;">Recording issues separate Food GST and Bar Maharashtra VAT correction documents. GST output-tax reduction is not automatically posted to a return; Section 34 conditions still apply.</p>
       </div>`;
     const mount = this.container.querySelector('#cashier-modal-mount');
     if (!mount) return;
@@ -902,7 +927,7 @@ export class CashierWorkspaceView {
       originalUnitPrice: Number(item.price || item.unitPrice || 0),
       correctedUnitPrice: Number(modal.querySelector('.correction-unit-price[data-index="'+index+'"]').value),
       taxCategoryCode: item.taxCategoryCode || null,
-      fiscalClass: item.fiscalClassification || item.fiscalClass || null
+      fiscalClass: item.fiscalClassification || item.fiscalClass || (String(item.taxType || '').toUpperCase() === 'LIQUOR_VAT' || /ALCOHOL|LIQUOR/.test(String(item.taxCategoryCode || '').toUpperCase()) ? 'BAR' : 'FOOD')
     })).filter(line => Math.abs(line.originalUnitPrice-line.correctedUnitPrice) > 0.0001);
     modal.querySelector('#btn-preview-invoice-correction').addEventListener('click', () => {
       try {
@@ -929,7 +954,7 @@ export class CashierWorkspaceView {
         alert(error.message || 'Unable to preview invoice correction.');
       }
     });
-    modal.querySelector('#btn-submit-invoice-correction').addEventListener('click', () => {
+    modal.querySelector('#btn-submit-invoice-correction').addEventListener('click', async () => {
       try {
         if (!preview) throw new Error('Preview the correction before recording it.');
         const reason = modal.querySelector('#invoice-correction-reason').value.trim();
@@ -944,6 +969,22 @@ export class CashierWorkspaceView {
           throw new Error('The saved tax engine preview does not reconcile to the issued invoice total. This bill needs manual investigation; no correction was recorded.');
         }
         const changes = getChanges();
+        const recipient = {
+          name: modal.querySelector('#invoice-correction-recipient-name').value.trim(),
+          address: modal.querySelector('#invoice-correction-recipient-address').value.trim(),
+          gstin: modal.querySelector('#invoice-correction-recipient-gstin').value.trim(),
+          state: modal.querySelector('#invoice-correction-recipient-state').value.trim()
+        };
+        const operationId = 'CORR-' + sessionId + '-' + Date.now();
+        const correctionId = 'ICN-' + sessionId + '-' + Date.now();
+        const documentDraft = {
+          id: correctionId, reason, taxAdjustments: preview.taxAdjustments,
+          lineChanges: changes
+        };
+        const correctionDocuments = await invoiceCorrectionDocumentModel.createDocuments({
+          correction: documentDraft, invoices, recipient, issuedBy: actorName, tenantId,
+          taxIncidenceNotPassedOn: modal.querySelector('#invoice-correction-tax-incidence').checked
+        });
         const correction = invoiceCorrectionModel.submit({
           sessionId, invoiceNumbers: invoices.map(inv => inv.invoiceNumber),
           reason, originalGrandTotal: invoiceTotal,
@@ -951,9 +992,9 @@ export class CashierWorkspaceView {
           actualPaidAmount: actual, lineChanges: changes,
           taxAdjustments: preview.taxAdjustments,
           submittedBy: actorId, submittedByName: actorName, tenantId,
-          operationId: 'CORR-' + sessionId + '-' + Date.now(),
+          operationId, correctionId, correctionDocuments,
           paymentMethod: method,
-          correctionDocumentType: 'INTERNAL_CORRECTION_RECORD_TAX_DOCUMENT_REQUIRED'
+          correctionDocumentType: 'GST_SECTION_34_AND_MVAT_SECTION_63_ADJUSTMENT'
         });
         paymentModel.recordCorrectionSettlement({
           correctionId: correction.id, sessionId,
@@ -975,7 +1016,7 @@ export class CashierWorkspaceView {
           metadata: { correctionId: correction.id, invoiceNumbers: correction.invoiceNumbers, originalGrandTotal: invoiceTotal, correctedGrandTotal: preview.correctedGrandTotal, actualPaidAmount: actual, reason },
           tenantId
         });
-        alert('Correction and payment ledger adjustment recorded. Original invoice is preserved. Statutory GST / VAT correction documents still require the configured fiscal-document workflow.');
+        alert('Correction, linked GST / Maharashtra VAT document(s), and payment ledger adjustment recorded. Original invoice is preserved.');
         close();
         this.updateContent(user);
       } catch (error) {
@@ -1223,6 +1264,9 @@ export class CashierWorkspaceView {
 
     this.container.querySelectorAll('.btn-open-invoice-correction').forEach(btn => btn.addEventListener('click', () => {
       this.openInvoiceCorrectionModal(btn.dataset.sessionId);
+    }));
+    this.container.querySelectorAll('.btn-print-invoice-correction').forEach(btn => btn.addEventListener('click', () => {
+      this.printInvoiceCorrectionDocuments(btn.dataset.sessionId);
     }));
 
     // Search query listener for Invoice Register
