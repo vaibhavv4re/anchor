@@ -815,14 +815,12 @@ export class DataGateway {
     return cached;
   }
 
-  async create(collection, record) {
+  async createWithStatus(collection, record) {
     if (collection === 'offline_journal') {
       if (this.localAdapter) this.localAdapter.create(collection, record);
-      return record;
+      return { status: 'local', record };
     }
-    if (this.localAdapter) {
-      this.localAdapter.create(collection, record);
-    }
+    if (this.localAdapter) this.localAdapter.create(collection, record);
     if (this.isOnline && this.cloudAdapter) {
       try {
         const cloudRecord = await this.cloudAdapter.create(collection, record);
@@ -830,17 +828,22 @@ export class DataGateway {
           const id = cloudRecord.id || record.id;
           this.localAdapter.update(collection, id, cloudRecord);
         }
-        return cloudRecord || record;
+        return { status: 'synced', record: cloudRecord || record };
       } catch (e) {
         console.warn(`[DataGateway] Cloud create failed for "${collection}", queuing offline job:`, e.message);
         this._recordOfflineMutation('CREATE', collection, record, record.tenantId);
         this._scheduleFastFlush();
+        return { status: 'queued', record, error: e };
       }
-    } else {
-      console.log(`[DataGateway] collection=${collection} mode=OFFLINE queuing offline CREATE job`);
-      this._recordOfflineMutation('CREATE', collection, record, record.tenantId);
     }
-    return record;
+    console.log(`[DataGateway] collection=${collection} mode=OFFLINE queuing offline CREATE job`);
+    this._recordOfflineMutation('CREATE', collection, record, record.tenantId);
+    return { status: 'queued', record };
+  }
+
+  async create(collection, record) {
+    const outcome = await this.createWithStatus(collection, record);
+    return outcome.record || record;
   }
 
   async update(collection, id, patch) {
