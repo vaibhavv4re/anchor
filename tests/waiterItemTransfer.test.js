@@ -94,3 +94,14 @@ test('POS menu keeps the selected session draft and uses the normal review and d
   assert.match(waiterWorkspace, /onOrderConfirmed:/);
   assert.match(orderDrawer, /setDraftItems\(/);
 });
+
+test('mobile POS cart uses a floating item-count bubble and opens a dismissible bottom sheet', () => {
+  assert.match(waiterWorkspace, /id="btn-pos-menu-floating-cart"/);
+  assert.match(waiterWorkspace, /pos-menu-floating-cart-count/);
+  assert.match(waiterWorkspace, /waiter-pos-menu-drawer-mount\.is-open/);
+  assert.match(waiterWorkspace, /aria-expanded/);
+  assert.match(waiterWorkspace, /env\(safe-area-inset-bottom\)/);
+  assert.match(waiterWorkspace, /if \(event\.target === drawerMount\) closeCart\(\)/);
+  assert.match(waiterWorkspace, /drawerToggle\.addEventListener\('click', closeCart\)/);
+  assert.match(waiterWorkspace, /refreshFloatingCart\(\)/);
+});
