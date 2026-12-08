@@ -1,14 +1,81 @@
 {
-  "tenant": { "id": "restaurant-local", "name": "Your Restaurant" },
-  "admin": { "id": "admin-1", "name": "Restaurant Administrator" },
+  "tenant": {
+    "id": "restaurant-local",
+    "name": "Your Restaurant"
+  },
+  "admin": {
+    "id": "admin-1",
+    "name": "Restaurant Administrator"
+  },
   "diningAreas": [
-    { "id": "area-indoor", "code": "INDOOR", "name": "Indoor", "type": "INDOOR", "sortOrder": 1 }
+    {
+      "id": "area-indoor",
+      "code": "INDOOR",
+      "name": "Indoor",
+      "type": "INDOOR",
+      "sortOrder": 1
+    }
   ],
   "tables": [
-    { "id": "table-1", "areaId": "area-indoor", "code": "T-01", "seats": 4, "shape": "SQUARE", "sortOrder": 1 }
+    {
+      "id": "table-1",
+      "areaId": "area-indoor",
+      "code": "T-01",
+      "seats": 4,
+      "shape": "SQUARE",
+      "sortOrder": 1
+    }
   ],
   "menuItems": [
-    { "id": "menu-1", "code": "ITEM-001", "name": "Sample Dish", "category": "MAIN COURSE", "price": 250, "taxProfile": "GST_5", "dietaryType": "VEG", "routing": "KITCHEN_LINE" },
-    { "id": "menu-2", "code": "DRINK-001", "name": "Sample Drink", "category": "BEVERAGES", "price": 120, "taxProfile": "GST_5", "dietaryType": "NA", "routing": "BAR_LINE" }
+    {
+      "id": "menu-1",
+      "code": "ITEM-001",
+      "name": "Sample Dish",
+      "category": "MAIN COURSE",
+      "price": 250,
+      "taxProfile": "GST_5",
+      "dietaryType": "VEG",
+      "routing": "KITCHEN_LINE"
+    },
+    {
+      "id": "menu-2",
+      "code": "DRINK-001",
+      "name": "Sample Drink",
+      "category": "BEVERAGES",
+      "price": 120,
+      "taxProfile": "GST_5",
+      "dietaryType": "NA",
+      "routing": "BAR_LINE"
+    }
+  ],
+  "staff": [
+    {
+      "id": "waiter-1",
+      "name": "Captain One",
+      "roleId": "role-waiter",
+      "workspace": "waiter",
+      "pinEnv": "ANCHOR_PIN_WAITER"
+    },
+    {
+      "id": "chef-1",
+      "name": "Kitchen Lead",
+      "roleId": "role-chef",
+      "workspace": "kitchen",
+      "pinEnv": "ANCHOR_PIN_KITCHEN"
+    },
+    {
+      "id": "bartender-1",
+      "name": "Bar Lead",
+      "roleId": "role-bartender",
+      "workspace": "bar",
+      "pinEnv": "ANCHOR_PIN_BAR"
+    },
+    {
+      "id": "cashier-1",
+      "name": "Cashier One",
+      "roleId": "role-cashier",
+      "workspace": "cashier",
+      "pinEnv": "ANCHOR_PIN_CASHIER"
+    }
   ]
 }
