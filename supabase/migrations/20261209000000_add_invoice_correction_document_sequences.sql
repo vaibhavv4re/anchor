@@ -8,9 +8,9 @@ RETURNS text
 LANGUAGE sql
 STABLE
 SET search_path = ''
-AS $
+AS $tenant$
   SELECT coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::json ->> 'tenant_id';
-$;
+$tenant$;
 
 CREATE TABLE IF NOT EXISTS public.invoice_corrections (
   id text PRIMARY KEY,
