@@ -845,7 +845,7 @@ export class CashierWorkspaceView {
       .catch(error => alert(error.message || 'Unable to print correction documents.'));
   }
 
-  openInvoiceCorrectionModal(sessionId) {
+  async openInvoiceCorrectionModal(sessionId) {
     const tenant = tenantModel.getPrimaryTenant() || {};
     const tenantId = tenant.tenantId || 'tenant_h0qc7wf';
     const invoices = invoiceModel.getAllInvoicesForSession(sessionId, tenantId);
@@ -857,8 +857,45 @@ export class CashierWorkspaceView {
       alert('Cannot correct this invoice: the original invoice lines or bill snapshot are unavailable.');
       return;
     }
-    if (invoiceCorrectionModel.getForSession(sessionId, tenantId).length) {
-      alert('This bill already has a recorded post-issuance correction. Multiple corrections to the same issued bill are not enabled yet.');
+    const existingCorrection = invoiceCorrectionModel.getForSession(sessionId, tenantId)[0] || null;
+    if (existingCorrection) {
+      const user = this.authEngine ? this.authEngine.getCurrentSession() : null;
+      const actorId = user && (user.employeeId || user.id);
+      const actorName = user && (user.employeeName || user.name);
+      if (!actorId || !actorName) {
+        alert('An existing correction was found, but a signed-in cashier is required to resume its cloud reconciliation.');
+        return;
+      }
+      try {
+        await invoiceCorrectionModel.syncToCloudAndConfirm(existingCorrection);
+        const actualPaidAmount = Number(existingCorrection.actualPaidAmount || 0);
+        const paymentMethod = String(existingCorrection.paymentMethod || '').toUpperCase();
+        if (actualPaidAmount > 0 && !['CASH', 'UPI', 'CARD'].includes(paymentMethod)) {
+          throw new Error('The saved replacement tender is missing or unsupported. Manual reconciliation is required.');
+        }
+        await paymentModel.recordCorrectionSettlementAndSync({
+          correctionId: existingCorrection.id,
+          sessionId,
+          invoiceNumber: (existingCorrection.invoiceNumbers || []).join(','),
+          originalPayments,
+          actualEntries: actualPaidAmount > 0 ? [{ paymentMethod, amount: actualPaidAmount }] : [],
+          receivedBy: actorId,
+          receivedByName: actorName,
+          tenantId,
+          reason: existingCorrection.reason
+        });
+        sessionModel.updateSession(sessionId, {
+          correctedBillTotal: existingCorrection.correctedGrandTotal,
+          amountCollected: actualPaidAmount,
+          correctionId: existingCorrection.id,
+          billStatus: existingCorrection.settlementStatus === 'BALANCE_DUE' ? 'PARTIAL' : 'PAID',
+          paymentStatus: existingCorrection.settlementStatus
+        });
+        alert('An existing invoice correction was found. Its correction, payment and till records have now been synchronized. No second correction was created.');
+        this.updateContent(user);
+      } catch (error) {
+        alert('The existing correction is not fully synchronized yet: ' + (error.message || 'Cloud reconciliation pending') + '. No second correction was created. Retry this action after restoring connectivity or opening the cashier register.');
+      }
       return;
     }
     if (!originalPayments.length) {
