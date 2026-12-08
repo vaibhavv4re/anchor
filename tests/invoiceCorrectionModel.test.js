@@ -242,6 +242,10 @@ test('DataGateway createWithStatus distinguishes acknowledged writes from queued
   });
   assert.equal(synced.status, 'synced');
   assert.equal(synced.record.cloudAcknowledged, true);
+  await onlineGateway.createWithStatus('invoice_corrections', {
+    id: 'ICN-GATEWAY-1', tenantId: 'tenant-gateway-test'
+  });
+  assert.equal(localAdapter.rows.filter(row => row.id === 'ICN-GATEWAY-1').length, 1);
 
   const offlineGateway = new DataGateway({ localAdapter, cloudAdapter: null, isOnline: false });
   const queued = await offlineGateway.createWithStatus('invoice_corrections', {
