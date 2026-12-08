@@ -94,10 +94,53 @@ AS $$
 DECLARE
   v_sequence bigint;
 BEGIN
-  IF p_tenant_id IS NULL
+  IF p_tenant_id IS NULL OR btrim(p_tenant_id) = ''
+     OR p_document_series IS NULL
      OR p_document_series NOT IN ('GSCN', 'GSDN', 'MVCN', 'MVDN', 'SCAN', 'SCDN')
-     OR p_financial_year !~ '^20[0-9]{2}-[0-9]{2}$' THEN
+     OR p_financial_year IS NULL
+     OR p_financial_year !~ '^20[0-9]{2}-[0-9]{2}
+
+  IF public.jwt_tenant_id() IS DISTINCT FROM p_tenant_id THEN
+    RAISE EXCEPTION 'TENANT_SCOPE_MISMATCH';
+  END IF;
+
+  INSERT INTO public.invoice_correction_document_sequences
+    (tenant_id, document_series, financial_year, last_sequence, updated_at)
+  VALUES (p_tenant_id, p_document_series, p_financial_year, 1, now())
+  ON CONFLICT (tenant_id, document_series, financial_year)
+  DO UPDATE SET
+    last_sequence = public.invoice_correction_document_sequences.last_sequence + 1,
+    updated_at = now()
+  RETURNING last_sequence INTO v_sequence;
+
+  RETURN p_document_series || '/' || right(p_financial_year, 5) || '/' || lpad(v_sequence::text, 4, '0');
+END;
+$$;
+
+REVOKE ALL ON FUNCTION private.allocate_invoice_correction_document_number(text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT USAGE ON SCHEMA private TO authenticated;
+GRANT EXECUTE ON FUNCTION private.allocate_invoice_correction_document_number(text, text, text) TO authenticated;
+
+-- Public wrapper is SECURITY INVOKER and only exposes the narrow allocation action.
+CREATE OR REPLACE FUNCTION public.allocate_invoice_correction_document_number(
+  p_tenant_id text,
+  p_document_series text,
+  p_financial_year text
+) RETURNS text
+LANGUAGE sql
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+  SELECT private.allocate_invoice_correction_document_number($1, $2, $3);
+$$;
+
+REVOKE ALL ON FUNCTION public.allocate_invoice_correction_document_number(text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.allocate_invoice_correction_document_number(text, text, text) TO authenticated;
+ THEN
     RAISE EXCEPTION 'INVALID_CORRECTION_DOCUMENT_SEQUENCE_REQUEST';
+  END IF;
+  IF split_part(p_financial_year, '-', 2) <> right((split_part(p_financial_year, '-', 1)::integer + 1)::text, 2) THEN
+    RAISE EXCEPTION 'INVALID_CORRECTION_FINANCIAL_YEAR';
   END IF;
 
   IF public.jwt_tenant_id() IS DISTINCT FROM p_tenant_id THEN
