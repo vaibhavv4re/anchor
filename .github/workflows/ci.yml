@@ -36,6 +36,9 @@ jobs:
       - name: Offline failure and auth recovery tests
         run: npm run test:offline-failures
 
+      - name: Anchor LAN server foundation tests
+        run: node --test server/test/*.test.mjs
+
       - name: ES-module parse check (all businessos/ + restaurantos/ sources)
         run: node scratch/ci_check.js
 
