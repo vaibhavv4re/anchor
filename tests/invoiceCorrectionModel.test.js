@@ -5,6 +5,7 @@ import { invoiceCorrectionModel } from '../businessos/platform/billing/invoiceCo
 import { paymentModel } from '../businessos/platform/billing/paymentModel.js';
 import { taxConfigurationModel } from '../businessos/platform/accounting/taxConfigurationModel.js';
 import { cashRegisterModel } from '../businessos/platform/retail/cashRegisterModel.js';
+import { DataGateway } from '../businessos/platform/data/dataGateway.js';
 
 const validInput = overrides => ({
   sessionId: 'session-correction-1',
@@ -218,4 +219,36 @@ test('correction settlement refuses to append payment reversals when the till is
     reason: 'Incorrect item price'
   }), /CORRECTION_REGISTER_NOT_OPEN/);
   assert.equal(offlineStore.getCollection('payments').length, 1);
+});
+
+
+test('DataGateway createWithStatus distinguishes acknowledged writes from queued writes', async () => {
+  offlineStore.setCollection('offline_journal', []);
+  const localAdapter = {
+    rows: [],
+    create(collection, record) { this.rows.push({ collection, ...record }); },
+    update(collection, id, record) {
+      const index = this.rows.findIndex(row => row.collection === collection && row.id === id);
+      if (index >= 0) this.rows[index] = { collection, ...record };
+    }
+  };
+  const onlineGateway = new DataGateway({
+    localAdapter,
+    cloudAdapter: { create: async (_collection, record) => ({ ...record, cloudAcknowledged: true }) },
+    isOnline: true
+  });
+  const synced = await onlineGateway.createWithStatus('invoice_corrections', {
+    id: 'ICN-GATEWAY-1', tenantId: 'tenant-gateway-test'
+  });
+  assert.equal(synced.status, 'synced');
+  assert.equal(synced.record.cloudAcknowledged, true);
+
+  const offlineGateway = new DataGateway({ localAdapter, cloudAdapter: null, isOnline: false });
+  const queued = await offlineGateway.createWithStatus('invoice_corrections', {
+    id: 'ICN-GATEWAY-2', tenantId: 'tenant-gateway-test'
+  });
+  assert.equal(queued.status, 'queued');
+  assert.equal((offlineStore.getCollection('offline_journal') || []).some(row =>
+    (row.entityName || row.entity_name) === 'invoice_corrections'
+  ), true);
 });
