@@ -958,6 +958,8 @@ export class CashierWorkspaceView {
       }
     });
     let correctionSubmitting = false;
+    let correctionOperationId = null;
+    let correctionRecordId = null;
     modal.querySelector('#btn-submit-invoice-correction').addEventListener('click', async () => {
       if (correctionSubmitting) return;
       correctionSubmitting = true;
@@ -1000,36 +1002,45 @@ export class CashierWorkspaceView {
           state: modal.querySelector('#invoice-correction-recipient-state').value.trim(),
           stateCode: modal.querySelector('#invoice-correction-recipient-state-code').value.trim()
         };
-        const operationId = 'CORR-' + sessionId + '-' + Date.now();
-        const correctionId = 'ICN-' + sessionId + '-' + Date.now();
-        const documentDraft = {
-          id: correctionId, reason, taxAdjustments: preview.taxAdjustments,
-          lineChanges: changes
-        };
-        const correctionDocuments = await invoiceCorrectionDocumentModel.createDocuments({
-          correction: documentDraft, invoices, recipient, issuedBy: actorName, tenantId,
-          taxIncidenceNotPassedOn: modal.querySelector('#invoice-correction-tax-incidence').checked
-        });
-        const correction = invoiceCorrectionModel.submit({
-          sessionId, invoiceNumbers: invoices.map(inv => inv.invoiceNumber),
-          reason, originalGrandTotal: invoiceTotal,
-          correctedGrandTotal: preview.correctedGrandTotal,
-          actualPaidAmount: actual, lineChanges: changes,
-          taxAdjustments: preview.taxAdjustments,
-          submittedBy: actorId, submittedByName: actorName, tenantId,
-          operationId, correctionId, correctionDocuments,
-          paymentMethod: method,
-          correctionDocumentType: 'GST_SECTION_34_AND_MVAT_SECTION_63_ADJUSTMENT'
-        });
+        if (!correctionOperationId) {
+          correctionOperationId = 'CORR-' + sessionId + '-' + Date.now();
+          correctionRecordId = 'ICN-' + sessionId + '-' + Date.now();
+        }
+        let correction = invoiceCorrectionModel.getForSession(sessionId, tenantId)
+          .find(row => row.operationId === correctionOperationId) || null;
+        if (!correction) {
+          const documentDraft = {
+            id: correctionRecordId, reason, taxAdjustments: preview.taxAdjustments,
+            lineChanges: changes
+          };
+          const correctionDocuments = await invoiceCorrectionDocumentModel.createDocuments({
+            correction: documentDraft, invoices, recipient, issuedBy: actorName, tenantId,
+            taxIncidenceNotPassedOn: modal.querySelector('#invoice-correction-tax-incidence').checked
+          });
+          correction = invoiceCorrectionModel.submit({
+            sessionId, invoiceNumbers: invoices.map(inv => inv.invoiceNumber),
+            reason, originalGrandTotal: invoiceTotal,
+            correctedGrandTotal: preview.correctedGrandTotal,
+            actualPaidAmount: actual, lineChanges: changes,
+            taxAdjustments: preview.taxAdjustments,
+            submittedBy: actorId, submittedByName: actorName, tenantId,
+            operationId: correctionOperationId, correctionId: correctionRecordId,
+            correctionDocuments,
+            paymentMethod: method,
+            correctionDocumentType: 'GST_SECTION_34_AND_MVAT_SECTION_63_ADJUSTMENT'
+          });
+        }
+        const settlementAmount = Number(correction.actualPaidAmount || 0);
+        const settlementMethod = correction.paymentMethod || method;
         paymentModel.recordCorrectionSettlement({
           correctionId: correction.id, sessionId,
           invoiceNumber: invoices.map(inv => inv.invoiceNumber).join(','),
-          originalPayments, actualEntries: actual > 0 ? [{ paymentMethod: method, amount: actual }] : [],
-          receivedBy: actorId, receivedByName: actorName, tenantId, reason
+          originalPayments, actualEntries: settlementAmount > 0 ? [{ paymentMethod: settlementMethod, amount: settlementAmount }] : [],
+          receivedBy: actorId, receivedByName: actorName, tenantId, reason: correction.reason
         });
         sessionModel.updateSession(sessionId, {
-          correctedBillTotal: preview.correctedGrandTotal,
-          amountCollected: actual,
+          correctedBillTotal: correction.correctedGrandTotal,
+          amountCollected: settlementAmount,
           correctionId: correction.id,
           billStatus: correction.settlementStatus === 'BALANCE_DUE' ? 'PARTIAL' : 'PAID',
           paymentStatus: correction.settlementStatus
@@ -1038,7 +1049,7 @@ export class CashierWorkspaceView {
           sessionId, eventType: 'POST_ISSUANCE_INVOICE_CORRECTED',
           actorId, actorName, actorRole: 'CASHIER',
           description: 'Issued invoice corrected with reason and append-only payment reconciliation',
-          metadata: { correctionId: correction.id, invoiceNumbers: correction.invoiceNumbers, originalGrandTotal: invoiceTotal, correctedGrandTotal: preview.correctedGrandTotal, actualPaidAmount: actual, reason },
+          metadata: { correctionId: correction.id, invoiceNumbers: correction.invoiceNumbers, originalGrandTotal: correction.originalGrandTotal, correctedGrandTotal: correction.correctedGrandTotal, actualPaidAmount: settlementAmount, reason: correction.reason },
           tenantId
         });
         alert('Correction, linked GST / Maharashtra VAT document(s), and payment ledger adjustment recorded. Original invoice is preserved.');
