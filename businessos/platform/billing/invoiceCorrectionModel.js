@@ -12,6 +12,7 @@
  */
 import { offlineStore } from '../offline_store/offlineStore.js';
 import { platformEventBus } from '../events/platformEvents.js';
+import { calculateSplitInvoiceTotals } from './invoiceModel.js';
 import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 
 const money = value => Math.round((Number(value) || 0) * 100) / 100;
@@ -99,9 +100,18 @@ class InvoiceCorrectionModel {
     const corrected = taxConfigurationModel.computeBillTax({
       items: correctedItems, discountRecords, config, tenantId, isIntraState, includeServiceCharge
     });
+    const originalSections = original.fiscalSections || [];
+    const correctedSections = corrected.fiscalSections || [];
+    const originalFood = originalSections.find(row => row.section === 'FOOD') || {};
+    const originalBar = originalSections.find(row => row.section === 'BAR') || {};
+    const correctedFood = correctedSections.find(row => row.section === 'FOOD') || {};
+    const correctedBar = correctedSections.find(row => row.section === 'BAR') || {};
+    const originalSplit = calculateSplitInvoiceTotals(originalFood, originalBar, original.serviceChargeAmount || 0);
+    const correctedSplit = calculateSplitInvoiceTotals(correctedFood, correctedBar, corrected.serviceChargeAmount || 0);
     const taxAdjustments = ['FOOD', 'BAR'].map(section => {
-      const before = original.fiscalSections.find(row => row.section === section) || {};
-      const after = corrected.fiscalSections.find(row => row.section === section) || {};
+      const before = originalSections.find(row => row.section === section) || {};
+      const after = correctedSections.find(row => row.section === section) || {};
+      const serviceKey = section === 'FOOD' ? 'foodServiceChargeAmount' : 'barServiceChargeAmount';
       const beforeTaxLines = before.taxLines || [];
       const afterTaxLines = after.taxLines || [];
       const taxTypes = new Set([...beforeTaxLines, ...afterTaxLines].map(line => String(line.type || '')));
@@ -114,7 +124,7 @@ class InvoiceCorrectionModel {
         fiscalClass: section,
         taxableDelta: money((after.taxableAmount || 0) - (before.taxableAmount || 0)),
         taxDelta: money((after.totalTax || 0) - (before.totalTax || 0)),
-        serviceChargeDelta: money((after.serviceChargeAmount || 0) - (before.serviceChargeAmount || 0)),
+        serviceChargeDelta: money((correctedSplit[serviceKey] || 0) - (originalSplit[serviceKey] || 0)),
         taxLines: afterTaxLines.map(line => ({ ...line })),
         originalTaxLines: beforeTaxLines.map(line => ({ ...line })),
         taxLineAdjustments
