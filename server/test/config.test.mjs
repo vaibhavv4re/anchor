@@ -14,7 +14,7 @@ test("rejects LAN binding unless explicitly enabled", () => {
   assert.equal(loadConfig({ ...valid, HOST: "0.0.0.0", ALLOW_LAN_BIND: "true" }).host, "0.0.0.0");
 });
 test("rejects non-PostgreSQL database URLs", () => {
-  assert.throws(() => loadConfig({ DATABASE_URL: "https://example.com" }), /PostgreSQL URL/);
+  assert.throws(() => loadConfig({ DATABASE_URL: "https://example.com" }), /postgres:\/\//);
 });
 test("rejects invalid ports", () => {
   assert.throws(() => loadConfig({ ...valid, PORT: "70000" }), /PORT/);
