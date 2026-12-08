@@ -1,11 +1,14 @@
 /**
- * Post-issuance invoice correction register.
+ * Post-issuance invoice correction ledger.
  *
- * Corrections never mutate issued invoice or payment rows. They are append-only
- * requests linked to the original fiscal documents and remain visible for
- * accountant review. This model deliberately does not issue GST credit notes or
- * Maharashtra VAT correction documents: those document rules need accountant-
- * approved jurisdiction-specific handling before a fiscal document is emitted.
+ * Corrections are recorded immediately by the cashier with a mandatory reason.
+ * There is deliberately no accountant-review/approval state. Issued invoice and
+ * payment source rows remain immutable; a correction is a linked append-only
+ * financial record with an audit trail.
+ *
+ * This model records the correction intent and reconciliation snapshot. It does
+ * not itself issue a GST credit note or Maharashtra VAT adjustment document;
+ * fiscal-document issuance must be implemented against the applicable tax rules.
  */
 import { offlineStore } from '../offline_store/offlineStore.js';
 import { platformEventBus } from '../events/platformEvents.js';
@@ -31,6 +34,13 @@ class InvoiceCorrectionModel {
     return 'tenant_h0qc7wf';
   }
 
+  _dataGateway() {
+    if (typeof window !== 'undefined' && window.__APP__ && window.__APP__.platform) {
+      return window.__APP__.platform.dataGateway || null;
+    }
+    return null;
+  }
+
   getAll(tenantId = null) {
     const tenant = this._tenantId(tenantId);
     return (offlineStore.getCollection('invoice_corrections') || [])
@@ -43,21 +53,20 @@ class InvoiceCorrectionModel {
       .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
   }
 
-  getPendingReview(tenantId = null) {
-    return this.getAll(tenantId)
-      .filter(row => row.reviewStatus === 'ACCOUNTANT_REVIEW_PENDING')
-      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+  getById(correctionId, tenantId = null) {
+    return this.getAll(tenantId).find(row => row.id === correctionId) || null;
   }
 
   /**
-   * Store a proposed correction without changing any fiscal or payment record.
-   * correctedGrandTotal is the accountant/cashier-previewed payable inclusive
-   * of tax; this model does not infer GST/VAT from a single blended rate.
+   * Record a correction without an approval queue. The caller must supply the
+   * already-calculated fiscal totals and line-level tax snapshot; this method
+   * intentionally refuses to guess a GST/VAT rate from a blended bill total.
    */
   submit({
     sessionId, invoiceNumbers = [], reason, notes = '', originalGrandTotal,
     correctedGrandTotal, actualPaidAmount, lineChanges = [], submittedBy,
-    submittedByName, tenantId = null, operationId = null
+    submittedByName, tenantId = null, operationId = null, taxAdjustments = [],
+    paymentMethod = null, correctionDocumentType = 'PENDING_TAX_RULE_VALIDATION'
   } = {}) {
     const tenant = this._tenantId(tenantId);
     const key = idempotencyKey(operationId);
@@ -67,17 +76,31 @@ class InvoiceCorrectionModel {
     }
     if (!String(reason || '').trim()) throw new Error('A correction reason is required.');
     if (!submittedBy || !submittedByName) throw new Error('A signed-in cashier identity is required.');
+
     const original = money(originalGrandTotal);
     const corrected = money(correctedGrandTotal);
     const paid = money(actualPaidAmount);
-    if (original <= 0 || corrected < 0 || paid < 0) throw new Error('Enter valid original, corrected and received amounts.');
-    if (!Array.isArray(lineChanges) || !lineChanges.length) throw new Error('Add at least one item-level correction detail.');
+    if (original <= 0 || corrected < 0 || paid < 0) {
+      throw new Error('Enter valid original, corrected and received amounts.');
+    }
+    if (!Array.isArray(lineChanges) || !lineChanges.length) {
+      throw new Error('Add at least one item-level correction detail.');
+    }
+    if (lineChanges.some(change =>
+      !String(change.itemName || '').trim()
+      || !Number.isFinite(Number(change.quantity)) || Number(change.quantity) <= 0
+      || !Number.isFinite(Number(change.originalUnitPrice))
+      || !Number.isFinite(Number(change.correctedUnitPrice))
+    )) {
+      throw new Error('Each correction line needs an item, positive quantity and valid original/corrected prices.');
+    }
 
     const rows = offlineStore.getCollection('invoice_corrections') || [];
     const existing = key && rows.find(row => row.tenantId === tenant && row.operationId === key);
     if (existing) return existing;
 
     const now = new Date().toISOString();
+    const balance = money(corrected - paid);
     const correction = {
       id: 'ICN-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
       tenantId: tenant, tenant_id: tenant, sessionId,
@@ -86,51 +109,51 @@ class InvoiceCorrectionModel {
       originalGrandTotal: original, correctedGrandTotal: corrected,
       correctionDelta: money(original - corrected),
       actualPaidAmount: paid,
-      balanceAfterCorrection: money(corrected - paid),
+      balanceAfterCorrection: balance,
       lineChanges: lineChanges.map(change => ({
         itemId: change.itemId || null,
-        itemName: String(change.itemName || '').trim(),
-        quantity: Number(change.quantity) || 0,
+        itemName: String(change.itemName).trim(),
+        quantity: Number(change.quantity),
         originalUnitPrice: money(change.originalUnitPrice),
         correctedUnitPrice: money(change.correctedUnitPrice),
-        originalLineTotal: money(change.originalLineTotal),
-        correctedLineTotal: money(change.correctedLineTotal),
+        originalLineTotal: money(change.originalLineTotal ?? Number(change.originalUnitPrice) * Number(change.quantity)),
+        correctedLineTotal: money(change.correctedLineTotal ?? Number(change.correctedUnitPrice) * Number(change.quantity)),
         taxCategoryCode: change.taxCategoryCode || null,
         fiscalClass: change.fiscalClass || null
       })),
-      reviewStatus: 'ACCOUNTANT_REVIEW_PENDING',
-      settlementStatus: Math.abs(corrected - paid) <= 0.01 ? 'MATCHED' : (paid < corrected ? 'BALANCE_DUE' : 'CUSTOMER_CREDIT_DUE'),
+      taxAdjustments: (Array.isArray(taxAdjustments) ? taxAdjustments : []).map(line => ({
+        fiscalClass: line.fiscalClass || null,
+        taxCategoryCode: line.taxCategoryCode || null,
+        taxableDelta: money(line.taxableDelta),
+        taxDelta: money(line.taxDelta),
+        taxType: line.taxType || null
+      })),
+      paymentMethod: paymentMethod ? String(paymentMethod).toUpperCase() : null,
+      correctionDocumentType,
+      status: 'RECORDED',
+      settlementStatus: Math.abs(balance) <= 0.01
+        ? 'MATCHED'
+        : (balance > 0 ? 'BALANCE_DUE' : 'CUSTOMER_CREDIT_DUE'),
       submittedBy, submittedByName, submittedAt: now, createdAt: now,
       operationId: key || null,
-      audit: [{ action: 'SUBMITTED_FOR_ACCOUNTANT_REVIEW', actorId: submittedBy, actorName: submittedByName, at: now }]
+      audit: [{
+        action: 'CORRECTION_RECORDED',
+        actorId: submittedBy, actorName: submittedByName, at: now,
+        reason: String(reason).trim()
+      }]
     };
+
     offlineStore.appendItem('invoice_corrections', correction);
-    platformEventBus.publish('invoice_correction:submitted', correction);
+    this._syncToCloud(correction);
+    platformEventBus.publish('invoice_correction:recorded', correction);
     return correction;
   }
 
-  markReviewed(correctionId, { reviewerId, reviewerName, notes = '', tenantId = null } = {}) {
-    const tenant = this._tenantId(tenantId);
-    if (!reviewerId || !reviewerName) throw new Error('A signed-in accountant identity is required.');
-    const rows = offlineStore.getCollection('invoice_corrections') || [];
-    const index = rows.findIndex(row => row.id === correctionId && row.tenantId === tenant);
-    if (index < 0) throw new Error('Correction request not found for this tenant.');
-    const current = rows[index];
-    if (current.reviewStatus !== 'ACCOUNTANT_REVIEW_PENDING') throw new Error('Only pending corrections can be reviewed.');
-    const now = new Date().toISOString();
-    const updated = {
-      ...current, reviewStatus: 'ACCOUNTANT_REVIEWED',
-      reviewedBy: reviewerId, reviewedByName: reviewerName, reviewedAt: now,
-      reviewNotes: String(notes || '').trim(),
-      audit: [...(current.audit || []), {
-        action: 'ACCOUNTANT_REVIEWED', actorId: reviewerId, actorName: reviewerName, at: now,
-        notes: String(notes || '').trim()
-      }]
-    };
-    rows[index] = updated;
-    offlineStore.setCollection('invoice_corrections', rows);
-    platformEventBus.publish('invoice_correction:reviewed', updated);
-    return updated;
+  _syncToCloud(correction) {
+    const dg = this._dataGateway();
+    if (!dg || typeof dg.create !== 'function') return;
+    Promise.resolve(dg.create('invoice_corrections', correction))
+      .catch(error => console.warn('[invoiceCorrectionModel] Cloud sync queued/failed:', error && error.message));
   }
 }
 
