@@ -768,7 +768,7 @@ export class ActiveSessionView {
     const closeEmptySessionBtn = this.container.querySelector('#btn-close-empty-session');
     if (closeEmptySessionBtn) {
       closeEmptySessionBtn.addEventListener('click', () => {
-        const confirmed = window.confirm('Close this empty table session and make the table available again? This is allowed only when there are no draft items, orders, bills, invoices or payments.');
+        const confirmed = window.confirm('Close this session and make the table available again? This is allowed only when no active billable items, production work, draft items or financial records remain.');
         if (!confirmed) return;
         const result = sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.CLOSED, 'WAITER');
         if (!result || !result.success) {
