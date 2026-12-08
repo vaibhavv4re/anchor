@@ -42,9 +42,22 @@ class InvoiceCorrectionModel {
     return null;
   }
 
+  _normalizeRecord(row) {
+    if (!row || typeof row !== 'object') return row;
+    const payload = row.data && typeof row.data === 'object' ? row.data : {};
+    return {
+      ...payload, ...row,
+      id: row.id || payload.id,
+      tenantId: row.tenantId || row.tenant_id || payload.tenantId || payload.tenant_id,
+      sessionId: row.sessionId || row.session_id || payload.sessionId || payload.session_id,
+      status: row.status || row.correction_status || payload.status
+    };
+  }
+
   getAll(tenantId = null) {
     const tenant = this._tenantId(tenantId);
     return (offlineStore.getCollection('invoice_corrections') || [])
+      .map(row => this._normalizeRecord(row))
       .filter(row => (row.tenantId || row.tenant_id) === tenant);
   }
 
@@ -158,7 +171,7 @@ class InvoiceCorrectionModel {
       throw new Error('Each correction line needs an item, positive quantity and valid original/corrected prices.');
     }
 
-    const rows = offlineStore.getCollection('invoice_corrections') || [];
+    const rows = this.getAll(tenant);
     const existing = key && rows.find(row => row.tenantId === tenant && row.operationId === key);
     if (existing) return existing;
 
