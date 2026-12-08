@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { offlineStore } from '../businessos/platform/offline_store/offlineStore.js';
 import { invoiceCorrectionModel } from '../businessos/platform/billing/invoiceCorrectionModel.js';
+import { paymentModel } from '../businessos/platform/billing/paymentModel.js';
 
 const validInput = overrides => ({
   sessionId: 'session-correction-1',
@@ -78,4 +79,41 @@ test('invalid corrections are rejected before persistence', () => {
     lineChanges: [{ itemName: 'Soup', quantity: 0, originalUnitPrice: 220, correctedUnitPrice: 200 }]
   })), /positive quantity/);
   assert.equal(offlineStore.getCollection('invoice_corrections').length, 0);
+});
+
+
+test('payment correction appends reversal and actual collection without mutating original rows', () => {
+  offlineStore.setCollection('payments', [{
+    id: 'PAY-ORIGINAL-1', paymentId: 'PAY-ORIGINAL-1',
+    tenantId: 'tenant-payment-correction', tenant_id: 'tenant-payment-correction',
+    sessionId: 'session-payment-correction', session_id: 'session-payment-correction',
+    invoiceNumber: 'INV/26-27/2001', amount: 231, paymentMethod: 'CASH',
+    status: 'SETTLED', receivedBy: 'cashier-1', receivedByName: 'Test Cashier'
+  }]);
+  const original = paymentModel.getPaymentsForSession('session-payment-correction', 'tenant-payment-correction')
+    .filter(row => Number(row.amount) > 0 && !row.correctionId);
+  const entries = paymentModel.recordCorrectionSettlement({
+    correctionId: 'ICN-PAYMENT-1', sessionId: 'session-payment-correction',
+    invoiceNumber: 'INV/26-27/2001', originalPayments: original,
+    actualEntries: [{ paymentMethod: 'CASH', amount: 210 }],
+    receivedBy: 'cashier-1', receivedByName: 'Test Cashier',
+    tenantId: 'tenant-payment-correction', reason: 'Incorrect item price'
+  });
+  assert.equal(entries.length, 2);
+  assert.equal(entries[0].entryType, 'CORRECTION_REVERSAL');
+  assert.equal(entries[0].amount, -231);
+  assert.equal(entries[1].entryType, 'CORRECTED_COLLECTION');
+  assert.equal(entries[1].amount, 210);
+  const ledger = paymentModel.getPaymentsForSession('session-payment-correction', 'tenant-payment-correction');
+  assert.equal(ledger.reduce((sum, row) => sum + Number(row.amount), 0), 210);
+  assert.equal(ledger.find(row => row.id === 'PAY-ORIGINAL-1').amount, 231);
+  const replay = paymentModel.recordCorrectionSettlement({
+    correctionId: 'ICN-PAYMENT-1', sessionId: 'session-payment-correction',
+    invoiceNumber: 'INV/26-27/2001', originalPayments: original,
+    actualEntries: [{ paymentMethod: 'CASH', amount: 210 }],
+    receivedBy: 'cashier-1', receivedByName: 'Test Cashier',
+    tenantId: 'tenant-payment-correction', reason: 'Incorrect item price'
+  });
+  assert.equal(replay.length, 2);
+  assert.equal(paymentModel.getPaymentsForSession('session-payment-correction', 'tenant-payment-correction').length, 3);
 });
