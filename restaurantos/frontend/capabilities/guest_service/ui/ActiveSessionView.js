@@ -370,10 +370,10 @@ export class ActiveSessionView {
       return;
     }
 
-    const canCloseEmptySession = !projection.orderCount
-      && !(projection.itemizedList || []).length
-      && !(projection.tickets || []).length
-      && !(this.draftItems || []).length
+    const emptyCloseStatus = sessionStateMachine.getEmptySessionCloseStatus(
+      this.sessionId, projection.tenantId, this.draftItems || []
+    );
+    const canCloseEmptySession = emptyCloseStatus.canClose
       && ['GUESTS_SEATED', 'ORDERS_STARTED', 'ORDERS_CONFIRMED', 'KITCHEN_UPDATES'].includes(String(projection.status || '').toUpperCase());
 
     this.container.innerHTML = `
