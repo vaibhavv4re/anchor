@@ -23,7 +23,7 @@ No row is considered complete merely because a similarly named file exists. Each
 | Local PostgreSQL | Build | Durable shared operational store |
 | LAN API | Build | Authenticated, versioned API with validation |
 | LAN realtime | Build | Cross-device events, reconnect, replay/resnapshot |
-| Connectivity management | Adapt | Distinguish LAN reachability, cloud reachability and sync health |
+| Connectivity management | Adapt | LAN server health is authoritative; internet/cloud state is not required for MVP operation |
 | Authentication / RBAC | Adapt / Build | Secure offline PIN/session validation and permissions |
 | Device registration | Verify / Adapt | Registered devices and revocation policy |
 | Audit and observability | Adapt | Server-side authoritative audit records and diagnostics |
@@ -85,8 +85,8 @@ No row is considered complete merely because a similarly named file exists. Each
 | Automatic service startup | Build | Recover after Windows restart |
 | Health monitoring | Build | Server, database, realtime, printer endpoint and sync health |
 | Configuration / secrets | Build | No service-role secrets in browser |
-| Cloud replication | Build | Staging-tested, resumable and idempotent |
-| Conflict resolution | Build | Explicit entity-level policy and reconciliation |
+| Cloud replication | Deferred | Not present in MVP; added only in final deployment phase after local parity is proven |
+| Conflict resolution | Deferred | Designed and tested with Supabase integration in final deployment phase |
 | Remote access | Verify / Build | Separate secure cloud path; not required for LAN operations |
 
 ## Definition of feature parity
@@ -98,7 +98,7 @@ A capability is considered LAN-parity complete only when:
 4. It works with internet/Supabase disconnected where the workflow is classified as core local operation.
 5. It recovers correctly after client/server restart.
 6. Automated tests cover key success and failure paths.
-7. Its printer and cloud-sync side effects are verified where applicable.
+7. Its printer side effects are verified. Cloud sync is explicitly out of scope until the final deployment phase.
 
 ## Current audit confidence
 
