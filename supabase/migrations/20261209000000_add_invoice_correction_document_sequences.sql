@@ -2,6 +2,15 @@
 -- Correction rows are immutable per tenant/session; retry upserts may only repeat
 -- the exact same payload. Original invoices and payment rows are never rewritten.
 
+CREATE OR REPLACE FUNCTION public.jwt_tenant_id()
+RETURNS text
+LANGUAGE sql
+STABLE
+SET search_path = ''
+AS $
+  SELECT coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::json ->> 'tenant_id';
+$;
+
 CREATE TABLE IF NOT EXISTS public.invoice_corrections (
   id text PRIMARY KEY,
   tenant_id text NOT NULL,
@@ -73,15 +82,6 @@ REVOKE ALL ON public.invoice_correction_document_sequences FROM anon, authentica
 -- Keep the privileged allocator outside the exposed Data API schema.
 CREATE SCHEMA IF NOT EXISTS private;
 
-CREATE OR REPLACE FUNCTION public.jwt_tenant_id()
-RETURNS text
-LANGUAGE sql
-STABLE
-SET search_path = ''
-AS $$
-  SELECT coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::json ->> 'tenant_id';
-$$;
-
 CREATE OR REPLACE FUNCTION private.allocate_invoice_correction_document_number(
   p_tenant_id text,
   p_document_series text,
@@ -134,5 +134,5 @@ AS $$
   SELECT private.allocate_invoice_correction_document_number($1, $2, $3);
 $$;
 
-REVOKE ALL ON FUNCTION public.allocate_invoice_correction_document_number(text, text, text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.allocate_invoice_correction_document_number(text, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.allocate_invoice_correction_document_number(text, text, text) TO authenticated;
