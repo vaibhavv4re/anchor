@@ -65,7 +65,8 @@ The new print service must not depend on the Anchor Electron application being o
 | LAN local development | Local LAN server/PWA | Local PostgreSQL |
 | LAN integration testing | LAN build | Local PostgreSQL only |
 | Restaurant pilot | Installed LAN server | Local PostgreSQL only; no Supabase connection |
-| LAN production (initial) | Installed LAN server | Local PostgreSQL only |\n| Final cloud integration phase | LAN server + sync worker | Local PostgreSQL + controlled Supabase replication |
+| LAN production (initial) | Installed LAN server | Local PostgreSQL only |
+| Final cloud integration phase | LAN server + sync worker | Local PostgreSQL + controlled Supabase replication |
 
 No production Supabase credentials or service-role key belong in a PWA bundle or Windows client configuration.
 
@@ -111,7 +112,9 @@ Database migrations should be forward-compatible where practical. Do not automat
 - KOT/BOT routing and silent printing verified on actual TVS printers.
 - Print jobs survive service restart and duplicate retry tests.
 - Billing, fiscal calculations, payment records and reports pass parity tests.
-- All workflows continue with internet disconnected; no cloud sync is present in the MVP.\n- Local backup/restore and restart recovery are demonstrated.\n- Supabase replication is tested separately in the final deployment phase.
+- All workflows continue with internet disconnected; no cloud sync is present in the MVP.
+- Local backup/restore and restart recovery are demonstrated.
+- Supabase replication is tested separately in the final deployment phase.
 - Backup restore demonstrated.
 - Server reboot and network interruption recovery demonstrated.
 - CPU, RAM, disk and response-time measured under representative load.
