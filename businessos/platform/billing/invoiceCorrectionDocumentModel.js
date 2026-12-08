@@ -97,6 +97,10 @@ class InvoiceCorrectionDocumentModel {
       if (!sourceInvoice || !sourceInvoice.invoiceNumber) {
         throw new Error('SOURCE_' + fiscalClass + '_INVOICE_REFERENCE_REQUIRED');
       }
+      const sourceInvoiceDate = sourceInvoice.issuedAt || sourceInvoice.createdAt || sourceInvoice.created_at || '';
+      if (!sourceInvoiceDate || !Number.isFinite(new Date(sourceInvoiceDate).getTime())) {
+        throw new Error('SOURCE_' + fiscalClass + '_INVOICE_DATE_REQUIRED');
+      }
 
       const isGst = fiscalClass === 'FOOD';
       const supplierGstin = String(gstRegistration.gstin || sourceInvoice.gstin || '').trim().toUpperCase();
@@ -122,7 +126,7 @@ class InvoiceCorrectionDocumentModel {
           series: isGst
             ? (direction === 'CREDIT' ? 'GSCN' : 'GSDN')
             : (direction === 'CREDIT' ? 'MVCN' : 'MVDN'),
-          sourceInvoice, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin
+          sourceInvoice, sourceInvoiceDate, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin
         });
       }
 
@@ -144,7 +148,7 @@ class InvoiceCorrectionDocumentModel {
     for (const entry of prepared) {
       const {
         kind, adjustment, fiscalClass, taxableDelta, taxDelta, serviceChargeDelta,
-        totalDelta, isGst, direction, series, sourceInvoice, supplierGstin,
+        totalDelta, isGst, direction, series, sourceInvoice, sourceInvoiceDate, supplierGstin,
         barSupplierName, barSupplierAddress, supplierVatTin
       } = entry;
       const isServiceChargeOnly = kind === 'SERVICE_CHARGE';
@@ -155,7 +159,6 @@ class InvoiceCorrectionDocumentModel {
           rate: Number(line.rate) || 0,
           amount: Math.abs(money(line.amountDelta))
         })).filter(line => line.amount > 0) : []);
-      const sourceInvoiceDate = sourceInvoice.issuedAt || sourceInvoice.createdAt || '';
       const gstOuterDeadline = !isServiceChargeOnly && isGst && direction === 'CREDIT'
         ? this._gstCreditNoteOuterDeadline(sourceInvoiceDate) : null;
       const documentType = isServiceChargeOnly
