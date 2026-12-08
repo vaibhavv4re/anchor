@@ -14,6 +14,14 @@ if(!seed.tenant?.id||!seed.tenant?.name||!seed.admin?.id||!seed.admin?.name){
   throw new Error("Seed JSON must include tenant {id,name} and admin {id,name}.");
 }
 const pinHash=await hashPin(pin);
+const seededStaff = seed.staff || [];
+const staffRows = [];
+for (const member of seededStaff) {
+  if (!member.id || !member.name || !member.roleId || !member.workspace || !member.pinEnv) throw new Error("Each staff entry requires id, name, roleId, workspace and pinEnv.");
+  const memberPin = process.env[member.pinEnv];
+  if (!memberPin) throw new Error("Missing environment variable for staff PIN: " + member.pinEnv);
+  staffRows.push({ ...member, pinHash: await hashPin(memberPin) });
+}
 const database=createDatabase(databaseUrl);
 try{
   await database.migrate();
@@ -22,6 +30,10 @@ try{
     if(count.rows[0].count>0)throw new Error("Local staff already exists; first-run setup is locked.");
     await client.query("INSERT INTO anchor_local_tenants(id,name) VALUES($1,$2)",[seed.tenant.id,seed.tenant.name]);
     await client.query("INSERT INTO anchor_local_staff(id,tenant_id,name,role_id,workspace,pin_hash) VALUES($1,$2,$3,'role-admin','admin',$4)",[seed.admin.id,seed.tenant.id,seed.admin.name,pinHash]);
+    for(const member of staffRows){
+      if (member.id === seed.admin.id) throw new Error("Staff IDs must be unique; admin is already provisioned.");
+      await client.query("INSERT INTO anchor_local_staff(id,tenant_id,name,role_id,workspace,pin_hash) VALUES($1,$2,$3,$4,$5,$6)",[member.id,seed.tenant.id,member.name,member.roleId,member.workspace,member.pinHash]);
+    }
     for(const area of seed.diningAreas||[]){
       await client.query("INSERT INTO anchor_local_dining_areas(id,tenant_id,area_code,area_name,area_type,sort_order) VALUES($1,$2,$3,$4,$5,$6)",[area.id,seed.tenant.id,area.code||null,area.name,area.type||null,area.sortOrder||0]);
     }
