@@ -36,7 +36,7 @@ declare
     'stock_transfers','stock_issues','stock_adjustments','stock_counts',
     'stock_balances','stock_operations','stock_transactions','inventory_requests',
     'offline_journal','audit_logs','orders','table_sessions','bill_revisions',
-    'invoices','payments','session_audit_logs','tax_configurations','tax_audit_log',
+    'invoices','payments','invoice_corrections','session_audit_logs','tax_configurations','tax_audit_log',
     'cancellation_requests','prepared_item_holds','disposition_policies',
     'retail_products','retail_sales','cash_registers','register_transactions','retail_categories',
     'shift_registers','production_batches'
@@ -75,7 +75,7 @@ declare
     'stock_transfers','stock_issues','stock_adjustments','stock_counts',
     'stock_balances','stock_operations','stock_transactions','inventory_requests',
     'offline_journal','audit_logs','orders','table_sessions','bill_revisions',
-    'invoices','payments','session_audit_logs','tax_configurations','tax_audit_log',
+    'invoices','payments','invoice_corrections','session_audit_logs','tax_configurations','tax_audit_log',
     'cancellation_requests','prepared_item_holds','disposition_policies',
     'retail_products','retail_sales','cash_registers','register_transactions','retail_categories',
     'shift_registers','production_batches'
