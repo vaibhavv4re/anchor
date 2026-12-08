@@ -123,7 +123,8 @@ Final deployment phase only:
 7. Central print orchestrator and Windows print endpoint prototype.
 8. Local backup, restore and recovery tests.
 9. Full restaurant simulation and load/soak tests.
-10. Controlled on-site local-only pilot.\n11. Final deployment phase: Supabase replication design, staging validation and controlled production enablement.
+10. Controlled on-site local-only pilot.
+11. Final deployment phase: Supabase replication design, staging validation and controlled production enablement.
 
 ## 9. Open decisions / not yet verified
 
