@@ -140,3 +140,48 @@ test.after(() => {
   if (originalWindow === undefined) delete globalThis.window;
   else globalThis.window = originalWindow;
 });
+
+
+test('service-charge-only adjustment does not require GSTIN or Maharashtra VAT TIN', async () => {
+  const calls = setupGateway();
+  const barInvoice = {
+    ...invoices[1],
+    gstin: '',
+    taxConfigurationSnapshot: {
+      gstRegistration: { legalName: 'Anchor Test Restaurant', address: 'Mumbai, Maharashtra', gstin: '' },
+      barBilling: { separateExciseLicence: false, vatTin: '' }
+    }
+  };
+  const docs = await invoiceCorrectionDocumentModel.createDocuments({
+    correction: {
+      id: 'ICN-SC-NO-TIN',
+      reason: 'Service charge allocation correction',
+      lineChanges: [],
+      taxAdjustments: [{ fiscalClass: 'BAR', taxableDelta: 0, taxDelta: 0, serviceChargeDelta: -2, taxLineAdjustments: [] }]
+    },
+    invoices: [barInvoice],
+    recipient: { name: 'Customer', address: 'Mumbai', state: 'Maharashtra', stateCode: '27' },
+    issuedBy: 'Authorised Signatory',
+    tenantId: 'tenant-test'
+  });
+  assert.equal(docs[0].documentType, 'SERVICE_CHARGE_CREDIT_ADJUSTMENT');
+  assert.equal(docs[0].supplier.vatTin, '');
+  assert.match(invoiceCorrectionDocumentModel.buildPrintHtml(docs[0]), /Internal non-taxable adjustment/);
+  assert.equal(calls.length, 1);
+});
+
+test('does not attach a BAR correction to an unrelated FOOD invoice', async () => {
+  setupGateway();
+  await assert.rejects(() => invoiceCorrectionDocumentModel.createDocuments({
+    correction: {
+      id: 'ICN-WRONG-SOURCE',
+      reason: 'Incorrect liquor price',
+      lineChanges: [{ itemName: 'Whisky', quantity: 1, originalUnitPrice: 500, correctedUnitPrice: 450, fiscalClass: 'BAR' }],
+      taxAdjustments: [{ fiscalClass: 'BAR', taxableDelta: -50, taxDelta: -5, serviceChargeDelta: 0, taxLineAdjustments: [] }]
+    },
+    invoices: [invoices[0]],
+    recipient: { name: 'Customer', address: 'Mumbai', state: 'Maharashtra', stateCode: '27' },
+    issuedBy: 'Authorised Signatory',
+    tenantId: 'tenant-test'
+  }), /SOURCE_BAR_INVOICE_REFERENCE_REQUIRED/);
+});
