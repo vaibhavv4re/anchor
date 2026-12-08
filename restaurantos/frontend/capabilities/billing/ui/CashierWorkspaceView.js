@@ -901,6 +901,7 @@ export class CashierWorkspaceView {
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
           <input id="invoice-correction-recipient-gstin" class="input-field" type="text" maxlength="15" placeholder="Recipient GSTIN (if registered)" style="width:100%;padding:9px;" />
           <input id="invoice-correction-recipient-state" class="input-field" type="text" maxlength="80" placeholder="Recipient State" style="width:100%;padding:9px;" />
+          <input id="invoice-correction-recipient-state-code" class="input-field" type="text" maxlength="2" placeholder="State code (e.g. 27)" style="width:100%;padding:9px;" />
         </div>
         <label style="display:flex;gap:8px;align-items:flex-start;font-size:.78rem;margin-top:10px;"><input id="invoice-correction-tax-incidence" type="checkbox" /> I confirm the GST on the excess amount was not passed on to the customer (for Section 34 output-tax adjustment eligibility).</label>
         <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Actual amount received (₹)</label>
@@ -954,7 +955,13 @@ export class CashierWorkspaceView {
         alert(error.message || 'Unable to preview invoice correction.');
       }
     });
+    let correctionSubmitting = false;
     modal.querySelector('#btn-submit-invoice-correction').addEventListener('click', async () => {
+      if (correctionSubmitting) return;
+      correctionSubmitting = true;
+      const submitButton = modal.querySelector('#btn-submit-invoice-correction');
+      submitButton.disabled = true;
+      submitButton.textContent = 'Recording…';
       try {
         if (!preview) throw new Error('Preview the correction before recording it.');
         const reason = modal.querySelector('#invoice-correction-reason').value.trim();
@@ -973,7 +980,8 @@ export class CashierWorkspaceView {
           name: modal.querySelector('#invoice-correction-recipient-name').value.trim(),
           address: modal.querySelector('#invoice-correction-recipient-address').value.trim(),
           gstin: modal.querySelector('#invoice-correction-recipient-gstin').value.trim(),
-          state: modal.querySelector('#invoice-correction-recipient-state').value.trim()
+          state: modal.querySelector('#invoice-correction-recipient-state').value.trim(),
+          stateCode: modal.querySelector('#invoice-correction-recipient-state-code').value.trim()
         };
         const operationId = 'CORR-' + sessionId + '-' + Date.now();
         const correctionId = 'ICN-' + sessionId + '-' + Date.now();
@@ -1020,6 +1028,9 @@ export class CashierWorkspaceView {
         close();
         this.updateContent(user);
       } catch (error) {
+        correctionSubmitting = false;
+        submitButton.disabled = false;
+        submitButton.textContent = 'Record correction';
         alert(error.message || 'Unable to record invoice correction.');
       }
     });
