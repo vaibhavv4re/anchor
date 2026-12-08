@@ -9,7 +9,6 @@
  * statutory document is not issued while offline because a local sequence
  * cannot guarantee uniqueness across cashier devices.
  */
-import { offlineStore } from '../offline_store/offlineStore.js';
 import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 
 const money = value => Math.round((Number(value) || 0) * 100) / 100;
@@ -46,14 +45,12 @@ class InvoiceCorrectionDocumentModel {
     return String(response.data);
   }
 
-  async issueDocuments({
+  async createDocuments({
     correction, invoices = [], recipient = {}, issuedBy = '', tenantId = '',
     taxIncidenceNotPassedOn = false
   } = {}) {
     if (!correction || !correction.id || !tenantId) throw new Error('CORRECTION_DOCUMENT_CONTEXT_REQUIRED');
     if (!Array.isArray(invoices) || !invoices.length) throw new Error('ORIGINAL_INVOICE_REFERENCE_REQUIRED');
-    const existing = Array.isArray(correction.correctionDocuments) ? correction.correctionDocuments : [];
-    if (existing.length) return existing;
 
     const config = invoices[0].taxConfigurationSnapshot || taxConfigurationModel.getTaxConfiguration(tenantId);
     const supplierAddress = invoices[0].address || '';
@@ -158,18 +155,6 @@ class InvoiceCorrectionDocumentModel {
     }
 
     if (!documents.length) throw new Error('NO_FISCAL_CORRECTION_DOCUMENT_REQUIRED');
-    const updated = { ...correction, correctionDocuments: documents, documentsIssuedAt: issuedAt };
-    const rows = offlineStore.getCollection('invoice_corrections') || [];
-    offlineStore.setCollection('invoice_corrections', rows.map(row =>
-      row.id === correction.id && (row.tenantId || row.tenant_id) === tenantId ? updated : row
-    ));
-    const gateway = this._gateway();
-    if (gateway && typeof gateway.update === 'function') {
-      const result = await gateway.update('invoice_corrections', correction.id, {
-        tenantId, tenant_id: tenantId, data: updated, correctionDocuments: documents
-      });
-      if (!result) throw new Error('CORRECTION_DOCUMENT_PERSISTENCE_UNCONFIRMED');
-    }
     return documents;
   }
 
