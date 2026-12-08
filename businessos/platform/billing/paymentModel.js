@@ -253,7 +253,7 @@ class PaymentModel {
       throw new Error('CORRECTION_SETTLEMENT_CONTEXT_REQUIRED');
     }
     const existing = this.getAllPayments(targetTenantId)
-      .filter(row => row.correctionId === correctionId);
+      .filter(row => (row.correctionId || row.correction_id) === correctionId);
     const allowed = ['CASH', 'UPI', 'CARD'];
     const actual = (Array.isArray(actualEntries) ? actualEntries : []).map(entry => ({
       paymentMethod: String(entry.paymentMethod || '').toUpperCase(),
@@ -265,7 +265,7 @@ class PaymentModel {
     }
     const originals = (Array.isArray(originalPayments) ? originalPayments : [])
       .filter(row => row && (row.status === 'SETTLED' || !row.status)
-        && !row.correctionId && Number(row.amount) > 0);
+        && !(row.correctionId || row.correction_id) && Number(row.amount) > 0);
     if (!existing.length && !originals.length) throw new Error('ORIGINAL_SETTLED_PAYMENTS_NOT_FOUND');
     const now = new Date().toISOString();
     const makeRow = (source, entryType, amount, method, referenceNo, index) => {
