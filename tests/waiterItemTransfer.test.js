@@ -10,6 +10,14 @@ const waiterView = readFileSync(
   new URL('../restaurantos/frontend/capabilities/guest_service/ui/ActiveSessionView.js', import.meta.url),
   'utf8'
 );
+const waiterWorkspace = readFileSync(
+  new URL('../restaurantos/frontend/capabilities/guest_service/ui/WaiterWorkspaceView.js', import.meta.url),
+  'utf8'
+);
+const orderDrawer = readFileSync(
+  new URL('../restaurantos/frontend/capabilities/order_management/ui/OrderBuilderDrawer.js', import.meta.url),
+  'utf8'
+);
 
 test('waiter item transfer is restricted to queued production lines', () => {
   assert.match(service, /if\s*\(status\s*!==\s*'QUEUED'\)\s*return\s*\{\s*success:\s*false,\s*error:\s*'ONLY_QUEUED_ITEMS_CAN_BE_MOVED'/);
@@ -66,4 +74,23 @@ test('waiter session header exposes the whole-table transfer action', () => {
 test('waiter empty-session close button uses backend reconciliation rather than raw order count', () => {
   assert.match(waiterView, /sessionStateMachine\.getEmptySessionCloseStatus\(/);
   assert.match(waiterView, /emptyCloseStatus\.canClose/);
+});
+
+
+test('POS menu lets waiter select active sessions and start sessions on available tables', () => {
+  assert.match(waiterWorkspace, /ORDER DESTINATION/);
+  assert.match(waiterWorkspace, /Active sessions/);
+  assert.match(waiterWorkspace, /Available tables/);
+  assert.match(waiterWorkspace, /sessionModel\.createSession\(/);
+  assert.match(waiterWorkspace, /tableStateMachine\.getTableRuntimeState\(/);
+});
+
+test('POS menu keeps the selected session draft and uses the normal review and dispatch workflow', () => {
+  assert.match(waiterWorkspace, /this\.posMenuSessionId/);
+  assert.match(waiterWorkspace, /savePosMenuDraft\(/);
+  assert.match(waiterWorkspace, /new MenuBrowserView\(/);
+  assert.match(waiterWorkspace, /new OrderBuilderDrawer\(/);
+  assert.match(waiterWorkspace, /new OrderReviewModal\(/);
+  assert.match(waiterWorkspace, /onOrderConfirmed:/);
+  assert.match(orderDrawer, /setDraftItems\(/);
 });
