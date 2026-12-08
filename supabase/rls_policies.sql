@@ -119,6 +119,15 @@ begin
 end $$;
 
 grant select, insert, update, delete on all tables in schema public to authenticated;
+
+-- Invoice corrections are an append-only financial ledger. The table may not
+-- exist yet on older installs, so guard the privilege hardening.
+do $
+begin
+  if to_regclass('public.invoice_corrections') is not null then
+    execute 'revoke delete on table public.invoice_corrections from authenticated';
+  end if;
+end $;
 grant usage, select on all sequences in schema public to authenticated;
 grant execute on all functions in schema public to authenticated;
 -- rpc_issue_invoice / rpc_record_payment (Stage 1C) are SECURITY DEFINER and run
