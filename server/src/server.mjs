@@ -1,0 +1,62 @@
+import http from "node:http";
+import { loadConfig } from "./config.mjs";
+import { createDatabase } from "./database.mjs";
+
+export function createHttpServer({ database, startedAt = Date.now() }) {
+  return http.createServer(async (request, response) => {
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Cache-Control", "no-store");
+    const url = new URL(request.url || "/", "http://localhost");
+    if (request.method === "GET" && url.pathname === "/health/live") {
+      return sendJson(response, 200, {
+        status: "ok", service: "anchor-lan", mode: "local-only",
+        uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000)
+      });
+    }
+    if (request.method === "GET" && url.pathname === "/health/ready") {
+      try {
+        const ready = await database.ping();
+        return sendJson(response, ready ? 200 : 503, {
+          status: ready ? "ready" : "not_ready", checks: { postgres: ready }, mode: "local-only"
+        });
+      } catch {
+        return sendJson(response, 503, { status: "not_ready", checks: { postgres: false }, mode: "local-only" });
+      }
+    }
+    if (url.pathname.startsWith("/api/")) {
+      return sendJson(response, 501, {
+        error: "NOT_IMPLEMENTED",
+        message: "Operational API routes remain disabled until local authentication, authorization and domain transactions are implemented."
+      });
+    }
+    return sendJson(response, 404, { error: "NOT_FOUND" });
+  });
+}
+
+function sendJson(response, status, body) {
+  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  response.end(JSON.stringify(body));
+}
+
+async function main() {
+  const config = loadConfig();
+  const database = createDatabase(config.databaseUrl);
+  await database.migrate();
+  const server = createHttpServer({ database });
+  server.listen(config.port, config.host, () => {
+    console.log("[anchor-lan] listening on " + config.host + ":" + config.port);
+    console.log("[anchor-lan] mode=local-only; Supabase integration is not loaded");
+  });
+  const shutdown = signal => {
+    console.log("[anchor-lan] received " + signal + "; shutting down");
+    server.close(async () => { await database.close(); process.exit(0); });
+    setTimeout(() => process.exit(1), 10000).unref();
+  };
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+}
+
+main().catch(error => {
+  console.error("[anchor-lan] startup failed:", error.message);
+  process.exitCode = 1;
+});
