@@ -12,6 +12,7 @@
  */
 import { offlineStore } from '../offline_store/offlineStore.js';
 import { platformEventBus } from '../events/platformEvents.js';
+import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 
 const money = value => Math.round((Number(value) || 0) * 100) / 100;
 const idempotencyKey = value => String(value || '').trim();
@@ -55,6 +56,60 @@ class InvoiceCorrectionModel {
 
   getById(correctionId, tenantId = null) {
     return this.getAll(tenantId).find(row => row.id === correctionId) || null;
+  }
+
+  /**
+   * Recalculate the complete corrected bill using Anchor's canonical per-line
+   * tax engine. Callers pass the complete original bill lines with corrected
+   * unit prices; fiscal classification is retained from each original line.
+   */
+  previewCorrection({
+    items = [], priceChanges = [], discountRecords = [], tenantId = null,
+    isIntraState = true, includeServiceCharge = true
+  } = {}) {
+    if (!Array.isArray(items) || !items.length) throw new Error('ORIGINAL_INVOICE_ITEMS_REQUIRED');
+    const byItem = new Map((Array.isArray(priceChanges) ? priceChanges : []).map(change => [
+      String(change.itemId || change.itemCode || ''), Number(change.correctedUnitPrice)
+    ]));
+    const correctedItems = items.map(item => {
+      const key = String(item.itemId || item.itemCode || item.item_id || '');
+      if (!byItem.has(key)) return { ...item };
+      const price = Number(byItem.get(key));
+      if (!Number.isFinite(price) || price < 0) throw new Error('INVALID_CORRECTED_UNIT_PRICE');
+      const quantity = Number(item.quantity || item.qty || 1);
+      return { ...item, price, unitPrice: price, lineTotal: money(price * quantity) };
+    });
+    const original = taxConfigurationModel.computeBillTax({
+      items, discountRecords, tenantId, isIntraState, includeServiceCharge
+    });
+    const corrected = taxConfigurationModel.computeBillTax({
+      items: correctedItems, discountRecords, tenantId, isIntraState, includeServiceCharge
+    });
+    const sectionDelta = (key, field) => money(
+      (corrected.fiscalSections.find(section => section.section === key)?.[field] || 0)
+      - (original.fiscalSections.find(section => section.section === key)?.[field] || 0)
+    );
+    const taxAdjustments = ['FOOD', 'BAR'].map(section => {
+      const before = original.fiscalSections.find(row => row.section === section) || {};
+      const after = corrected.fiscalSections.find(row => row.section === section) || {};
+      return {
+        fiscalClass: section,
+        taxableDelta: money((after.taxableAmount || 0) - (before.taxableAmount || 0)),
+        taxDelta: money((after.totalTax || 0) - (before.totalTax || 0)),
+        serviceChargeDelta: money((after.serviceChargeAmount || 0) - (before.serviceChargeAmount || 0)),
+        taxLines: (after.taxLines || []).map(line => ({ ...line }))
+      };
+    }).filter(row => row.taxableDelta || row.taxDelta || row.serviceChargeDelta);
+    return {
+      original, corrected, correctedItems,
+      originalGrandTotal: money(original.grandTotal),
+      correctedGrandTotal: money(corrected.grandTotal),
+      correctionDelta: money(original.grandTotal - corrected.grandTotal),
+      taxableDelta: money(corrected.taxableAmount - original.taxableAmount),
+      taxDelta: money(corrected.totalTax - original.totalTax),
+      serviceChargeDelta: money(corrected.serviceChargeAmount - original.serviceChargeAmount),
+      taxAdjustments
+    };
   }
 
   /**
