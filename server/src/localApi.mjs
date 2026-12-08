@@ -133,8 +133,37 @@ export function createLocalApi(database) {
     if(request.method==="GET"&&url.pathname==="/api/production/queue"){
       const station=String(url.searchParams.get("station")||"").toUpperCase();
       if(!["KITCHEN","BAR"].includes(station))return send(response,400,{error:"INVALID_STATION"});
+      const permitted=actor.role_id==="role-manager"||actor.role_id==="role-admin"||actor.role_id==="role-owner"||
+        (station==="KITCHEN"&&actor.role_id==="role-chef")||
+        (station==="BAR"&&["role-bar","role-bartender"].includes(actor.role_id));
+      if(!permitted)return send(response,403,{error:"FORBIDDEN"});
       const result=await database.query("SELECT id,order_id,station,payload,status,created_at FROM anchor_local_tickets WHERE tenant_id=$1 AND station=$2 AND status IN ('QUEUED','PREPARING') ORDER BY created_at",[actor.tenant_id,station]);
       return send(response,200,{tickets:result.rows});
+    }
+    const ticketStateMatch=url.pathname.match(/^\\/api\\/production\\/tickets\\/([0-9a-f-]{36})\\/state$/i);
+    if(request.method==="POST"&&ticketStateMatch){
+      const body=await readJson(request);
+      const next=String(body.status||"").toUpperCase();
+      if(!["PREPARING","READY"].includes(next))return send(response,400,{error:"INVALID_TICKET_STATE"});
+      const result=await database.transaction(async client=>{
+        const found=await client.query("SELECT id,station,status,payload FROM anchor_local_tickets WHERE id=$1 AND tenant_id=$2 FOR UPDATE",[ticketStateMatch[1],actor.tenant_id]);
+        if(!found.rowCount)throw httpError(404,"TICKET_NOT_FOUND");
+        const ticket=found.rows[0];
+        const permitted=actor.role_id==="role-manager"||actor.role_id==="role-admin"||actor.role_id==="role-owner"||
+          (ticket.station==="KITCHEN"&&actor.role_id==="role-chef")||
+          (ticket.station==="BAR"&&["role-bar","role-bartender"].includes(actor.role_id));
+        if(!permitted)throw httpError(403,"FORBIDDEN");
+        const valid=(ticket.status==="QUEUED"&&next==="PREPARING")||(ticket.status==="PREPARING"&&next==="READY");
+        if(ticket.status!==next&&!valid)throw httpError(409,"INVALID_STATE_TRANSITION");
+        if(ticket.status!==next){
+          const payload={...ticket.payload,status:next,updatedAt:new Date().toISOString(),updatedBy:actor.staff_id};
+          await client.query("UPDATE anchor_local_tickets SET status=$1,payload=$2::jsonb WHERE id=$3",[next,JSON.stringify(payload),ticket.id]);
+          await client.query("INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,'production_ticket',$4,$5::jsonb)",[actor.tenant_id,actor.staff_id,"TICKET_"+next,ticket.id,JSON.stringify({station:ticket.station})]);
+          return {id:ticket.id,station:ticket.station,status:next,payload};
+        }
+        return {id:ticket.id,station:ticket.station,status:ticket.status,payload:ticket.payload};
+      });
+      return send(response,200,{ticket:result});
     }
     return send(response,404,{error:"NOT_FOUND"});
   }
