@@ -325,7 +325,9 @@ class SessionProjectionService {
 
     const calculatedSubtotal = itemizedList.reduce((sum, it) => sum + (parseFloat(it.lineTotal) || 0), 0);
     const ordersSubtotal = orders.reduce((sum, o) => sum + (parseFloat(o.subtotal || o.totalAmount || o.total_amount) || 0), 0);
-    const subtotal = billTax.taxableAmount > 0 ? billTax.taxableAmount : (calculatedSubtotal > 0 ? calculatedSubtotal : ordersSubtotal);
+    const subtotal = itemizedList.length > 0
+      ? (billTax.taxableAmount > 0 ? billTax.taxableAmount : (calculatedSubtotal > 0 ? calculatedSubtotal : ordersSubtotal))
+      : 0;
 
     const cgstPercent = billTax.cgstPercent;
     const sgstPercent = billTax.sgstPercent;
