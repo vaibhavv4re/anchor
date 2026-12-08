@@ -1,51 +1,52 @@
-# Anchor LAN server foundation
+# Anchor LAN local server
 
-This is the isolated local-server foundation for the anchor-lan branch. It is separate from the existing web and Electron release pipelines.
+Isolated local-only server work on `anchor-lan`. It does not import Supabase, cloud auth, cloud Realtime or sync workers. PostgreSQL on the restaurant LAN is the only authority in this phase.
 
-## Current scope
+## Implemented first vertical slice
 
-- Node.js 20+ HTTP process.
-- PostgreSQL connection pool and versioned bootstrap migration.
-- Liveness and database-readiness health endpoints.
-- Loopback-only bind by default; LAN binding requires explicit opt-in.
-- Local-only mode. This package does not import Supabase clients, credentials, auth, Realtime or sync workers.
-- Initial durable tables for audit events, idempotency keys and print jobs.
+- Versioned local PostgreSQL schema for tenant/staff credentials, sessions, dining areas/tables, menu items, table sessions, orders, production tickets and audit events.
+- PIN authentication using salted scrypt hashes; opaque bearer tokens are stored only as SHA-256 hashes and expire after 12 hours.
+- Authenticated local APIs for staff identity, floor data, menu data, seating a table, confirming an order and reading Kitchen/Bar queues.
+- Order creation is transactionally persisted, server-prices items from the local menu, splits Kitchen and Bar tickets, and supports an idempotency key.
+- Server binds to loopback by default. LAN binding is deliberately not enabled until TLS, authorization coverage, firewall rules and acceptance tests are complete.
 
-**This is not yet a usable restaurant POS server.** Operational API routes deliberately return HTTP 501 until server-side authentication, authorization and transactional domain services are implemented. Do not expose this foundation to a restaurant LAN as a production service yet.
+This is a first operational vertical slice, **not full Anchor parity**. Billing/settlement, full KDS/BDS state transitions, admin configuration, inventory, reports, printing agent integration, backup/restore, tablet UI and production deployment packaging are still outstanding. Do not use it for live service.
 
-## Prerequisites
+## Requirements
 
 - Node.js 20+
-- PostgreSQL 15+ running locally
-- Dedicated PostgreSQL database and least-privilege application user
+- PostgreSQL 15+
+- A dedicated local database and least-privilege PostgreSQL application user
 
-## Run
-
-From this directory:
+## Install and run (PowerShell)
 
 ```powershell
-Copy-Item .env.example .env
-# Edit DATABASE_URL in .env; load environment variables in your shell/service manager.
-npm install
-npm test
-npm start
-```
-
-The process reads environment variables directly; it does not load .env automatically. For a quick PowerShell session:
-
-```powershell
+cd server
 $env:DATABASE_URL = "postgresql://anchor_app:YOUR_PASSWORD@127.0.0.1:5432/anchor_local"
 npm install
 npm test
 npm start
 ```
 
-Health endpoints:
-- GET /health/live
-- GET /health/ready
+The server applies versioned local migrations on startup. It does not load `.env` automatically.
 
-Default bind is 127.0.0.1:8787. LAN bind requires HOST=0.0.0.0 and ALLOW_LAN_BIND=true; only do this after authentication, firewall policy and device/network controls are in place.
+## Provisioning
 
-## Security boundary
+Provisioning/seed import is not included yet. The next setup utility must create the first tenant/admin and import the restaurant's dining areas, tables, staff and menu from an explicit local export. Do not manually insert plaintext PINs; use `hashPin` from `src/security.mjs` when provisioning staff.
 
-Never put a PostgreSQL password or privileged database credential in browser code. Never commit a real .env. Do not open the server port to the public internet. Health endpoints contain no secrets. Operational endpoints remain disabled until the next milestone.
+## API implemented
+
+- `POST /api/auth/login` — body `{ "pin": "..." }`
+- `POST /api/auth/logout` — authenticated
+- `GET /api/me` — authenticated
+- `GET /api/floor` — authenticated
+- `GET /api/menu` — authenticated
+- `POST /api/sessions` — authenticated waiter/manager/admin/owner; body `{ "tableId": "..." }`
+- `POST /api/orders` — authenticated waiter/manager/admin/owner; requires `sessionId`, `items: [{ "itemCode": "...", "quantity": 1 }]` and unique `idempotencyKey`
+- `GET /api/production/queue?station=KITCHEN|BAR` — authenticated
+
+Every API request is local; no cloud fallback exists. Price and item identity are resolved from the server-side local menu, not trusted from client-supplied prices.
+
+## Security and deployment boundary
+
+Never put a PostgreSQL password or privileged database credential in browser code. Never commit a real `.env`. Do not open the server port to the public internet. Keep the loopback default. LAN binding must wait for HTTPS, a complete authorization matrix, network/firewall controls and multi-device acceptance tests. Existing production Supabase/Vercel and Electron workflows are untouched.
