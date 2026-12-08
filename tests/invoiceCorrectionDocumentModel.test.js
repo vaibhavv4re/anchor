@@ -94,6 +94,28 @@ test('rejects missing recipient identity and refuses local-only numbering', asyn
   }), /CORRECTION_DOCUMENT_NUMBER_ALLOCATION_FAILED/);
 });
 
+test('service-charge-only delta creates an internal non-taxable adjustment, not a VAT note', async () => {
+  const calls = setupGateway();
+  const docs = await invoiceCorrectionDocumentModel.createDocuments({
+    correction: {
+      id: 'ICN-SC-1', reason: 'Bill-wide service charge allocation correction',
+      lineChanges: [{ itemName: 'Food item', quantity: 1, originalUnitPrice: 220, correctedUnitPrice: 220, fiscalClass: 'BAR' }],
+      taxAdjustments: [{ fiscalClass: 'BAR', taxableDelta: 0, taxDelta: 0, serviceChargeDelta: -1, taxLineAdjustments: [] }]
+    },
+    invoices: [invoices[1]],
+    recipient: { name: 'Walk-in customer', address: 'Mumbai', state: 'Maharashtra', stateCode: '27' },
+    issuedBy: 'Test Cashier', tenantId: 'tenant-test'
+  });
+  assert.equal(docs.length, 1);
+  assert.equal(docs[0].documentType, 'SERVICE_CHARGE_CREDIT_ADJUSTMENT');
+  assert.equal(docs[0].documentTitle, 'SERVICE CHARGE CREDIT ADJUSTMENT');
+  assert.equal(docs[0].priceComponent, 0);
+  assert.equal(docs[0].taxComponent, 0);
+  assert.equal(docs[0].serviceChargeComponent, 1);
+  assert.match(docs[0].legalBasis, /not a GST or Maharashtra VAT/);
+  assert.equal(calls[0].args.p_document_series, 'SCAN');
+});
+
 test('correction print HTML escapes source text and includes original invoice reference', () => {
   const html = invoiceCorrectionDocumentModel.buildPrintHtml({
     documentTitle: 'GST CREDIT NOTE',
