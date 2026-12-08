@@ -872,7 +872,11 @@ export class CashierWorkspaceView {
       alert('This bill was settled using multiple payment methods. The correction workflow currently supports one replacement tender only. No correction was recorded; use manual reconciliation for this split-tender bill.');
       return;
     }
-    const defaultCorrectionPaymentMethod = originalPaymentMethods[0] || 'CASH';
+    if (!originalPaymentMethods.length) {
+      alert('The original payment method is unavailable. No correction was recorded; use manual reconciliation so the tender is not guessed.');
+      return;
+    }
+    const defaultCorrectionPaymentMethod = originalPaymentMethods[0];
     const originalPaidTotal = originalPayments.reduce((sum, row) => sum + Number(row.amount || 0), 0);
     const invoiceTotal = Number(invoices[0].combinedGrandTotal)
       || invoices.reduce((sum, invoice) => sum + Number(invoice.grandTotal || 0), 0);
