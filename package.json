@@ -27,6 +27,6 @@
     "test:recalled-bill-editing": "node --experimental-default-type=module --test tests/recalledBillWaiterEditing.test.js",
     "test:cashier-empty-session": "node --experimental-default-type=module --test tests/cashierEmergencyAndEmptySession.test.js",
     "test:waiter-item-transfer": "node --experimental-default-type=module --test tests/waiterItemTransfer.test.js",
-    "test:invoice-correction": "node --experimental-default-type=module --test tests/invoiceCorrectionModel.test.js"
+    "test:invoice-correction": "node --experimental-default-type=module --test tests/invoiceCorrectionModel.test.js tests/invoiceCorrectionDocumentModel.test.js"
   }
 }
