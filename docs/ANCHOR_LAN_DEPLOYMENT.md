@@ -12,7 +12,7 @@
 - Serve the LAN PWA and authenticated API over trusted HTTPS.
 - Keep the local database durable and backed up.
 - Make all authorised devices use the same local server.
-- Operate without internet; cloud sync resumes when connectivity returns.
+- Operate without internet and without any cloud service. Supabase sync is deferred until the final deployment phase.
 - Support independent versioning, upgrade and rollback.
 
 ## 2. Proposed components on the server PC
@@ -21,7 +21,7 @@
 2. PostgreSQL local database.
 3. LAN HTTP API and WebSocket service.
 4. Central print orchestrator and durable print queue.
-5. Supabase replication worker (optional connectivity; not required for local transactions).
+5. No cloud worker in the MVP. Supabase synchronisation is excluded until the final deployment phase.
 6. Health/diagnostic endpoint and structured logs.
 7. Backup scheduler and restore tooling.
 8. HTTPS certificate and local name resolution configuration.
@@ -63,9 +63,9 @@ The new print service must not depend on the Anchor Electron application being o
 |---|---|---|
 | Existing web production | Current Vercel app | Existing production Supabase |
 | LAN local development | Local LAN server/PWA | Local PostgreSQL |
-| LAN integration testing | LAN build | Dedicated Supabase staging project |
-| Restaurant pilot | Installed LAN server | Isolated pilot data initially |
-| LAN production | Installed LAN server | Local operational DB + controlled production Supabase replication |
+| LAN integration testing | LAN build | Local PostgreSQL only |
+| Restaurant pilot | Installed LAN server | Local PostgreSQL only; no Supabase connection |
+| LAN production (initial) | Installed LAN server | Local PostgreSQL only |\n| Final cloud integration phase | LAN server + sync worker | Local PostgreSQL + controlled Supabase replication |
 
 No production Supabase credentials or service-role key belong in a PWA bundle or Windows client configuration.
 
@@ -89,7 +89,7 @@ Database migrations should be forward-compatible where practical. Do not automat
 - Encrypted off-device/cloud backup when internet is available.
 - Retention policy and disk-space monitoring.
 - Restore procedure tested before pilot.
-- Durable print queue and cloud replication outbox survive service restarts.
+- Durable print queue and all local operational data survive service restarts. No cloud outbox is required in the MVP.
 - On startup, run migrations safely, recover queues, verify DB and printer endpoints, then mark server healthy.
 - Clients reconnect with backoff and resnapshot state after missed events.
 
@@ -111,7 +111,7 @@ Database migrations should be forward-compatible where practical. Do not automat
 - KOT/BOT routing and silent printing verified on actual TVS printers.
 - Print jobs survive service restart and duplicate retry tests.
 - Billing, fiscal calculations, payment records and reports pass parity tests.
-- Cloud sync resumes after outage without duplicate orders, bills or tickets.
+- All workflows continue with internet disconnected; no cloud sync is present in the MVP.\n- Local backup/restore and restart recovery are demonstrated.\n- Supabase replication is tested separately in the final deployment phase.
 - Backup restore demonstrated.
 - Server reboot and network interruption recovery demonstrated.
 - CPU, RAM, disk and response-time measured under representative load.
