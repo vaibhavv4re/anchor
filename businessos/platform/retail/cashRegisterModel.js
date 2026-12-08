@@ -410,7 +410,7 @@ class CashRegisterModel {
       totalRefunds: r2(totalRefunds), cashRefunds: r2(cashRefunds), digitalRefunds: r2(digitalRefunds),
       totalCorrectionAdjustments: r2(totalCorrectionAdjustments), cashCorrectionAdjustments: r2(cashCorrectionAdjustments), digitalCorrectionAdjustments: r2(digitalCorrectionAdjustments),
       cashIn: r2(cashIn), cashOut: r2(cashOut),
-      netCollections: r2(totalSales - totalRefunds),
+      netCollections: r2(totalSales - totalRefunds + totalCorrectionAdjustments),
       expectedCash
     };
   }
