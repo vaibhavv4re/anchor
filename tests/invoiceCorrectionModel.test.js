@@ -172,3 +172,25 @@ test('cash register signed correction adjustment reconciles drawer to actual col
   assert.equal(summary.totalCorrectionAdjustments, -21);
   assert.equal(summary.netCollections, 210);
 });
+
+
+test('correction ledger preserves signed tax-line deltas for the issued adjustment document', () => {
+  offlineStore.setCollection('invoice_corrections', []);
+  const correction = invoiceCorrectionModel.submit(validInput({
+    sessionId: 'session-tax-line-retention',
+    operationId: 'tax-line-retention',
+    taxAdjustments: [{
+      fiscalClass: 'BAR',
+      taxableDelta: -50,
+      taxDelta: -5,
+      serviceChargeDelta: -2.5,
+      taxLines: [{ type: 'LIQUOR_VAT', rate: 10, amount: 45 }],
+      originalTaxLines: [{ type: 'LIQUOR_VAT', rate: 10, amount: 50 }],
+      taxLineAdjustments: [{ type: 'LIQUOR_VAT', rate: 10, amountDelta: -5 }]
+    }]
+  }));
+  assert.deepEqual(correction.taxAdjustments[0].taxLineAdjustments, [
+    { type: 'LIQUOR_VAT', rate: 10, amountDelta: -5 }
+  ]);
+  assert.equal(correction.taxAdjustments[0].originalTaxLines[0].amount, 50);
+});
