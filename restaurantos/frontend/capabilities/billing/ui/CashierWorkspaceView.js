@@ -1044,7 +1044,7 @@ export class CashierWorkspaceView {
         await invoiceCorrectionModel.syncToCloudAndConfirm(correction);
         const settlementAmount = Number(correction.actualPaidAmount || 0);
         const settlementMethod = correction.paymentMethod || method;
-        paymentModel.recordCorrectionSettlement({
+        await paymentModel.recordCorrectionSettlementAndSync({
           correctionId: correction.id, sessionId,
           invoiceNumber: invoices.map(inv => inv.invoiceNumber).join(','),
           originalPayments, actualEntries: settlementAmount > 0 ? [{ paymentMethod: settlementMethod, amount: settlementAmount }] : [],
