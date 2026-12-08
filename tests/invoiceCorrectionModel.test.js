@@ -4,6 +4,7 @@ import { offlineStore } from '../businessos/platform/offline_store/offlineStore.
 import { invoiceCorrectionModel } from '../businessos/platform/billing/invoiceCorrectionModel.js';
 import { paymentModel } from '../businessos/platform/billing/paymentModel.js';
 import { taxConfigurationModel } from '../businessos/platform/accounting/taxConfigurationModel.js';
+import { cashRegisterModel } from '../businessos/platform/retail/cashRegisterModel.js';
 
 const validInput = overrides => ({
   sessionId: 'session-correction-1',
@@ -137,4 +138,31 @@ test('correction preview reuses invoice-time tax snapshot and keeps GST / VAT fi
   assert.equal(preview.taxAdjustments.find(row => row.fiscalClass === 'FOOD').taxDelta, -1);
   assert.equal(preview.taxAdjustments.some(row => row.fiscalClass === 'BAR'), false);
   assert.equal(preview.corrected.fiscalSections.find(row => row.section === 'BAR').vatAmount, 10);
+});
+
+
+test('cash register signed correction adjustment reconciles drawer to actual collection without a refund', () => {
+  offlineStore.setCollection('cash_registers', []);
+  offlineStore.setCollection('register_transactions', []);
+  const tenantId = 'tenant-cash-correction-test';
+  const register = cashRegisterModel.openRegister({
+    tenantId, businessUnit: 'RESTAURANT', registerId: 'TEST-CASHIER-01',
+    openingBalance: 0, operatorName: 'Test Cashier'
+  });
+  cashRegisterModel.registerSale({
+    tenantId, businessUnit: 'RESTAURANT', registerId: 'TEST-CASHIER-01',
+    amount: 231, paymentMethod: 'CASH', referenceId: 'INV-TEST',
+    correlationId: 'sale-before-correction', performedBy: 'Test Cashier'
+  });
+  cashRegisterModel.registerCorrectionAdjustment({
+    tenantId, businessUnit: 'RESTAURANT', registerId: 'TEST-CASHIER-01',
+    amount: -21, paymentMethod: 'CASH', correctionId: 'ICN-TILL-TEST',
+    correlationId: 'ICN-TILL-TEST-CASH', performedBy: 'Test Cashier',
+    reason: 'Incorrect item price'
+  });
+  const summary = cashRegisterModel.computeShiftSummary(register, tenantId, 'TEST-CASHIER-01');
+  assert.equal(summary.expectedCash, 210);
+  assert.equal(summary.totalRefunds, 0);
+  assert.equal(summary.totalCorrectionAdjustments, -21);
+  assert.equal(summary.netCollections, 210);
 });
