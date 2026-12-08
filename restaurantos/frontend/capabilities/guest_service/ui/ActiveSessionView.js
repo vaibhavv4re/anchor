@@ -8,6 +8,7 @@ import { sessionModel } from '../../../../../businessos/platform/session/session
 import { sessionProjectionService } from '../../../../../businessos/platform/session/sessionProjectionService.js';
 import { sessionAuditModel } from '../../../../../businessos/platform/session/sessionAuditModel.js';
 import { productionRoutingEngine } from '../../../../../businessos/platform/ordering/productionRoutingEngine.js';
+import { itemTransferService } from '../../../../../businessos/platform/ordering/itemTransferService.js';
 import { sessionStateMachine, SessionMilestones } from '../../../../../businessos/platform/session/sessionStateMachine.js';
 import { tableStateMachine, PhysicalTableStates } from '../../../../../businessos/platform/table_state/tableStateMachine.js';
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
@@ -170,6 +171,11 @@ export class ActiveSessionView {
                       🍽️ Mark Served
                     </button>
                   ` : ''}
+                  ${isQueued && !openRequest && item.ticketId && item.orderId ? `
+                    <button class="btn-waiter-transfer-item" title="Move this queued item to another active table" data-ticket-id="${item.ticketId}" data-line-id="${item.lineItemId}" data-order-id="${item.orderId}" data-item-name="${item.name}" data-qty="${item.quantity || 1}" style="min-height:36px; padding:3px 9px; font-size:0.75rem; font-weight:800; background:rgba(59,130,246,0.12); color:#60a5fa; border:1px solid #3b82f6; border-radius:4px; cursor:pointer;">
+                      ⇄ Move
+                    </button>
+                  ` : ''}
                   ${!isServed && !openRequest ? `
                     <button class="btn-waiter-cancel-item" title="Request cancellation" data-ticket-id="${item.ticketId || ''}" data-line-id="${item.lineItemId || item.itemId || idx}" data-order-id="${item.orderId || ''}" data-item-name="${item.name}" data-qty="${item.quantity || 1}" data-station="${item.stationName === 'BAR' ? 'BAR' : 'KITCHEN'}" style="min-width:44px; min-height:44px; padding:3px 8px; font-size:0.9rem; font-weight:800; background:rgba(239, 68, 68, 0.12); color:#ef4444; border:1px solid #ef4444; border-radius:4px; cursor:pointer;">
                       🚫
@@ -269,6 +275,71 @@ export class ActiveSessionView {
             }
             this.updateContent();
           }
+        });
+      });
+    });
+
+    // A queued line can be reassigned to another active table without moving
+    // the rest of either table's session.
+    this.container.querySelectorAll('.btn-waiter-transfer-item').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const auth = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
+        const tenantId = auth.tenantId || 'tenant_h0qc7wf';
+        const destinations = sessionModel.getActiveSessions(tenantId)
+          .filter(s => (s.id || s.sessionId) !== this.sessionId)
+          .filter(s => !['BILL_GENERATED', 'PAYMENT_RECEIVED', 'CLOSED'].includes(String(s.status || '').toUpperCase())
+            && !['GENERATED', 'PAID'].includes(String(s.billStatus || '').toUpperCase()));
+        if (!destinations.length) {
+          toastNotificationManager.showToast({ type: 'info', title: 'No destination tables', message: 'There are no other active tables that can receive this item.' });
+          return;
+        }
+
+        const overlay = document.createElement('div');
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center;padding:16px;';
+        const dialog = document.createElement('div');
+        dialog.style.cssText = 'width:min(440px,100%);background:var(--bg-surface-1,#fff);color:var(--text-primary,#111);border:1px solid var(--border-subtle,#ddd);border-radius:12px;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.3);';
+        dialog.innerHTML = `
+          <h3 style="margin:0 0 6px;font-size:1.1rem;">Move ${btn.dataset.qty}x ${btn.dataset.itemName}</h3>
+          <p style="margin:0 0 14px;color:var(--text-muted);font-size:.85rem;">This item is still queued. It will be removed from this table's bill and re-issued to the destination table.</p>
+          <label style="display:block;font-size:.8rem;font-weight:700;margin-bottom:6px;">Destination table</label>
+          <select id="transfer-destination" style="width:100%;padding:10px;border:1px solid var(--border-subtle);border-radius:6px;background:var(--bg-surface-2);color:inherit;">
+            ${destinations.map(s => `<option value="${s.id || s.sessionId}">${s.tableCode || s.table_code || ('Table ' + (s.tableNumber || s.table_number))}</option>`).join('')}
+          </select>
+          <label style="display:block;font-size:.8rem;font-weight:700;margin:12px 0 6px;">Reason (optional)</label>
+          <input id="transfer-reason" type="text" maxlength="160" placeholder="Wrong table selected" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--border-subtle);border-radius:6px;background:var(--bg-surface-2);color:inherit;">
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
+            <button type="button" id="transfer-cancel" class="btn-secondary">Keep on this table</button>
+            <button type="button" id="transfer-confirm" class="btn-primary">Confirm move</button>
+          </div>
+        `;
+        overlay.appendChild(dialog);
+        document.body.appendChild(overlay);
+        const close = () => overlay.remove();
+        dialog.querySelector('#transfer-cancel').addEventListener('click', close);
+        overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
+        dialog.querySelector('#transfer-confirm').addEventListener('click', async () => {
+          const destinationSessionId = dialog.querySelector('#transfer-destination').value;
+          const reason = dialog.querySelector('#transfer-reason').value;
+          const confirmButton = dialog.querySelector('#transfer-confirm');
+          confirmButton.disabled = true;
+          confirmButton.textContent = 'Moving…';
+          const result = await itemTransferService.transferQueuedItem({
+            sourceSessionId: this.sessionId,
+            orderId: btn.dataset.orderId,
+            lineItemId: btn.dataset.lineId,
+            ticketId: btn.dataset.ticketId,
+            destinationSessionId,
+            reason,
+            tenantId
+          });
+          close();
+          if (!result || !result.success) {
+            toastNotificationManager.showToast({ type: 'info', title: 'Item not moved', message: String(result?.error || 'TRANSFER_FAILED').replace(/_/g, ' ') });
+          } else {
+            toastNotificationManager.showToast({ type: 'order', title: 'Item moved', message: `${btn.dataset.itemName} moved to ${result.destinationOrder.tableCode || 'the destination table'}.` });
+          }
+          this.updateContent();
         });
       });
     });
