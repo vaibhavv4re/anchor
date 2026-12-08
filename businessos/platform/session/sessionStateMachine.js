@@ -7,6 +7,7 @@ import { sessionModel } from './sessionModel.js';
 import { platformEventBus } from '../events/platformEvents.js';
 import { tableStateMachine, PhysicalTableStates } from '../table_state/tableStateMachine.js';
 import { billRevisionModel } from '../billing/billRevisionModel.js';
+import { orderModel } from '../ordering/orderModel.js';
 import { offlineStore } from '../offline_store/offlineStore.js';
 
 export const SessionMilestones = Object.freeze({
