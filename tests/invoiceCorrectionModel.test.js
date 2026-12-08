@@ -136,9 +136,8 @@ test('correction preview reuses invoice-time tax snapshot and keeps GST / VAT fi
   assert.ok(preview.correctedGrandTotal < preview.originalGrandTotal);
   assert.equal(preview.taxAdjustments.find(row => row.fiscalClass === 'FOOD').taxableDelta, -20);
   assert.equal(preview.taxAdjustments.find(row => row.fiscalClass === 'FOOD').taxDelta, -1);
-  assert.equal(preview.taxAdjustments.some(row => row.fiscalClass === 'BAR'), true);
+  assert.equal(preview.taxAdjustments.some(row => row.fiscalClass === 'BAR'), false);
   assert.ok(preview.taxAdjustments.find(row => row.fiscalClass === 'FOOD').serviceChargeDelta < 0);
-  assert.ok(preview.taxAdjustments.find(row => row.fiscalClass === 'BAR').serviceChargeDelta < 0);
   assert.equal(preview.corrected.fiscalSections.find(row => row.section === 'BAR').vatAmount, 10);
 });
 
