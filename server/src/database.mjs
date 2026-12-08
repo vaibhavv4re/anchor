@@ -1,4 +1,5 @@
 import pg from "pg";
+import { readFile } from "node:fs/promises";
 const { Pool } = pg;
 
 export function createDatabase(databaseUrl) {
@@ -8,8 +9,20 @@ export function createDatabase(databaseUrl) {
     application_name: "anchor-lan-server"
   });
   pool.on("error", error => console.error("[anchor-lan] idle PostgreSQL client error:", error.message));
-
   return {
+    query: (sql, values) => pool.query(sql, values),
+    async transaction(work) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const result = await work(client);
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally { client.release(); }
+    },
     async ping() {
       const result = await pool.query("SELECT 1 AS ok");
       return result.rows[0]?.ok === 1;
@@ -20,12 +33,11 @@ export function createDatabase(databaseUrl) {
         await client.query("BEGIN");
         await client.query(`
           CREATE TABLE IF NOT EXISTS anchor_schema_migrations (
-            version TEXT PRIMARY KEY,
-            applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
           )
         `);
-        const applied = await client.query("SELECT version FROM anchor_schema_migrations WHERE version = $1", ["001_local_platform"]);
-        if (applied.rowCount === 0) {
+        const core = await client.query("SELECT 1 FROM anchor_schema_migrations WHERE version=$1", ["001_local_platform"]);
+        if (!core.rowCount) {
           await client.query(`
             CREATE TABLE IF NOT EXISTS anchor_audit_events (
               id BIGSERIAL PRIMARY KEY, tenant_id TEXT NOT NULL, actor_id TEXT,
@@ -50,6 +62,12 @@ export function createDatabase(databaseUrl) {
             CREATE INDEX IF NOT EXISTS idx_anchor_print_jobs_queue ON anchor_print_jobs (status, created_at);
           `);
           await client.query("INSERT INTO anchor_schema_migrations (version) VALUES ($1)", ["001_local_platform"]);
+        }
+        const restaurant = await client.query("SELECT 1 FROM anchor_schema_migrations WHERE version=$1", ["002_local_restaurant"]);
+        if (!restaurant.rowCount) {
+          const sql = await readFile(new URL("./migrations/002_local_restaurant.sql", import.meta.url), "utf8");
+          await client.query(sql);
+          await client.query("INSERT INTO anchor_schema_migrations (version) VALUES ($1)", ["002_local_restaurant"]);
         }
         await client.query("COMMIT");
       } catch (error) {
