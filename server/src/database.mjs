@@ -16,6 +16,12 @@ export function createDatabase(databaseUrl) {
       try {
         await client.query("BEGIN");
         const result = await work(client);
+        const idempotency = await client.query("SELECT 1 FROM anchor_schema_migrations WHERE version=$1", ["003_order_idempotency"]);
+        if (!idempotency.rowCount) {
+          const sql = await readFile(new URL("./migrations/003_order_idempotency.sql", import.meta.url), "utf8");
+          await client.query(sql);
+          await client.query("INSERT INTO anchor_schema_migrations (version) VALUES ($1)", ["003_order_idempotency"]);
+        }
         await client.query("COMMIT");
         return result;
       } catch (error) {
