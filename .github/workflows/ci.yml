@@ -41,7 +41,7 @@ jobs:
 
       - name: Anchor LAN server source syntax
         run: |
-          for file in server/src/*.mjs; do node --check "$file"; done
+          for file in server/src/*.mjs server/public/app.js; do node --check "$file"; done
 
       - name: Anchor LAN server tests
         run: node --test server/test/*.test.mjs
