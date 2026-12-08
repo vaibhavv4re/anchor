@@ -960,6 +960,13 @@ export class CashierWorkspaceView {
           originalPayments, actualEntries: actual > 0 ? [{ paymentMethod: method, amount: actual }] : [],
           receivedBy: actorId, receivedByName: actorName, tenantId, reason
         });
+        sessionModel.updateSession(sessionId, {
+          correctedBillTotal: preview.correctedGrandTotal,
+          amountCollected: actual,
+          correctionId: correction.id,
+          billStatus: correction.settlementStatus === 'BALANCE_DUE' ? 'PARTIAL' : 'PAID',
+          paymentStatus: correction.settlementStatus
+        });
         sessionAuditModel.logEvent({
           sessionId, eventType: 'POST_ISSUANCE_INVOICE_CORRECTED',
           actorId, actorName, actorRole: 'CASHIER',
