@@ -194,3 +194,28 @@ test('correction ledger preserves signed tax-line deltas for the issued adjustme
   ]);
   assert.equal(correction.taxAdjustments[0].originalTaxLines[0].amount, 50);
 });
+
+
+test('correction settlement refuses to append payment reversals when the till is closed', () => {
+  offlineStore.setCollection('payments', [{
+    id: 'PAY-CLOSED-REGISTER-1', paymentId: 'PAY-CLOSED-REGISTER-1',
+    tenantId: 'tenant-closed-register', tenant_id: 'tenant-closed-register',
+    sessionId: 'session-closed-register', session_id: 'session-closed-register',
+    invoiceNumber: 'INV/26-27/3001', amount: 231, paymentMethod: 'CASH',
+    status: 'SETTLED', receivedBy: 'cashier-1', receivedByName: 'Test Cashier'
+  }]);
+  offlineStore.setCollection('cash_registers', []);
+  offlineStore.setCollection('register_transactions', []);
+  assert.throws(() => paymentModel.recordCorrectionSettlement({
+    correctionId: 'ICN-CLOSED-REGISTER',
+    sessionId: 'session-closed-register',
+    invoiceNumber: 'INV/26-27/3001',
+    originalPayments: paymentModel.getPaymentsForSession('session-closed-register', 'tenant-closed-register'),
+    actualEntries: [{ paymentMethod: 'CASH', amount: 210 }],
+    receivedBy: 'cashier-1',
+    receivedByName: 'Test Cashier',
+    tenantId: 'tenant-closed-register',
+    reason: 'Incorrect item price'
+  }), /CORRECTION_REGISTER_NOT_OPEN/);
+  assert.equal(offlineStore.getCollection('payments').length, 1);
+});
