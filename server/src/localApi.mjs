@@ -32,7 +32,7 @@ export function createLocalApi(database) {
       if (!prior || now >= prior.resetAt) loginAttempts.set(ip,{count:0,resetAt:now+LOGIN_WINDOW_MS});
       const body = await readJson(request);
       const pin = String(body.pin || "");
-      if (!/^\\d{4,8}$/.test(pin)) return send(response, 400, {error:"INVALID_PIN_FORMAT"});
+      if (!/^\d{4,8}$/.test(pin)) return send(response, 400, {error:"INVALID_PIN_FORMAT"});
       const result = await database.query(
         "SELECT id,tenant_id,name,role_id,workspace,pin_hash FROM anchor_local_staff WHERE status='ACTIVE'");
       const matches=[];
