@@ -55,3 +55,6 @@ CREATE TABLE IF NOT EXISTS anchor_local_tickets (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_anchor_local_ticket_queue ON anchor_local_tickets(tenant_id,station,status,created_at);
+
+-- Request fingerprint prevents reusing an idempotency key for a different order.
+ALTER TABLE anchor_local_orders ADD COLUMN IF NOT EXISTS request_hash TEXT;
