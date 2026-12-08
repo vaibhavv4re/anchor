@@ -868,6 +868,13 @@ export class CashierWorkspaceView {
     const originalPaymentMethods = Array.from(new Set(originalPayments.map(row =>
       String(row.paymentMethod || row.payment_method || '').toUpperCase()
     ).filter(Boolean)));
+    const hasUnknownOriginalTender = originalPayments.some(row =>
+      !['CASH', 'UPI', 'CARD'].includes(String(row.paymentMethod || row.payment_method || '').toUpperCase())
+    );
+    if (hasUnknownOriginalTender) {
+      alert('At least one original payment has an unknown or unsupported tender type. No correction was recorded; use manual reconciliation.');
+      return;
+    }
     if (originalPaymentMethods.length > 1) {
       alert('This bill was settled using multiple payment methods. The correction workflow currently supports one replacement tender only. No correction was recorded; use manual reconciliation for this split-tender bill.');
       return;
