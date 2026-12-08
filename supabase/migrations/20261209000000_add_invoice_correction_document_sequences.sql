@@ -70,7 +70,19 @@ CREATE POLICY tenant_isolation_invoice_correction_document_sequences
 
 REVOKE ALL ON public.invoice_correction_document_sequences FROM anon, authenticated;
 
-CREATE OR REPLACE FUNCTION public.allocate_invoice_correction_document_number(
+-- Keep the privileged allocator outside the exposed Data API schema.
+CREATE SCHEMA IF NOT EXISTS private;
+
+CREATE OR REPLACE FUNCTION public.jwt_tenant_id()
+RETURNS text
+LANGUAGE sql
+STABLE
+SET search_path = ''
+AS $$
+  SELECT coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::json ->> 'tenant_id';
+$$;
+
+CREATE OR REPLACE FUNCTION private.allocate_invoice_correction_document_number(
   p_tenant_id text,
   p_document_series text,
   p_financial_year text
@@ -82,7 +94,8 @@ AS $$
 DECLARE
   v_sequence bigint;
 BEGIN
-  IF p_tenant_id IS NULL OR p_document_series NOT IN ('GSCN', 'GSDN', 'MVCN', 'MVDN', 'SCAN', 'SCDN')
+  IF p_tenant_id IS NULL
+     OR p_document_series NOT IN ('GSCN', 'GSDN', 'MVCN', 'MVDN', 'SCAN', 'SCDN')
      OR p_financial_year !~ '^20[0-9]{2}-[0-9]{2}$' THEN
     RAISE EXCEPTION 'INVALID_CORRECTION_DOCUMENT_SEQUENCE_REQUEST';
   END IF;
@@ -104,5 +117,22 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.allocate_invoice_correction_document_number(text, text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION private.allocate_invoice_correction_document_number(text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT USAGE ON SCHEMA private TO authenticated;
+GRANT EXECUTE ON FUNCTION private.allocate_invoice_correction_document_number(text, text, text) TO authenticated;
+
+-- Public wrapper is SECURITY INVOKER and only exposes the narrow allocation action.
+CREATE OR REPLACE FUNCTION public.allocate_invoice_correction_document_number(
+  p_tenant_id text,
+  p_document_series text,
+  p_financial_year text
+) RETURNS text
+LANGUAGE sql
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+  SELECT private.allocate_invoice_correction_document_number($1, $2, $3);
+$$;
+
+REVOKE ALL ON FUNCTION public.allocate_invoice_correction_document_number(text, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.allocate_invoice_correction_document_number(text, text, text) TO authenticated;
