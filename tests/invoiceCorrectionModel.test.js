@@ -257,3 +257,55 @@ test('DataGateway createWithStatus distinguishes acknowledged writes from queued
     (row.entityName || row.entity_name) === 'invoice_corrections'
   ), true);
 });
+
+
+test('correction settlement retries through cloud acknowledgement for payments and till rows', async () => {
+  const originalWindow = globalThis.window;
+  const calls = [];
+  const tenantId = 'tenant-correction-cloud-sync';
+  offlineStore.setCollection('payments', [{
+    id: 'PAY-CLOUD-ORIGINAL', paymentId: 'PAY-CLOUD-ORIGINAL',
+    tenantId, tenant_id: tenantId,
+    sessionId: 'session-correction-cloud-sync', session_id: 'session-correction-cloud-sync',
+    invoiceNumber: 'INV/26-27/4001', amount: 231, paymentMethod: 'CASH',
+    status: 'SETTLED', receivedBy: 'cashier-1', receivedByName: 'Test Cashier'
+  }]);
+  offlineStore.setCollection('cash_registers', []);
+  offlineStore.setCollection('register_transactions', []);
+  cashRegisterModel.openRegister({
+    tenantId, businessUnit: 'RESTAURANT', registerId: 'CASHIER-01',
+    openingBalance: 100, operatorName: 'Test Cashier'
+  });
+  globalThis.window = {
+    __APP__: {
+      platform: {
+        dataGateway: {
+          isOnline: true,
+          createWithStatus: async (collection, record) => {
+            calls.push({ collection, record });
+            return { status: 'synced', record };
+          }
+        }
+      }
+    }
+  };
+  try {
+    const rows = await paymentModel.recordCorrectionSettlementAndSync({
+      correctionId: 'ICN-CLOUD-SYNC',
+      sessionId: 'session-correction-cloud-sync',
+      invoiceNumber: 'INV/26-27/4001',
+      originalPayments: paymentModel.getPaymentsForSession('session-correction-cloud-sync', tenantId),
+      actualEntries: [{ paymentMethod: 'CASH', amount: 210 }],
+      receivedBy: 'cashier-1',
+      receivedByName: 'Test Cashier',
+      tenantId,
+      reason: 'Incorrect item price'
+    });
+    assert.equal(rows.length, 2);
+    assert.equal(calls.filter(call => call.collection === 'payments').length, 2);
+    assert.equal(calls.filter(call => call.collection === 'register_transactions').length, 1);
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  }
+});
