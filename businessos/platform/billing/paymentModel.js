@@ -236,6 +236,93 @@ class PaymentModel {
   }
 
   /**
+   * Append a reversal of the previously recorded tenders and a replacement
+   * collection for a post-issuance correction. Original payment rows are never
+   * edited/deleted. Negative REVERSAL rows and positive CORRECTED_COLLECTION
+   * rows make the session's net collected amount equal the cash actually taken.
+   *
+   * This operation is idempotent by correctionId and deliberately does not call
+   * markRevisionPaid(): invoice correction owns the settlement reconciliation.
+   */
+  recordCorrectionSettlement({
+    correctionId, sessionId, invoiceNumber = null, originalPayments = [],
+    actualEntries = [], receivedBy, receivedByName, tenantId = null, reason = ''
+  } = {}) {
+    const targetTenantId = this._getTenantId(tenantId);
+    if (!correctionId || !sessionId || !receivedBy || !receivedByName) {
+      throw new Error('CORRECTION_SETTLEMENT_CONTEXT_REQUIRED');
+    }
+    const existing = this.getAllPayments(targetTenantId)
+      .filter(row => row.correctionId === correctionId);
+    if (existing.length) return existing;
+    const allowed = ['CASH', 'UPI', 'CARD'];
+    const actual = (Array.isArray(actualEntries) ? actualEntries : []).map(entry => ({
+      paymentMethod: String(entry.paymentMethod || '').toUpperCase(),
+      amount: Math.round((Number(entry.amount) || 0) * 100) / 100,
+      referenceNo: String(entry.referenceNo || '')
+    }));
+    if (actual.some(entry => !allowed.includes(entry.paymentMethod) || entry.amount <= 0)) {
+      throw new Error('INVALID_CORRECTED_COLLECTION');
+    }
+    const originals = (Array.isArray(originalPayments) ? originalPayments : [])
+      .filter(row => row && (row.status === 'SETTLED' || !row.status)
+        && !row.correctionId && Number(row.amount) > 0);
+    if (!originals.length) throw new Error('ORIGINAL_SETTLED_PAYMENTS_NOT_FOUND');
+    const now = new Date().toISOString();
+    const makeRow = (source, entryType, amount, method, referenceNo, index) => {
+      const id = 'PAY-CORR-' + String(correctionId).replace(/[^a-zA-Z0-9]/g, '').slice(-18) + '-' + index;
+      return {
+        id, paymentId: id, tenantId: targetTenantId, tenant_id: targetTenantId,
+        sessionId, session_id: sessionId, invoiceNumber, invoice_number: invoiceNumber,
+        amount: Math.round(amount * 100) / 100,
+        paymentMethod: method, payment_method: method,
+        referenceNo: referenceNo || '', reference_no: referenceNo || '',
+        status: 'SETTLED', entryType, entry_type: entryType,
+        correctionId, correction_id: correctionId,
+        reversesPaymentId: source && (source.id || source.paymentId) || null,
+        reverses_payment_id: source && (source.id || source.paymentId) || null,
+        reason: String(reason || 'Post-issuance invoice correction'),
+        receivedBy, receivedByName, receivedAt: now, createdAt: now,
+        correlationId: id, settlementId: correctionId
+      };
+    };
+    const rows = [];
+    let index = 1;
+    originals.forEach(source => rows.push(makeRow(source, 'CORRECTION_REVERSAL', -Math.abs(Number(source.amount)), String(source.paymentMethod || source.payment_method || 'CASH').toUpperCase(), source.referenceNo || source.reference_no, index++)));
+    actual.forEach(entry => rows.push(makeRow(null, 'CORRECTED_COLLECTION', entry.amount, entry.paymentMethod, entry.referenceNo, index++)));
+
+    const all = offlineStore.getCollection('payments') || [];
+    const next = all.concat(rows);
+    offlineStore.setCollection('payments', next);
+    const dg = this._getDataGateway();
+    if (dg && typeof dg.create === 'function') {
+      rows.forEach(row => Promise.resolve(dg.create('payments', row)).catch(error =>
+        console.warn('[paymentModel] Correction ledger sync queued/failed:', error && error.message)));
+    }
+
+    // Till receives only the signed net delta per tender. It is not booked as
+    // a physical refund because the correction changes the recorded sale value.
+    const netByMethod = new Map();
+    rows.forEach(row => {
+      const method = row.paymentMethod;
+      netByMethod.set(method, Math.round(((netByMethod.get(method) || 0) + Number(row.amount)) * 100) / 100);
+    });
+    netByMethod.forEach((amount, method) => {
+      if (!amount) return;
+      cashRegisterModel.registerCorrectionAdjustment({
+        tenantId: targetTenantId, businessUnit: 'RESTAURANT', registerId: 'CASHIER-01',
+        amount, paymentMethod: method, correctionId,
+        correlationId: correctionId + '-TILL-' + method,
+        performedBy: receivedByName, reason
+      });
+    });
+    platformEventBus.publish('payment:correction_recorded', {
+      correctionId, sessionId, invoiceNumber, entries: rows, timestamp: now
+    });
+    return rows;
+  }
+
+  /**
    * Stage 1C cloud persistence for a payment. Mirrors invoiceModel: RPC when
    * server writes are enabled + online, else fall back to the prior dg.create
    * flow (payments row + SYNCED journal). Fire-and-forget to keep recordPayment

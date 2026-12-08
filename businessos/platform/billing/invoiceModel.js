@@ -288,7 +288,8 @@ class InvoiceModel {
       billNumber: rev.billNumber, revisionId: rev.id, revisionNumber: rev.revisionNumber,
       tableNumber: rev.tableNumber, tableCode: rev.tableCode,
       cashierId, cashierName, waiterId: rev.waiterId, waiterName: rev.waiterName,
-      combinedGrandTotal, settlementId
+      combinedGrandTotal, settlementId,
+      taxConfigurationSnapshot: taxConfigurationModel.getTaxConfiguration(targetTenantId)
     };
 
     const foodSeq = this.generateNextInvoiceSequence('POS', targetTenantId);
@@ -476,6 +477,7 @@ class InvoiceModel {
       discountRecords: latestRevision.discountRecords || [],
       taxableAmount: latestRevision.taxableAmount || 0,
       
+      taxConfigurationSnapshot: taxConfigurationModel.getTaxConfiguration(targetTenantId),
       taxLines: latestRevision.taxLines || [],
       charges: latestRevision.charges || [],
       fiscalSections: latestRevision.fiscalSections || [],
