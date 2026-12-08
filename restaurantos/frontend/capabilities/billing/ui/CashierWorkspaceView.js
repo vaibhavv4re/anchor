@@ -852,7 +852,7 @@ export class CashierWorkspaceView {
     const revisionRows = billRevisionModel.getRevisionsForSession(sessionId, tenantId);
     const revision = revisionRows[revisionRows.length - 1] || null;
     const originalPayments = paymentModel.getPaymentsForSession(sessionId, tenantId)
-      .filter(row => !row.correctionId && Number(row.amount) > 0);
+      .filter(row => !(row.correctionId || row.correction_id) && Number(row.amount) > 0);
     if (!invoices.length || !revision || !Array.isArray(revision.items) || !revision.items.length) {
       alert('Cannot correct this invoice: the original invoice lines or bill snapshot are unavailable.');
       return;
