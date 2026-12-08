@@ -4,7 +4,7 @@ const scrypt = promisify(scryptCallback);
 const KEYLEN = 64;
 export async function hashPin(pin) {
   const value = String(pin || "");
-  if (!/^\\d{4,8}$/.test(value)) throw new Error("PIN must contain 4 to 8 digits");
+  if (!/^\d{4,8}$/.test(value)) throw new Error("PIN must contain 4 to 8 digits");
   const salt = randomBytes(16);
   const derived = await scrypt(value, salt, KEYLEN);
   return "scrypt$" + salt.toString("hex") + "$" + Buffer.from(derived).toString("hex");
