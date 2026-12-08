@@ -85,6 +85,10 @@ test('invalid corrections are rejected before persistence', () => {
 
 
 test('payment correction appends reversal and actual collection without mutating original rows', () => {
+  offlineStore.setCollection('payments', []);
+  offlineStore.setCollection('cash_registers', []);
+  offlineStore.setCollection('register_transactions', []);
+  cashRegisterModel.openRegister({ tenantId: 'tenant-payment-correction', businessUnit: 'RESTAURANT', registerId: 'CASHIER-01', openingBalance: 100 }, null);
   offlineStore.setCollection('payments', [{
     id: 'PAY-ORIGINAL-1', paymentId: 'PAY-ORIGINAL-1',
     tenantId: 'tenant-payment-correction', tenant_id: 'tenant-payment-correction',
@@ -118,6 +122,7 @@ test('payment correction appends reversal and actual collection without mutating
   });
   assert.equal(replay.length, 2);
   assert.equal(paymentModel.getPaymentsForSession('session-payment-correction', 'tenant-payment-correction').length, 3);
+  assert.equal((offlineStore.getCollection('register_transactions') || []).filter(row => row.correlationId === 'ICN-PAYMENT-1-TILL-CASH').length, 1);
 });
 
 
