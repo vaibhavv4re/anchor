@@ -37,10 +37,14 @@ First-run provisioning creates the tenant and first administrator and imports di
 ```powershell
 $env:ANCHOR_SEED_FILE = ".\\seed.json"
 $env:ANCHOR_ADMIN_PIN = "choose-a-private-4-to-8-digit-pin"
+$env:ANCHOR_PIN_WAITER = "unique-waiter-pin"
+$env:ANCHOR_PIN_KITCHEN = "unique-kitchen-pin"
+$env:ANCHOR_PIN_BAR = "unique-bar-pin"
+$env:ANCHOR_PIN_CASHIER = "unique-cashier-pin"
 npm run setup
 ```
 
-The setup command is one-time: it refuses to run if any local staff already exists. The administrator PIN is hashed with scrypt and is never written to the seed file or database as plaintext. Do not commit your private seed file.
+The setup command is one-time: it refuses to run if any local staff already exists. Administrator and staff PINs are supplied through environment variables, hashed with scrypt and never written to the seed file or database as plaintext. Each staff member must have a unique PIN. Do not commit your private seed file.
 
 ## API implemented
 
