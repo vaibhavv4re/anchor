@@ -83,11 +83,14 @@ class InvoiceCorrectionDocumentModel {
       const totalDelta = money(taxableDelta + taxDelta + serviceChargeDelta);
       if (Math.abs(totalDelta) < 0.01) continue;
 
+      const isServiceChargeOnly = Math.abs(taxableDelta) < 0.01 && Math.abs(taxDelta) < 0.01 && Math.abs(serviceChargeDelta) >= 0.01;
       const isGst = fiscalClass === 'FOOD';
       const direction = totalDelta < 0 ? 'CREDIT' : 'DEBIT';
-      const series = isGst
-        ? (direction === 'CREDIT' ? 'GSCN' : 'GSDN')
-        : (direction === 'CREDIT' ? 'MVCN' : 'MVDN');
+      const series = isServiceChargeOnly
+        ? (direction === 'CREDIT' ? 'SCAN' : 'SCDN')
+        : isGst
+          ? (direction === 'CREDIT' ? 'GSCN' : 'GSDN')
+          : (direction === 'CREDIT' ? 'MVCN' : 'MVDN');
       const sourceInvoice = invoices.find(inv =>
         String(inv.billClass || '').toUpperCase() === fiscalClass
       ) || invoices.find(inv => inv.invoiceNumber);
@@ -117,12 +120,16 @@ class InvoiceCorrectionDocumentModel {
         id: 'ICD-' + correction.id + '-' + fiscalClass,
         tenantId, tenant_id: tenantId,
         correctionId: correction.id,
-        documentType: isGst
-          ? (direction === 'CREDIT' ? 'GST_CREDIT_NOTE' : 'GST_DEBIT_NOTE')
-          : (direction === 'CREDIT' ? 'MAHARASHTRA_VAT_CREDIT_NOTE' : 'MAHARASHTRA_VAT_DEBIT_NOTE'),
-        documentTitle: isGst
-          ? (direction === 'CREDIT' ? 'GST CREDIT NOTE' : 'GST DEBIT NOTE')
-          : (direction === 'CREDIT' ? 'MAHARASHTRA VAT CREDIT NOTE' : 'MAHARASHTRA VAT DEBIT NOTE'),
+        documentType: isServiceChargeOnly
+          ? (direction === 'CREDIT' ? 'SERVICE_CHARGE_CREDIT_ADJUSTMENT' : 'SERVICE_CHARGE_DEBIT_ADJUSTMENT')
+          : isGst
+            ? (direction === 'CREDIT' ? 'GST_CREDIT_NOTE' : 'GST_DEBIT_NOTE')
+            : (direction === 'CREDIT' ? 'MAHARASHTRA_VAT_CREDIT_NOTE' : 'MAHARASHTRA_VAT_DEBIT_NOTE'),
+        documentTitle: isServiceChargeOnly
+          ? (direction === 'CREDIT' ? 'SERVICE CHARGE CREDIT ADJUSTMENT' : 'SERVICE CHARGE DEBIT ADJUSTMENT')
+          : isGst
+            ? (direction === 'CREDIT' ? 'GST CREDIT NOTE' : 'GST DEBIT NOTE')
+            : (direction === 'CREDIT' ? 'MAHARASHTRA VAT CREDIT NOTE' : 'MAHARASHTRA VAT DEBIT NOTE'),
         fiscalClass, direction, documentNumber: seriesNo, financialYear,
         issuedAt, issuedBy: String(issuedBy || ''),
         originalInvoiceNumber: sourceInvoice.invoiceNumber,
@@ -150,9 +157,11 @@ class InvoiceCorrectionDocumentModel {
         taxLines: taxLineDeltas,
         taxAmount: Math.abs(taxDelta),
         totalAdjustment: Math.abs(totalDelta),
-        legalBasis: isGst
-          ? 'CGST Act, 2017 Section 34; CGST Rules, 2017 Rule 53(1A)'
-          : 'Maharashtra Value Added Tax Act, 2002 Section 63(6)',
+        legalBasis: isServiceChargeOnly
+          ? 'Internal non-taxable service-charge allocation adjustment; not a GST or Maharashtra VAT credit/debit note'
+          : isGst
+            ? 'CGST Act, 2017 Section 34; CGST Rules, 2017 Rule 53(1A)'
+            : 'Maharashtra Value Added Tax Act, 2002 Section 63(6)',
         outputTaxAdjustmentStatus: isGst && direction === 'CREDIT'
           ? (taxIncidenceNotPassedOn ? 'ELIGIBILITY_ASSERTED_TAX_RETURN_ENTRY_REQUIRED' : 'NO_OUTPUT_TAX_REDUCTION_CLAIMED')
           : 'NOT_APPLICABLE',
@@ -213,7 +222,7 @@ class InvoiceCorrectionDocumentModel {
       (document.serviceChargeComponent ? '<div class="row"><span>Service charge adjustment</span><strong>' + moneyText(document.serviceChargeComponent) + '</strong></div>' : '') +
       '<div class="row total"><span>Total adjustment (' + esc(document.direction) + ')</span><strong>' + moneyText(document.totalAdjustment) + '</strong></div>' +
       '<p class="legal">' + esc(document.legalBasis) + '</p>' +
-      '<p class="legal">GST output-tax adjustment eligibility is subject to Section 34(2) conditions and return reporting. This document does not itself amend a filed return.</p>' +
+      (document.fiscalClass === 'FOOD' ? '<p class="legal">GST output-tax adjustment eligibility is subject to Section 34(2) conditions and return reporting. This document does not itself amend a filed return.</p>' : '') +
       '<p class="signature">Authorised signatory: ' + esc(document.issuedBy) + '</p>' +
       '<p class="signature">Signature: ______________________________</p></article>';
   }
