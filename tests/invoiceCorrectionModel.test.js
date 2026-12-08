@@ -276,6 +276,7 @@ test('correction settlement retries through cloud acknowledgement for payments a
     tenantId, businessUnit: 'RESTAURANT', registerId: 'CASHIER-01',
     openingBalance: 100, operatorName: 'Test Cashier'
   });
+  let failFirstPaymentWrite = true;
   globalThis.window = {
     __APP__: {
       platform: {
@@ -283,6 +284,10 @@ test('correction settlement retries through cloud acknowledgement for payments a
           isOnline: true,
           createWithStatus: async (collection, record) => {
             calls.push({ collection, record });
+            if (collection === 'payments' && failFirstPaymentWrite) {
+              failFirstPaymentWrite = false;
+              return { status: 'queued', record, error: new Error('simulated temporary cloud failure') };
+            }
             return { status: 'synced', record };
           }
         }
@@ -290,7 +295,7 @@ test('correction settlement retries through cloud acknowledgement for payments a
     }
   };
   try {
-    const rows = await paymentModel.recordCorrectionSettlementAndSync({
+    const params = {
       correctionId: 'ICN-CLOUD-SYNC',
       sessionId: 'session-correction-cloud-sync',
       invoiceNumber: 'INV/26-27/4001',
@@ -300,10 +305,17 @@ test('correction settlement retries through cloud acknowledgement for payments a
       receivedByName: 'Test Cashier',
       tenantId,
       reason: 'Incorrect item price'
-    });
+    };
+    await assert.rejects(
+      () => paymentModel.recordCorrectionSettlementAndSync(params),
+      /CORRECTION_PAYMENT_SYNC_PENDING/
+    );
+    const rows = await paymentModel.recordCorrectionSettlementAndSync(params);
     assert.equal(rows.length, 2);
-    assert.equal(calls.filter(call => call.collection === 'payments').length, 2);
+    assert.equal(calls.filter(call => call.collection === 'payments').length, 3);
     assert.equal(calls.filter(call => call.collection === 'register_transactions').length, 1);
+    assert.equal(offlineStore.getCollection('payments').length, 3);
+    assert.equal(offlineStore.getCollection('register_transactions').length, 1);
   } finally {
     if (originalWindow === undefined) delete globalThis.window;
     else globalThis.window = originalWindow;
