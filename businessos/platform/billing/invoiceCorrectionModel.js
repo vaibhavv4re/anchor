@@ -89,12 +89,22 @@ class InvoiceCorrectionModel {
     const taxAdjustments = ['FOOD', 'BAR'].map(section => {
       const before = original.fiscalSections.find(row => row.section === section) || {};
       const after = corrected.fiscalSections.find(row => row.section === section) || {};
+      const beforeTaxLines = before.taxLines || [];
+      const afterTaxLines = after.taxLines || [];
+      const taxTypes = new Set([...beforeTaxLines, ...afterTaxLines].map(line => String(line.type || '')));
+      const taxLineAdjustments = Array.from(taxTypes).map(type => {
+        const oldLine = beforeTaxLines.find(line => String(line.type || '') === type) || {};
+        const newLine = afterTaxLines.find(line => String(line.type || '') === type) || {};
+        return { type, rate: Number(newLine.rate ?? oldLine.rate) || 0, amountDelta: money((newLine.amount || 0) - (oldLine.amount || 0)) };
+      }).filter(line => line.amountDelta);
       return {
         fiscalClass: section,
         taxableDelta: money((after.taxableAmount || 0) - (before.taxableAmount || 0)),
         taxDelta: money((after.totalTax || 0) - (before.totalTax || 0)),
         serviceChargeDelta: money((after.serviceChargeAmount || 0) - (before.serviceChargeAmount || 0)),
-        taxLines: (after.taxLines || []).map(line => ({ ...line }))
+        taxLines: afterTaxLines.map(line => ({ ...line })),
+        originalTaxLines: beforeTaxLines.map(line => ({ ...line })),
+        taxLineAdjustments
       };
     }).filter(row => row.taxableDelta || row.taxDelta || row.serviceChargeDelta);
     return {
@@ -118,7 +128,8 @@ class InvoiceCorrectionModel {
     sessionId, invoiceNumbers = [], reason, notes = '', originalGrandTotal,
     correctedGrandTotal, actualPaidAmount, lineChanges = [], submittedBy,
     submittedByName, tenantId = null, operationId = null, taxAdjustments = [],
-    paymentMethod = null, correctionDocumentType = 'PENDING_TAX_RULE_VALIDATION'
+    paymentMethod = null, correctionDocumentType = 'PENDING_TAX_RULE_VALIDATION',
+    correctionDocuments = [], correctionId = null
   } = {}) {
     const tenant = this._tenantId(tenantId);
     const key = idempotencyKey(operationId);
@@ -154,7 +165,7 @@ class InvoiceCorrectionModel {
     const now = new Date().toISOString();
     const balance = money(corrected - paid);
     const correction = {
-      id: 'ICN-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+      id: correctionId || ('ICN-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7)),
       tenantId: tenant, tenant_id: tenant, sessionId,
       invoiceNumbers: [...new Set(invoiceNumbers.map(String))],
       reason: String(reason).trim(), notes: String(notes || '').trim(),
@@ -184,6 +195,8 @@ class InvoiceCorrectionModel {
       })),
       paymentMethod: paymentMethod ? String(paymentMethod).toUpperCase() : null,
       correctionDocumentType,
+      correctionDocuments: Array.isArray(correctionDocuments) ? correctionDocuments.map(doc => ({ ...doc })) : [],
+      documentsIssuedAt: correctionDocuments.length ? now : null,
       status: 'RECORDED',
       settlementStatus: Math.abs(balance) <= 0.01
         ? 'MATCHED'
