@@ -61,7 +61,8 @@ class InvoiceCorrectionDocumentModel {
     const recipientGstin = String(recipient.gstin || '').trim().toUpperCase();
     const recipientState = String(recipient.state || '').trim();
     if (!recipientName) throw new Error('CORRECTION_RECIPIENT_NAME_REQUIRED');
-    if (!recipientAddress || (!recipientGstin && !recipientState)) {
+    const recipientStateCode = String(recipient.stateCode || '').trim();
+    if (!recipientAddress || (!recipientGstin && (!recipientState || !recipientStateCode))) {
       throw new Error('UNREGISTERED_RECIPIENT_ADDRESS_AND_STATE_REQUIRED');
     }
 
@@ -130,7 +131,7 @@ class InvoiceCorrectionDocumentModel {
         recipient: {
           name: recipientName, address: recipientAddress,
           gstin: recipientGstin, state: recipientState,
-          stateCode: String(recipient.stateCode || '').trim()
+          stateCode: recipientStateCode
         },
         reason: correction.reason,
         lines: (correction.lineChanges || []).filter(line => {
@@ -199,7 +200,8 @@ class InvoiceCorrectionDocumentModel {
       '<div class="row total"><span>Total adjustment (' + esc(document.direction) + ')</span><strong>' + moneyText(document.totalAdjustment) + '</strong></div>' +
       '<p class="legal">' + esc(document.legalBasis) + '</p>' +
       '<p class="legal">GST output-tax adjustment eligibility is subject to Section 34(2) conditions and return reporting. This document does not itself amend a filed return.</p>' +
-      '<p class="signature">Authorised by: ' + esc(document.issuedBy) + '</p></article>';
+      '<p class="signature">Authorised signatory: ' + esc(document.issuedBy) + '</p>' +
+      '<p class="signature">Signature: ______________________________</p></article>';
   }
 }
 
