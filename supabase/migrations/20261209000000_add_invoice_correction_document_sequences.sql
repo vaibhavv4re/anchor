@@ -24,7 +24,7 @@ CREATE POLICY tenant_isolation_invoice_corrections
 
 -- The DataGateway uses idempotent upserts. Permit those while a trigger below
 -- prevents changes to the financial correction payload after the first insert.
-REVOKE ALL ON public.invoice_corrections FROM anon;
+REVOKE ALL ON public.invoice_corrections FROM anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.invoice_corrections TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.reject_invoice_correction_mutation()
