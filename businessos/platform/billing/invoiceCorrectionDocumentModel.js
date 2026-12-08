@@ -101,10 +101,6 @@ class InvoiceCorrectionDocumentModel {
       if (!sourceInvoiceDate || !Number.isFinite(new Date(sourceInvoiceDate).getTime())) {
         throw new Error('SOURCE_' + fiscalClass + '_INVOICE_DATE_REQUIRED');
       }
-      const sourceInvoiceDate = sourceInvoice.issuedAt || sourceInvoice.createdAt || sourceInvoice.created_at || '';
-      if (!sourceInvoiceDate || !Number.isFinite(new Date(sourceInvoiceDate).getTime())) {
-        throw new Error('SOURCE_' + fiscalClass + '_INVOICE_DATE_REQUIRED');
-      }
 
       const isGst = fiscalClass === 'FOOD';
       const supplierGstin = String(gstRegistration.gstin || sourceInvoice.gstin || '').trim().toUpperCase();
