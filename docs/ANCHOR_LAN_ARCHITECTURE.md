@@ -121,7 +121,7 @@ Final deployment phase only:
 5. Shared domain services and transaction/idempotency model.
 6. Dedicated Captain PWA and LAN client integration.
 7. Central print orchestrator and Windows print endpoint prototype.
-8. Staging Supabase replication and recovery tests.
+8. Local backup, restore and recovery tests.
 9. Full restaurant simulation and load/soak tests.
 10. Controlled on-site local-only pilot.\n11. Final deployment phase: Supabase replication design, staging validation and controlled production enablement.
 
