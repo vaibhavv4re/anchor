@@ -3,65 +3,79 @@ import assert from 'node:assert/strict';
 import { offlineStore } from '../businessos/platform/offline_store/offlineStore.js';
 import { invoiceCorrectionModel } from '../businessos/platform/billing/invoiceCorrectionModel.js';
 
-test('invoice correction is append-only and creates accountant review work', () => {
-  offlineStore.setCollection('invoice_corrections', []);
-  const correction = invoiceCorrectionModel.submit({
-    sessionId: 'session-correction-1',
-    invoiceNumbers: ['INV/26-27/1001'],
-    reason: 'Incorrect item price',
-    originalGrandTotal: 231,
-    correctedGrandTotal: 210,
-    actualPaidAmount: 210,
-    submittedBy: 'cashier-1',
-    submittedByName: 'Test Cashier',
-    tenantId: 'tenant-correction-test',
-    operationId: 'correction-op-1',
-    lineChanges: [{
-      itemId: 'item-1', itemName: 'Pasta', quantity: 1,
-      originalUnitPrice: 220, correctedUnitPrice: 200,
-      originalLineTotal: 220, correctedLineTotal: 200,
-      taxCategoryCode: 'GST5', fiscalClass: 'FOOD'
-    }]
-  });
-
-  assert.equal(correction.reviewStatus, 'ACCOUNTANT_REVIEW_PENDING');
-  assert.equal(correction.correctionDelta, 21);
-  assert.equal(correction.settlementStatus, 'MATCHED');
-  assert.equal(invoiceCorrectionModel.getPendingReview('tenant-correction-test').length, 1);
-  assert.equal(invoiceCorrectionModel.getForSession('session-correction-1', 'tenant-correction-test')[0].id, correction.id);
+const validInput = overrides => ({
+  sessionId: 'session-correction-1',
+  invoiceNumbers: ['INV/26-27/1001'],
+  reason: 'Incorrect item price',
+  originalGrandTotal: 231,
+  correctedGrandTotal: 210,
+  actualPaidAmount: 210,
+  submittedBy: 'cashier-1',
+  submittedByName: 'Test Cashier',
+  tenantId: 'tenant-correction-test',
+  operationId: 'correction-op-1',
+  lineChanges: [{
+    itemId: 'item-1', itemName: 'Pasta', quantity: 1,
+    originalUnitPrice: 220, correctedUnitPrice: 200,
+    originalLineTotal: 220, correctedLineTotal: 200,
+    taxCategoryCode: 'GST5', fiscalClass: 'FOOD'
+  }],
+  ...overrides
 });
 
-test('correction submission is idempotent and accountant review is tenant-scoped', () => {
+test('correction is recorded immediately with reason and append-only audit; no review queue', () => {
   offlineStore.setCollection('invoice_corrections', []);
-  const input = {
-    sessionId: 'session-correction-2', invoiceNumbers: ['INV/26-27/1002'],
-    reason: 'Incorrect item price', originalGrandTotal: 220, correctedGrandTotal: 200,
-    actualPaidAmount: 200, submittedBy: 'cashier-1', submittedByName: 'Test Cashier',
-    tenantId: 'tenant-a', operationId: 'same-operation',
+  const correction = invoiceCorrectionModel.submit(validInput());
+
+  assert.equal(correction.status, 'RECORDED');
+  assert.equal(correction.reviewStatus, undefined);
+  assert.equal(correction.correctionDelta, 21);
+  assert.equal(correction.settlementStatus, 'MATCHED');
+  assert.equal(correction.audit.length, 1);
+  assert.equal(correction.audit[0].action, 'CORRECTION_RECORDED');
+  assert.equal(invoiceCorrectionModel.getForSession('session-correction-1', 'tenant-correction-test')[0].id, correction.id);
+  assert.equal(invoiceCorrectionModel.getById(correction.id, 'tenant-correction-test').id, correction.id);
+});
+
+test('correction submission is idempotent and tenant-scoped', () => {
+  offlineStore.setCollection('invoice_corrections', []);
+  const input = validInput({
+    sessionId: 'session-correction-2',
+    invoiceNumbers: ['INV/26-27/1002'],
+    originalGrandTotal: 220,
+    correctedGrandTotal: 200,
+    actualPaidAmount: 200,
+    tenantId: 'tenant-a',
+    operationId: 'same-operation',
     lineChanges: [{ itemName: 'Soup', quantity: 1, originalUnitPrice: 220, correctedUnitPrice: 200 }]
-  };
+  });
   const first = invoiceCorrectionModel.submit(input);
   const retry = invoiceCorrectionModel.submit(input);
   assert.equal(retry.id, first.id);
-  assert.throws(() => invoiceCorrectionModel.markReviewed(first.id, {
-    reviewerId: 'accountant-1', reviewerName: 'Accountant', tenantId: 'tenant-b'
-  }), /not found for this tenant/);
-  const reviewed = invoiceCorrectionModel.markReviewed(first.id, {
-    reviewerId: 'accountant-1', reviewerName: 'Accountant', notes: 'Checked source invoice',
-    tenantId: 'tenant-a'
-  });
-  assert.equal(reviewed.reviewStatus, 'ACCOUNTANT_REVIEWED');
-  assert.equal(invoiceCorrectionModel.getPendingReview('tenant-a').length, 0);
-  assert.equal(reviewed.audit.length, 2);
+  assert.equal(invoiceCorrectionModel.getById(first.id, 'tenant-b'), null);
 });
 
-test('invalid correction requests are rejected before persistence', () => {
+test('correction settlement distinguishes matched, balance due and customer credit', () => {
   offlineStore.setCollection('invoice_corrections', []);
-  assert.throws(() => invoiceCorrectionModel.submit({
-    sessionId: 'session-invalid', invoiceNumbers: ['INV-1'], reason: '',
-    originalGrandTotal: 220, correctedGrandTotal: 200, actualPaidAmount: 200,
-    submittedBy: 'cashier-1', submittedByName: 'Cashier',
-    lineChanges: [{ itemName: 'Soup' }]
-  }), /reason is required/);
+  const matched = invoiceCorrectionModel.submit(validInput({ operationId: 'matched' }));
+  const due = invoiceCorrectionModel.submit(validInput({
+    operationId: 'due', correctedGrandTotal: 220, actualPaidAmount: 200
+  }));
+  const credit = invoiceCorrectionModel.submit(validInput({
+    operationId: 'credit', correctedGrandTotal: 200, actualPaidAmount: 210
+  }));
+  assert.equal(matched.settlementStatus, 'MATCHED');
+  assert.equal(due.settlementStatus, 'BALANCE_DUE');
+  assert.equal(due.balanceAfterCorrection, 10);
+  assert.equal(credit.settlementStatus, 'CUSTOMER_CREDIT_DUE');
+  assert.equal(credit.balanceAfterCorrection, -10);
+});
+
+test('invalid corrections are rejected before persistence', () => {
+  offlineStore.setCollection('invoice_corrections', []);
+  assert.throws(() => invoiceCorrectionModel.submit(validInput({ reason: '' })), /reason is required/);
+  assert.throws(() => invoiceCorrectionModel.submit(validInput({
+    lineChanges: [{ itemName: 'Soup', quantity: 0, originalUnitPrice: 220, correctedUnitPrice: 200 }]
+  })), /positive quantity/);
   assert.equal(offlineStore.getCollection('invoice_corrections').length, 0);
 });
