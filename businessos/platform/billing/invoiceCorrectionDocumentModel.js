@@ -10,7 +10,6 @@
  * cannot guarantee uniqueness across cashier devices.
  */
 import { offlineStore } from '../offline_store/offlineStore.js';
-import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 
 const money = value => Math.round((Number(value) || 0) * 100) / 100;
 const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({
