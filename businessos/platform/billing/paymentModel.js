@@ -254,7 +254,6 @@ class PaymentModel {
     }
     const existing = this.getAllPayments(targetTenantId)
       .filter(row => row.correctionId === correctionId);
-    if (existing.length) return existing;
     const allowed = ['CASH', 'UPI', 'CARD'];
     const actual = (Array.isArray(actualEntries) ? actualEntries : []).map(entry => ({
       paymentMethod: String(entry.paymentMethod || '').toUpperCase(),
@@ -267,7 +266,7 @@ class PaymentModel {
     const originals = (Array.isArray(originalPayments) ? originalPayments : [])
       .filter(row => row && (row.status === 'SETTLED' || !row.status)
         && !row.correctionId && Number(row.amount) > 0);
-    if (!originals.length) throw new Error('ORIGINAL_SETTLED_PAYMENTS_NOT_FOUND');
+    if (!existing.length && !originals.length) throw new Error('ORIGINAL_SETTLED_PAYMENTS_NOT_FOUND');
     const now = new Date().toISOString();
     const makeRow = (source, entryType, amount, method, referenceNo, index) => {
       const id = 'PAY-CORR-' + String(correctionId).replace(/[^a-zA-Z0-9]/g, '').slice(-18) + '-' + index;
@@ -286,18 +285,20 @@ class PaymentModel {
         correlationId: id, settlementId: correctionId
       };
     };
-    const rows = [];
-    let index = 1;
-    originals.forEach(source => rows.push(makeRow(source, 'CORRECTION_REVERSAL', -Math.abs(Number(source.amount)), String(source.paymentMethod || source.payment_method || 'CASH').toUpperCase(), source.referenceNo || source.reference_no, index++)));
-    actual.forEach(entry => rows.push(makeRow(null, 'CORRECTED_COLLECTION', entry.amount, entry.paymentMethod, entry.referenceNo, index++)));
+    let rows = existing;
+    if (!existing.length) {
+      rows = [];
+      let index = 1;
+      originals.forEach(source => rows.push(makeRow(source, 'CORRECTION_REVERSAL', -Math.abs(Number(source.amount)), String(source.paymentMethod || source.payment_method || 'CASH').toUpperCase(), source.referenceNo || source.reference_no, index++)));
+      actual.forEach(entry => rows.push(makeRow(null, 'CORRECTED_COLLECTION', entry.amount, entry.paymentMethod, entry.referenceNo, index++)));
 
-    const all = offlineStore.getCollection('payments') || [];
-    const next = all.concat(rows);
-    offlineStore.setCollection('payments', next);
-    const dg = this._getDataGateway();
-    if (dg && typeof dg.create === 'function') {
-      rows.forEach(row => Promise.resolve(dg.create('payments', row)).catch(error =>
-        console.warn('[paymentModel] Correction ledger sync queued/failed:', error && error.message)));
+      const all = offlineStore.getCollection('payments') || [];
+      offlineStore.setCollection('payments', all.concat(rows));
+      const dg = this._getDataGateway();
+      if (dg && typeof dg.create === 'function') {
+        rows.forEach(row => Promise.resolve(dg.create('payments', row)).catch(error =>
+          console.warn('[paymentModel] Correction ledger sync queued/failed:', error && error.message)));
+      }
     }
 
     // Till receives only the signed net delta per tender. It is not booked as
