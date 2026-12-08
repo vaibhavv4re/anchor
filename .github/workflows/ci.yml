@@ -51,6 +51,9 @@ jobs:
       - name: Waiter session retention regression tests
         run: npm run test:waiter-session
 
+      - name: Waiter queued item transfer regression tests
+        run: npm run test:waiter-item-transfer
+
       - name: Archived floor visibility regression tests
         run: npm run test:archive-visibility
 
