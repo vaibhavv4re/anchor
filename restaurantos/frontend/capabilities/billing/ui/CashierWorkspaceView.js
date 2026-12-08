@@ -944,7 +944,7 @@ export class CashierWorkspaceView {
       originalUnitPrice: Number(item.price || item.unitPrice || 0),
       correctedUnitPrice: Number(modal.querySelector('.correction-unit-price[data-index="'+index+'"]').value),
       taxCategoryCode: item.taxCategoryCode || null,
-      fiscalClass: item.fiscalClassification || item.fiscalClass || (String(item.taxType || '').toUpperCase() === 'LIQUOR_VAT' || /ALCOHOL|LIQUOR/.test(String(item.taxCategoryCode || '').toUpperCase()) ? 'BAR' : 'FOOD')
+      fiscalClass: item.fiscalClassification || item.fiscalClass || (String(item.taxType || '').toUpperCase() === 'LIQUOR_VAT' || /ALCOHOL|LIQUOR|BEER|WINE|SPIRIT/.test(String(item.taxCategoryCode || '').toUpperCase()) ? 'BAR' : 'FOOD')
     })).filter(line => Math.abs(line.originalUnitPrice-line.correctedUnitPrice) > 0.0001);
     modal.querySelector('#btn-preview-invoice-correction').addEventListener('click', () => {
       try {
@@ -1013,7 +1013,10 @@ export class CashierWorkspaceView {
           const taxLine = indexedMatches ? indexedLine : (byCode.length === 1 ? byCode[0] : (byCode.length === 0 && byName.length === 1 ? byName[0] : null));
           if (!taxLine) throw new Error('Unable to uniquely match corrected item "' + change.itemName + '" to its original tax line. No correction was recorded.');
           const taxType = String(taxLine.taxType || '').toUpperCase();
-          const fiscalClass = taxType === 'LIQUOR_VAT' ? 'BAR' : taxType === 'GST' ? 'FOOD' : change.fiscalClass;
+          const fallbackClass = String(change.fiscalClass || '').toUpperCase();
+          const barClassification = ['BAR', 'ALCOHOL', 'LIQUOR', 'SPIRITS', 'BEER', 'WINE', 'ALCOHOL_SPIRITS', 'ALCOHOL_BEER', 'ALCOHOL_WINE'].includes(fallbackClass)
+            || /ALCOHOL|LIQUOR|BEER|WINE|SPIRIT/.test(String(taxLine.taxCategoryCode || change.taxCategoryCode || '').toUpperCase());
+          const fiscalClass = taxType === 'LIQUOR_VAT' ? 'BAR' : taxType === 'GST' ? 'FOOD' : (barClassification ? 'BAR' : (fallbackClass === 'FOOD' ? 'FOOD' : null));
           if (!['FOOD', 'BAR'].includes(fiscalClass)) throw new Error('Unable to determine the original fiscal classification for "' + change.itemName + '". No correction was recorded.');
           return { ...change, taxCategoryCode: taxLine.taxCategoryCode || change.taxCategoryCode, fiscalClass };
         });
