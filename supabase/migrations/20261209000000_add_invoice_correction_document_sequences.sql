@@ -1,4 +1,5 @@
 -- Tenant-scoped persistence and atomic serial allocation for post-issuance corrections.
+CREATE SCHEMA IF NOT EXISTS private;
 -- Correction rows are immutable per tenant/session; retry upserts may only repeat
 -- the exact same payload. Original invoices and payment rows are never rewritten.
 
@@ -36,7 +37,7 @@ CREATE POLICY tenant_isolation_invoice_corrections
 REVOKE ALL ON public.invoice_corrections FROM anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.invoice_corrections TO authenticated;
 
-CREATE OR REPLACE FUNCTION public.reject_invoice_correction_mutation()
+CREATE OR REPLACE FUNCTION private.reject_invoice_correction_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = ''
@@ -53,11 +54,11 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.reject_invoice_correction_mutation() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION private.reject_invoice_correction_mutation() FROM PUBLIC, anon, authenticated;
 DROP TRIGGER IF EXISTS trg_invoice_corrections_immutable ON public.invoice_corrections;
 CREATE TRIGGER trg_invoice_corrections_immutable
   BEFORE UPDATE ON public.invoice_corrections
-  FOR EACH ROW EXECUTE FUNCTION public.reject_invoice_correction_mutation();
+  FOR EACH ROW EXECUTE FUNCTION private.reject_invoice_correction_mutation();
 CREATE TABLE IF NOT EXISTS public.invoice_correction_document_sequences (
   tenant_id text NOT NULL,
   document_series text NOT NULL,
@@ -80,7 +81,6 @@ CREATE POLICY tenant_isolation_invoice_correction_document_sequences
 REVOKE ALL ON public.invoice_correction_document_sequences FROM anon, authenticated;
 
 -- Keep the privileged allocator outside the exposed Data API schema.
-CREATE SCHEMA IF NOT EXISTS private;
 
 CREATE OR REPLACE FUNCTION private.allocate_invoice_correction_document_number(
   p_tenant_id text,
