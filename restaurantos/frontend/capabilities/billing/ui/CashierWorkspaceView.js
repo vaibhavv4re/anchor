@@ -986,16 +986,16 @@ export class CashierWorkspaceView {
           preview = null;
           throw new Error('The prices or actual received amount changed after preview. Preview the correction again.');
         }
+        const taxLines = Array.isArray(preview.original.lineTaxes) ? preview.original.lineTaxes : [];
         const changes = currentChanges.map(change => {
-          const taxLine = (preview.original.lineTaxes || []).find(line =>
-            (change.itemId && String(line.itemCode || '') === String(change.itemId)) ||
-            String(line.name || '') === String(change.itemName || '')
-          );
-          return {
-            ...change,
-            taxCategoryCode: taxLine ? taxLine.taxCategoryCode : change.taxCategoryCode,
-            fiscalClass: taxLine && String(taxLine.taxType || '').toUpperCase() === 'LIQUOR_VAT' ? 'BAR' : 'FOOD'
-          };
+          const byCode = change.itemId ? taxLines.filter(line => String(line.itemCode || '') === String(change.itemId)) : [];
+          const byName = taxLines.filter(line => String(line.name || '') === String(change.itemName || ''));
+          const taxLine = byCode.length === 1 ? byCode[0] : (byCode.length === 0 && byName.length === 1 ? byName[0] : null);
+          if (!taxLine) throw new Error('Unable to uniquely match corrected item "' + change.itemName + '" to its original tax line. No correction was recorded.');
+          const taxType = String(taxLine.taxType || '').toUpperCase();
+          const fiscalClass = taxType === 'LIQUOR_VAT' ? 'BAR' : taxType === 'GST' ? 'FOOD' : change.fiscalClass;
+          if (!['FOOD', 'BAR'].includes(fiscalClass)) throw new Error('Unable to determine the original fiscal classification for "' + change.itemName + '". No correction was recorded.');
+          return { ...change, taxCategoryCode: taxLine.taxCategoryCode || change.taxCategoryCode, fiscalClass };
         });
         const authorisedSignatory = modal.querySelector('#invoice-correction-authorised-signatory').value.trim();
         if (!authorisedSignatory) throw new Error('An authorised signatory name is required for the correction document.');
