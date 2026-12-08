@@ -1037,9 +1037,11 @@ export class CashierWorkspaceView {
             operationId: correctionOperationId, correctionId: correctionRecordId,
             correctionDocuments,
             paymentMethod: method,
-            correctionDocumentType: 'GST_SECTION_34_AND_MVAT_SECTION_63_ADJUSTMENT'
+            correctionDocumentType: 'GST_SECTION_34_AND_MVAT_SECTION_63_ADJUSTMENT',
+            deferCloudSync: true
           });
         }
+        await invoiceCorrectionModel.syncToCloudAndConfirm(correction);
         const settlementAmount = Number(correction.actualPaidAmount || 0);
         const settlementMethod = correction.paymentMethod || method;
         paymentModel.recordCorrectionSettlement({
