@@ -1,6 +1,5 @@
 import http from "node:http";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { loadConfig } from "./config.mjs";
 import { createDatabase } from "./database.mjs";
 import { createLocalApi } from "./localApi.mjs";
