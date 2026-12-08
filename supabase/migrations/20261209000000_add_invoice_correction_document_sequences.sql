@@ -127,16 +127,13 @@ END;
 $allocator$;
 
 REVOKE ALL ON FUNCTION private.allocate_invoice_correction_document_number(text, text, text) FROM PUBLIC, anon, authenticated;
-GRANT USAGE ON SCHEMA private TO authenticated;
-GRANT EXECUTE ON FUNCTION private.allocate_invoice_correction_document_number(text, text, text) TO authenticated;
-
 CREATE OR REPLACE FUNCTION public.allocate_invoice_correction_document_number(
   p_tenant_id text,
   p_document_series text,
   p_financial_year text
 ) RETURNS text
 LANGUAGE sql
-SECURITY INVOKER
+SECURITY DEFINER
 SET search_path = ''
 AS $wrapper$
   SELECT private.allocate_invoice_correction_document_number($1, $2, $3);
