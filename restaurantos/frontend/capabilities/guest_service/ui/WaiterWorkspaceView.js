@@ -800,6 +800,8 @@ export class WaiterWorkspaceView {
         drawerMount.addEventListener('click', event => {
           if (event.target === drawerMount) closeCart();
         });
+        const drawerToggle = drawerMount.querySelector('#btn-toggle-cart');
+        if (drawerToggle) drawerToggle.addEventListener('click', closeCart);
       }
       refreshFloatingCart();
       this.refreshPosMenuFloatingCart = refreshFloatingCart;
