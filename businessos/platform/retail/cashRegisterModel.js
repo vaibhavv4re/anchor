@@ -345,7 +345,7 @@ class CashRegisterModel {
       occurredAt: now, occurred_at: now, createdAt: now
     };
     offlineStore.appendItem('register_transactions', txn);
-    this._cloudCreate('register_transactions', txn);
+    if (!opts.deferCloudSync) this._cloudCreate('register_transactions', txn);
     platformEventBus.publish('register:cash', { businessUnit, registerId, direction: 'CORRECTION_ADJUSTMENT', amount, paymentMethod, timestamp: now });
     return txn;
   }
