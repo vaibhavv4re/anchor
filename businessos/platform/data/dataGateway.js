@@ -820,7 +820,16 @@ export class DataGateway {
       if (this.localAdapter) this.localAdapter.create(collection, record);
       return { status: 'local', record };
     }
-    if (this.localAdapter) this.localAdapter.create(collection, record);
+    if (this.localAdapter) {
+      const existingLocal = record && record.id && typeof this.localAdapter.getById === 'function'
+        ? this.localAdapter.getById(collection, record.id, record.tenantId || record.tenant_id || null)
+        : null;
+      if (existingLocal && typeof this.localAdapter.update === 'function') {
+        this.localAdapter.update(collection, record.id, record);
+      } else {
+        this.localAdapter.create(collection, record);
+      }
+    }
     if (this.isOnline && this.cloudAdapter) {
       try {
         const cloudRecord = await this.cloudAdapter.create(collection, record);
