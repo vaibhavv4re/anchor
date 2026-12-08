@@ -392,6 +392,9 @@ export class ActiveSessionView {
           </div>
         </div>
         <div style="display:flex; gap:10px; align-items:center;">
+          <button class="btn-secondary" id="btn-transfer-session-table" style="padding:10px 14px; font-weight:700; font-size:0.85rem;">
+            ⇄ Transfer Table
+          </button>
           <button class="btn-primary" id="btn-add-items-shortcut" style="padding:10px 16px; font-weight:700; font-size:0.85rem;">
             ➕ Add Items to Order
           </button>
@@ -624,6 +627,64 @@ export class ActiveSessionView {
     if (backBtn) {
       backBtn.addEventListener('click', () => {
         if (this.onClose) this.onClose();
+      });
+    }
+
+    const transferTableBtn = this.container.querySelector('#btn-transfer-session-table');
+    if (transferTableBtn) {
+      transferTableBtn.addEventListener('click', () => {
+        const auth = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
+        const tenantId = auth.tenantId || projection.tenantId || 'tenant_h0qc7wf';
+        const currentTableId = projection.tableId || null;
+        const destinations = tableMasterModel.getAllMasterTables()
+          .filter(table => !table.tenantId || table.tenantId === tenantId)
+          .filter(table => table.id !== currentTableId)
+          .filter(table => tableStateMachine.getTableRuntimeState(table.id, tenantId).currentState === PhysicalTableStates.AVAILABLE);
+        if (!destinations.length) {
+          toastNotificationManager.showToast({ type: 'info', title: 'No available tables', message: 'There are no available tables to transfer this session to.' });
+          return;
+        }
+
+        const overlay = document.createElement('div');
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center;padding:16px;';
+        const dialog = document.createElement('div');
+        dialog.style.cssText = 'width:min(440px,100%);background:var(--bg-surface-1,#fff);color:var(--text-primary,#111);border:1px solid var(--border-subtle,#ddd);border-radius:12px;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.3);';
+        dialog.innerHTML = `
+          <h3 style="margin:0 0 6px;font-size:1.1rem;">Transfer entire session</h3>
+          <p style="margin:0 0 14px;color:var(--text-muted);font-size:.85rem;">All items, active orders and KOT/BOT table references will move together. The session and bill history remain unchanged.</p>
+          <label style="display:block;font-size:.8rem;font-weight:700;margin-bottom:6px;">Available destination table</label>
+          <select id="session-transfer-destination" style="width:100%;padding:10px;border:1px solid var(--border-subtle);border-radius:6px;background:var(--bg-surface-2);color:inherit;">
+            ${destinations.map(table => `<option value="${table.id}">${table.tableCode || ('Table ' + table.tableNumber)}</option>`).join('')}
+          </select>
+          <label style="display:block;font-size:.8rem;font-weight:700;margin:12px 0 6px;">Reason (optional)</label>
+          <input id="session-transfer-reason" type="text" maxlength="160" placeholder="Wrong table selected" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--border-subtle);border-radius:6px;background:var(--bg-surface-2);color:inherit;">
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
+            <button type="button" id="session-transfer-cancel" class="btn-secondary">Cancel</button>
+            <button type="button" id="session-transfer-confirm" class="btn-primary">Confirm transfer</button>
+          </div>
+        `;
+        overlay.appendChild(dialog);
+        document.body.appendChild(overlay);
+        const close = () => overlay.remove();
+        dialog.querySelector('#session-transfer-cancel').addEventListener('click', close);
+        overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
+        dialog.querySelector('#session-transfer-confirm').addEventListener('click', async () => {
+          const destinationTableId = dialog.querySelector('#session-transfer-destination').value;
+          const reason = dialog.querySelector('#session-transfer-reason').value;
+          const confirmButton = dialog.querySelector('#session-transfer-confirm');
+          confirmButton.disabled = true;
+          confirmButton.textContent = 'Transferring…';
+          const result = await itemTransferService.transferSessionToTable({
+            sessionId: this.sessionId, destinationTableId, reason, tenantId
+          });
+          close();
+          if (!result || !result.success) {
+            toastNotificationManager.showToast({ type: 'info', title: 'Table not transferred', message: String(result?.error || 'TRANSFER_FAILED').replace(/_/g, ' ') });
+          } else {
+            toastNotificationManager.showToast({ type: 'order', title: 'Table transferred', message: `Session moved from ${result.previousTable} to ${result.destinationTable.tableCode}.` });
+          }
+          this.updateContent();
+        });
       });
     }
 
