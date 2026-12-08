@@ -1,0 +1,220 @@
+/**
+ * Statutory correction documents for post-issuance invoice corrections.
+ *
+ * GST food invoices use Section 34 CGST credit/debit notes (Rule 53(1A)).
+ * Maharashtra liquor VAT notes use the price/tax split required by MVAT
+ * Section 63(6). These are separate document series and are never combined.
+ *
+ * Document numbering is allocated by a tenant-scoped database RPC. The
+ * statutory document is not issued while offline because a local sequence
+ * cannot guarantee uniqueness across cashier devices.
+ */
+import { offlineStore } from '../offline_store/offlineStore.js';
+import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
+
+const money = value => Math.round((Number(value) || 0) * 100) / 100;
+const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[ch]));
+
+class InvoiceCorrectionDocumentModel {
+  _gateway() {
+    return typeof window !== 'undefined' && window.__APP__ && window.__APP__.platform
+      ? window.__APP__.platform.dataGateway || null : null;
+  }
+
+  _financialYear(date = new Date()) {
+    const year = date.getFullYear();
+    const start = date.getMonth() >= 3 ? year : year - 1;
+    return start + '-' + String(start + 1).slice(-2);
+  }
+
+  async _allocateNumber(tenantId, series, financialYear) {
+    const gateway = this._gateway();
+    if (!gateway || typeof gateway.rpc !== 'function') {
+      throw new Error('CORRECTION_DOCUMENT_NUMBER_SERVICE_UNAVAILABLE');
+    }
+    const response = await gateway.rpc('allocate_invoice_correction_document_number', {
+      p_tenant_id: tenantId,
+      p_document_series: series,
+      p_financial_year: financialYear
+    });
+    if (!response || response.success !== true || !response.data) {
+      throw new Error('CORRECTION_DOCUMENT_NUMBER_ALLOCATION_FAILED: ' +
+        (response && response.error ? response.error : 'Database sequence service unavailable'));
+    }
+    return String(response.data);
+  }
+
+  async issueDocuments({
+    correction, invoices = [], recipient = {}, issuedBy = '', tenantId = '',
+    taxIncidenceNotPassedOn = false
+  } = {}) {
+    if (!correction || !correction.id || !tenantId) throw new Error('CORRECTION_DOCUMENT_CONTEXT_REQUIRED');
+    if (!Array.isArray(invoices) || !invoices.length) throw new Error('ORIGINAL_INVOICE_REFERENCE_REQUIRED');
+    const existing = Array.isArray(correction.correctionDocuments) ? correction.correctionDocuments : [];
+    if (existing.length) return existing;
+
+    const config = invoices[0].taxConfigurationSnapshot || taxConfigurationModel.getTaxConfiguration(tenantId);
+    const supplierAddress = invoices[0].address || '';
+    const supplierName = invoices[0].restaurantName || '';
+    const recipientName = String(recipient.name || '').trim();
+    const recipientAddress = String(recipient.address || '').trim();
+    const recipientGstin = String(recipient.gstin || '').trim().toUpperCase();
+    const recipientState = String(recipient.state || '').trim();
+    if (!recipientName) throw new Error('CORRECTION_RECIPIENT_NAME_REQUIRED');
+    if (!recipientGstin && (!recipientAddress || !recipientState)) {
+      throw new Error('UNREGISTERED_RECIPIENT_ADDRESS_AND_STATE_REQUIRED');
+    }
+
+    const adjustments = Array.isArray(correction.taxAdjustments) ? correction.taxAdjustments : [];
+    const documents = [];
+    const issuedAt = new Date().toISOString();
+    const financialYear = this._financialYear(new Date(issuedAt));
+
+    for (const adjustment of adjustments) {
+      const fiscalClass = String(adjustment.fiscalClass || '').toUpperCase();
+      if (!['FOOD', 'BAR'].includes(fiscalClass)) continue;
+      const taxableDelta = money(adjustment.taxableDelta);
+      const taxDelta = money(adjustment.taxDelta);
+      const serviceChargeDelta = money(adjustment.serviceChargeDelta);
+      const totalDelta = money(taxableDelta + taxDelta + serviceChargeDelta);
+      if (Math.abs(totalDelta) < 0.01) continue;
+
+      const isGst = fiscalClass === 'FOOD';
+      const direction = totalDelta < 0 ? 'CREDIT' : 'DEBIT';
+      const series = isGst
+        ? (direction === 'CREDIT' ? 'GSCN' : 'GSDN')
+        : (direction === 'CREDIT' ? 'MVCN' : 'MVDN');
+      const sourceInvoice = invoices.find(inv =>
+        String(inv.billClass || '').toUpperCase() === fiscalClass
+      ) || invoices.find(inv => inv.invoiceNumber);
+      if (!sourceInvoice || !sourceInvoice.invoiceNumber) {
+        throw new Error('SOURCE_' + fiscalClass + '_INVOICE_REFERENCE_REQUIRED');
+      }
+
+      const supplierGstin = String(sourceInvoice.gstin || '').trim().toUpperCase();
+      const barConfig = config && config.barBilling ? config.barBilling : {};
+      const supplierVatTin = String(barConfig.vatTin || sourceInvoice.vatTin || '').trim();
+      if (isGst && (!supplierName || !supplierAddress || !/^[0-9A-Z]{15}$/.test(supplierGstin))) {
+        throw new Error('VALID_GST_SUPPLIER_IDENTITY_REQUIRED');
+      }
+      if (!isGst && (!supplierName || !supplierAddress || !supplierVatTin)) {
+        throw new Error('MAHARASHTRA_VAT_SUPPLIER_IDENTITY_REQUIRED');
+      }
+
+      const seriesNo = await this._allocateNumber(tenantId, series, financialYear);
+      const taxLineDeltas = (Array.isArray(adjustment.taxLineAdjustments)
+        ? adjustment.taxLineAdjustments : []).map(line => ({
+          type: String(line.type || ''),
+          rate: Number(line.rate) || 0,
+          amount: Math.abs(money(line.amountDelta))
+        })).filter(line => line.amount > 0);
+      const document = {
+        id: 'ICD-' + correction.id + '-' + fiscalClass,
+        tenantId, tenant_id: tenantId,
+        correctionId: correction.id,
+        documentType: isGst
+          ? (direction === 'CREDIT' ? 'GST_CREDIT_NOTE' : 'GST_DEBIT_NOTE')
+          : (direction === 'CREDIT' ? 'MAHARASHTRA_VAT_CREDIT_NOTE' : 'MAHARASHTRA_VAT_DEBIT_NOTE'),
+        documentTitle: isGst
+          ? (direction === 'CREDIT' ? 'GST CREDIT NOTE' : 'GST DEBIT NOTE')
+          : (direction === 'CREDIT' ? 'MAHARASHTRA VAT CREDIT NOTE' : 'MAHARASHTRA VAT DEBIT NOTE'),
+        fiscalClass, direction, documentNumber: seriesNo, financialYear,
+        issuedAt, issuedBy: String(issuedBy || ''),
+        originalInvoiceNumber: sourceInvoice.invoiceNumber,
+        originalInvoiceDate: sourceInvoice.issuedAt || sourceInvoice.createdAt || '',
+        supplier: {
+          name: supplierName, address: supplierAddress,
+          gstin: isGst ? supplierGstin : '',
+          vatTin: isGst ? '' : supplierVatTin
+        },
+        recipient: {
+          name: recipientName, address: recipientAddress,
+          gstin: recipientGstin, state: recipientState,
+          stateCode: String(recipient.stateCode || '').trim()
+        },
+        reason: correction.reason,
+        lines: (correction.lineChanges || []).filter(line => {
+          const cls = String(line.fiscalClass || '').toUpperCase();
+          return cls === fiscalClass || (!cls && fiscalClass === 'FOOD');
+        }),
+        priceComponent: Math.abs(taxableDelta),
+        taxComponent: Math.abs(taxDelta),
+        serviceChargeComponent: Math.abs(serviceChargeDelta),
+        taxableValue: Math.abs(taxableDelta),
+        taxLines: taxLineDeltas,
+        taxAmount: Math.abs(taxDelta),
+        totalAdjustment: Math.abs(totalDelta),
+        legalBasis: isGst
+          ? 'CGST Act, 2017 Section 34; CGST Rules, 2017 Rule 53(1A)'
+          : 'Maharashtra Value Added Tax Act, 2002 Section 63(6)',
+        outputTaxAdjustmentStatus: isGst && direction === 'CREDIT'
+          ? (taxIncidenceNotPassedOn ? 'ELIGIBILITY_ASSERTED_TAX_RETURN_ENTRY_REQUIRED' : 'NO_OUTPUT_TAX_REDUCTION_CLAIMED')
+          : 'NOT_APPLICABLE',
+        status: 'ISSUED'
+      };
+      documents.push(document);
+    }
+
+    if (!documents.length) throw new Error('NO_FISCAL_CORRECTION_DOCUMENT_REQUIRED');
+    const updated = { ...correction, correctionDocuments: documents, documentsIssuedAt: issuedAt };
+    const rows = offlineStore.getCollection('invoice_corrections') || [];
+    offlineStore.setCollection('invoice_corrections', rows.map(row =>
+      row.id === correction.id && (row.tenantId || row.tenant_id) === tenantId ? updated : row
+    ));
+    const gateway = this._gateway();
+    if (gateway && typeof gateway.update === 'function') {
+      const result = await gateway.update('invoice_corrections', correction.id, {
+        tenantId, tenant_id: tenantId, data: updated, correctionDocuments: documents
+      });
+      if (!result) throw new Error('CORRECTION_DOCUMENT_PERSISTENCE_UNCONFIRMED');
+    }
+    return documents;
+  }
+
+  getForSession(sessionId, tenantId) {
+    return (offlineStore.getCollection('invoice_corrections') || [])
+      .filter(row => (row.tenantId || row.tenant_id) === tenantId && row.sessionId === sessionId)
+      .flatMap(row => row.correctionDocuments || []);
+  }
+
+  buildPrintHtml(document) {
+    const moneyText = value => '₹' + Number(value || 0).toFixed(2);
+    const lines = (document.lines || []).map(line =>
+      '<tr><td>' + esc(line.itemName) + '</td><td>' + Number(line.quantity || 0) +
+      '</td><td>' + moneyText(line.originalUnitPrice) + '</td><td>' +
+      moneyText(line.correctedUnitPrice) + '</td></tr>'
+    ).join('');
+    const taxes = (document.taxLines || []).map(line =>
+      '<div class="row"><span>' + esc(line.type) + ' (' + Number(line.rate || 0) +
+      '%)</span><strong>' + moneyText(line.amount) + '</strong></div>'
+    ).join('');
+    const supplierId = document.fiscalClass === 'FOOD'
+      ? 'GSTIN: ' + esc(document.supplier.gstin)
+      : 'Maharashtra VAT TIN: ' + esc(document.supplier.vatTin);
+    return '<article class="correction-note">' +
+      '<h1>' + esc(document.documentTitle) + '</h1>' +
+      '<h2>' + esc(document.supplier.name) + '</h2><p>' + esc(document.supplier.address) +
+      '</p><p>' + supplierId + '</p><hr/>' +
+      '<div class="row"><span>Document No.</span><strong>' + esc(document.documentNumber) + '</strong></div>' +
+      '<div class="row"><span>Issue date</span><strong>' + esc(new Date(document.issuedAt).toLocaleString()) + '</strong></div>' +
+      '<div class="row"><span>Original invoice</span><strong>' + esc(document.originalInvoiceNumber) + '</strong></div>' +
+      '<div class="row"><span>Original invoice date</span><strong>' + esc(document.originalInvoiceDate) + '</strong></div>' +
+      '<h3>Recipient</h3><p>' + esc(document.recipient.name) + '</p><p>' +
+      esc(document.recipient.address) + '</p><p>' + esc(document.recipient.gstin || 'Unregistered recipient') + '</p>' +
+      '<h3>Reason</h3><p>' + esc(document.reason) + '</p>' +
+      '<table><thead><tr><th>Item</th><th>Qty</th><th>Original rate</th><th>Corrected rate</th></tr></thead><tbody>' +
+      lines + '</tbody></table><hr/>' +
+      '<div class="row"><span>Price / taxable value adjustment</span><strong>' + moneyText(document.priceComponent) + '</strong></div>' +
+      taxes +
+      '<div class="row"><span>Tax component adjustment</span><strong>' + moneyText(document.taxComponent) + '</strong></div>' +
+      (document.serviceChargeComponent ? '<div class="row"><span>Service charge adjustment</span><strong>' + moneyText(document.serviceChargeComponent) + '</strong></div>' : '') +
+      '<div class="row total"><span>Total adjustment (' + esc(document.direction) + ')</span><strong>' + moneyText(document.totalAdjustment) + '</strong></div>' +
+      '<p class="legal">' + esc(document.legalBasis) + '</p>' +
+      '<p class="legal">GST output-tax adjustment eligibility is subject to Section 34(2) conditions and return reporting. This document does not itself amend a filed return.</p>' +
+      '<p class="signature">Authorised by: ' + esc(document.issuedBy) + '</p></article>';
+  }
+}
+
+export const invoiceCorrectionDocumentModel = new InvoiceCorrectionDocumentModel();
