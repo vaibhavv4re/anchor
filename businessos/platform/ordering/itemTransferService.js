@@ -7,6 +7,7 @@ import { orderModel } from './orderModel.js';
 import { sessionModel } from '../session/sessionModel.js';
 import { offlineStore } from '../offline_store/offlineStore.js';
 import { sessionAuditModel } from '../session/sessionAuditModel.js';
+import { sessionProjectionService } from '../session/sessionProjectionService.js';
 import { platformEventBus } from '../events/platformEvents.js';
 
 class ItemTransferService {
@@ -61,7 +62,8 @@ class ItemTransferService {
 
     const sourceSession = sessionModel.getSession(sourceSessionId, targetTenantId);
     const destinationSession = sessionModel.getSession(destinationSessionId, targetTenantId);
-    if (!sourceSession || sourceSession.status === 'CLOSED') return { success: false, error: 'SOURCE_SESSION_NOT_ACTIVE' };
+    if (!sourceSession || ['CLOSED', 'BILL_GENERATED', 'PAYMENT_RECEIVED'].includes(String(sourceSession.status || '').toUpperCase())
+      || ['GENERATED', 'PAID'].includes(String(sourceSession.billStatus || '').toUpperCase())) return { success: false, error: 'SOURCE_SESSION_NOT_TRANSFERABLE' };
     if (!destinationSession || destinationSession.status === 'CLOSED') return { success: false, error: 'DESTINATION_SESSION_NOT_ACTIVE' };
     if (['BILL_GENERATED', 'PAYMENT_RECEIVED'].includes(String(destinationSession.status).toUpperCase())
       || ['GENERATED', 'PAID'].includes(String(destinationSession.billStatus || '').toUpperCase())) {
@@ -96,7 +98,6 @@ class ItemTransferService {
     const transferId = 'xfer_' + Math.random().toString(36).slice(2, 11);
     const quantity = Number(sourceLine.quantity || 1);
     const price = Number(sourceLine.price || sourceLine.unitPrice || sourceLine.sellingPrice || 0);
-    this._transferDestinationSessionId = destinationSessionId;
 
     // Create the destination order through the canonical order pipeline so it
     // receives its own stable line ID and a normal KOT/BOT dispatch.
@@ -211,8 +212,10 @@ class ItemTransferService {
     });
 
     platformEventBus.publish('item:transferred', { ...auditPayload, tenantId: targetTenantId });
-    platformEventBus.publish('session:projection:updated', sessionModel.getSession(sourceSessionId, targetTenantId));
-    platformEventBus.publish('session:projection:updated', sessionModel.getSession(destinationSessionId, targetTenantId));
+    const sourceProjection = sessionProjectionService.getSessionProjection(sourceSessionId, targetTenantId);
+    const destinationProjection = sessionProjectionService.getSessionProjection(destinationSessionId, targetTenantId);
+    if (sourceProjection) platformEventBus.publish('session:projection:updated', sourceProjection);
+    if (destinationProjection) platformEventBus.publish('session:projection:updated', destinationProjection);
 
     try { await orderModel.syncConfirmedOrder(destinationOrder); }
     catch (error) {
