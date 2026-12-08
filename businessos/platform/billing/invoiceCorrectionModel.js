@@ -73,7 +73,7 @@ class InvoiceCorrectionModel {
       String(change.itemId || change.itemCode || ''), Number(change.correctedUnitPrice)
     ]));
     const correctedItems = items.map(item => {
-      const key = String(item.itemId || item.itemCode || item.item_id || '');
+      const key = String(item.itemId || item.itemCode || item.item_id || item.id || '');
       if (!byItem.has(key)) return { ...item };
       const price = Number(byItem.get(key));
       if (!Number.isFinite(price) || price < 0) throw new Error('INVALID_CORRECTED_UNIT_PRICE');
