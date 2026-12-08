@@ -510,7 +510,8 @@ export class WaiterWorkspaceView {
 
   renderPosMenuView(mount, waiterName, waiterId, tenantId, session) {
     const activeSessions = sessionModel.getActiveSessions(tenantId)
-      .filter(s => !['CLOSED', 'PAYMENT_RECEIVED'].includes(String(s.status || '').toUpperCase()))
+      .filter(s => !['CLOSED', 'PAYMENT_RECEIVED', 'BILL_GENERATED'].includes(String(s.status || '').toUpperCase()))
+      .filter(s => !['PAID', 'GENERATED'].includes(String(s.billStatus || '').toUpperCase()))
       .sort((a, b) => compareTableSequence(a, b));
     const tables = tableMasterModel.getAllMasterTables()
       .filter(t => !t.tenantId || t.tenantId === tenantId)
@@ -570,7 +571,11 @@ export class WaiterWorkspaceView {
           <style>
             @media(max-width:850px) {
               .pos-menu-order-layout { grid-template-columns:minmax(0,1fr) !important; }
-              #waiter-pos-menu-drawer-mount { position:static !important; }
+              #waiter-pos-menu-drawer-mount {
+                position:sticky !important; bottom:0; z-index:20;
+                background:var(--bg-app); padding-top:6px;
+                box-shadow:0 -8px 18px rgba(0,0,0,.16);
+              }
             }
           </style>
         ` : `
