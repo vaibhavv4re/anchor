@@ -65,9 +65,10 @@ class InvoiceCorrectionModel {
    */
   previewCorrection({
     items = [], priceChanges = [], discountRecords = [], tenantId = null,
-    isIntraState = true, includeServiceCharge = true
+    isIntraState = true, includeServiceCharge = true, config = null
   } = {}) {
     if (!Array.isArray(items) || !items.length) throw new Error('ORIGINAL_INVOICE_ITEMS_REQUIRED');
+    if (!config || typeof config !== 'object') throw new Error('ORIGINAL_TAX_CONFIGURATION_SNAPSHOT_REQUIRED');
     const byItem = new Map((Array.isArray(priceChanges) ? priceChanges : []).map(change => [
       String(change.itemId || change.itemCode || ''), Number(change.correctedUnitPrice)
     ]));
@@ -80,15 +81,11 @@ class InvoiceCorrectionModel {
       return { ...item, price, unitPrice: price, lineTotal: money(price * quantity) };
     });
     const original = taxConfigurationModel.computeBillTax({
-      items, discountRecords, tenantId, isIntraState, includeServiceCharge
+      items, discountRecords, config, tenantId, isIntraState, includeServiceCharge
     });
     const corrected = taxConfigurationModel.computeBillTax({
-      items: correctedItems, discountRecords, tenantId, isIntraState, includeServiceCharge
+      items: correctedItems, discountRecords, config, tenantId, isIntraState, includeServiceCharge
     });
-    const sectionDelta = (key, field) => money(
-      (corrected.fiscalSections.find(section => section.section === key)?.[field] || 0)
-      - (original.fiscalSections.find(section => section.section === key)?.[field] || 0)
-    );
     const taxAdjustments = ['FOOD', 'BAR'].map(section => {
       const before = original.fiscalSections.find(row => row.section === section) || {};
       const after = corrected.fiscalSections.find(row => row.section === section) || {};
@@ -181,7 +178,9 @@ class InvoiceCorrectionModel {
         taxCategoryCode: line.taxCategoryCode || null,
         taxableDelta: money(line.taxableDelta),
         taxDelta: money(line.taxDelta),
-        taxType: line.taxType || null
+        taxType: line.taxType || (line.fiscalClass === 'BAR' ? 'LIQUOR_VAT' : 'GST'),
+        serviceChargeDelta: money(line.serviceChargeDelta),
+        taxLines: Array.isArray(line.taxLines) ? line.taxLines.map(taxLine => ({ ...taxLine })) : []
       })),
       paymentMethod: paymentMethod ? String(paymentMethod).toUpperCase() : null,
       correctionDocumentType,
