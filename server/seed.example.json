@@ -1,0 +1,14 @@
+{
+  "tenant": { "id": "restaurant-local", "name": "Your Restaurant" },
+  "admin": { "id": "admin-1", "name": "Restaurant Administrator" },
+  "diningAreas": [
+    { "id": "area-indoor", "code": "INDOOR", "name": "Indoor", "type": "INDOOR", "sortOrder": 1 }
+  ],
+  "tables": [
+    { "id": "table-1", "areaId": "area-indoor", "code": "T-01", "seats": 4, "shape": "SQUARE", "sortOrder": 1 }
+  ],
+  "menuItems": [
+    { "id": "menu-1", "code": "ITEM-001", "name": "Sample Dish", "category": "MAIN COURSE", "price": 250, "taxProfile": "GST_5", "dietaryType": "VEG", "routing": "KITCHEN_LINE" },
+    { "id": "menu-2", "code": "DRINK-001", "name": "Sample Drink", "category": "BEVERAGES", "price": 120, "taxProfile": "GST_5", "dietaryType": "NA", "routing": "BAR_LINE" }
+  ]
+}
