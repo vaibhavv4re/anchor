@@ -24,6 +24,7 @@ import { ActiveOrdersWidget } from '../../order_management/ui/ActiveOrdersWidget
 import { toastNotificationManager } from './ToastNotificationManager.js';
 import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
 import { tableMasterModel } from '../../../../../businessos/platform/layout/tableMasterModel.js';
+import { diningAreaModel } from '../../../../../businessos/platform/layout/diningAreaModel.js';
 import { OrderBuilderDrawer } from '../../order_management/ui/OrderBuilderDrawer.js';
 import { OrderReviewModal } from '../../order_management/ui/OrderReviewModal.js';
 
@@ -605,11 +606,12 @@ export class WaiterWorkspaceView {
             this.renderPosMenuView(mount, waiterName, waiterId, tenantId, session);
             return;
           }
-          const guestCount = Math.max(1, parseInt(window.prompt(`Guest count for ${table.tableCode}`, '2') || '0', 10));
-          if (!guestCount) {
+          const guestInput = window.prompt(`Guest count for ${table.tableCode}`, '2');
+          if (guestInput === null) {
             this.renderPosMenuView(mount, waiterName, waiterId, tenantId, session);
             return;
           }
+          const guestCount = Math.max(1, Math.min(50, parseInt(guestInput, 10) || 2));
           const created = sessionModel.createSession({
             tableNumber: table.tableNumber, guestCount,
             assignedWaiterId: waiterId, tenantId
@@ -680,7 +682,7 @@ export class WaiterWorkspaceView {
     if (selectedSession && menuMount && drawerMount) {
       const projection = sessionProjectionService.getSessionProjection(selectedSession.id || selectedSession.sessionId, tenantId);
       const table = tableMasterModel.getTableMaster(selectedSession.tableId || selectedSession.tableCode || selectedSession.tableNumber);
-      const area = table ? (await Promise.resolve(null)) : null;
+      const area = table ? diningAreaModel.getArea(table.areaId) : null;
       const pricingMode = area?.pricingMode || null;
       const browser = new MenuBrowserView({
         pricingMode,
