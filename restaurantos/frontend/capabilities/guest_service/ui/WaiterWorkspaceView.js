@@ -568,14 +568,47 @@ export class WaiterWorkspaceView {
             <div id="waiter-pos-menu-mount" style="min-width:0;"></div>
             <div id="waiter-pos-menu-drawer-mount" style="min-width:0; position:sticky; top:12px;"></div>
           </div>
+          <button type="button" id="btn-pos-menu-floating-cart" class="pos-menu-floating-cart" aria-controls="waiter-pos-menu-drawer-mount" aria-expanded="false">
+            <span aria-hidden="true">🛒</span>
+            <span>View order</span>
+            <span id="pos-menu-floating-cart-count" class="pos-menu-floating-cart-count">0</span>
+          </button>
           <style>
+            .pos-menu-floating-cart { display:none; }
             @media(max-width:850px) {
               .pos-menu-order-layout { grid-template-columns:minmax(0,1fr) !important; }
               #waiter-pos-menu-drawer-mount {
-                position:sticky !important; bottom:0; z-index:20;
-                background:var(--bg-app); padding-top:6px;
-                box-shadow:0 -8px 18px rgba(0,0,0,.16);
+                display:none; position:fixed !important; inset:0; z-index:10040;
+                align-items:flex-end; justify-content:center;
+                padding:12px 12px max(12px, env(safe-area-inset-bottom));
+                box-sizing:border-box; background:rgba(0,0,0,.48);
               }
+              #waiter-pos-menu-drawer-mount.is-open { display:flex; }
+              #waiter-pos-menu-drawer-mount > .order-builder-drawer {
+                width:min(100%, 560px); max-height:min(78dvh, 720px);
+                overflow-y:auto; overscroll-behavior:contain;
+                box-shadow:0 -10px 36px rgba(0,0,0,.24);
+                border-radius:18px 18px 12px 12px;
+              }
+              #waiter-pos-menu-drawer-mount .order-builder-drawer.is-collapsed #drawer-items-list,
+              #waiter-pos-menu-drawer-mount .order-builder-drawer.is-collapsed .drawer-footer { display:flex; }
+              #waiter-pos-menu-drawer-mount .order-builder-drawer.is-collapsed #drawer-items-list { display:flex; }
+              .pos-menu-floating-cart {
+                display:flex; position:fixed; z-index:10030;
+                right:16px; bottom:calc(76px + env(safe-area-inset-bottom));
+                align-items:center; gap:9px; min-height:50px;
+                padding:0 16px; border:0; border-radius:999px;
+                background:var(--accent-primary); color:#111;
+                box-shadow:0 8px 24px rgba(0,0,0,.28);
+                font-weight:800; font-size:.9rem; cursor:pointer;
+              }
+              .pos-menu-floating-cart[hidden] { display:none !important; }
+              .pos-menu-floating-cart-count {
+                display:inline-flex; align-items:center; justify-content:center;
+                min-width:24px; height:24px; padding:0 6px;
+                border-radius:999px; background:rgba(0,0,0,.16); font-size:.78rem;
+              }
+              .pos-menu-floating-cart:focus-visible { outline:3px solid var(--text-main); outline-offset:3px; }
             }
           </style>
         ` : `
@@ -703,6 +736,7 @@ export class WaiterWorkspaceView {
           this.savePosMenuDraft(this.posMenuSessionId, this.posMenuDraftItems);
           browser.setDraftItems(this.posMenuDraftItems);
           drawer.setDraftItems(this.posMenuDraftItems);
+          refreshFloatingCart();
         }
       });
       menuMount.appendChild(browser.render());
@@ -712,6 +746,7 @@ export class WaiterWorkspaceView {
           this.posMenuDraftItems = items;
           this.savePosMenuDraft(this.posMenuSessionId, items);
           browser.setDraftItems(items);
+          refreshFloatingCart();
         },
         onReviewOrder: items => {
           const liveProjection = sessionProjectionService.getSessionProjection(this.posMenuSessionId, tenantId);
@@ -735,6 +770,39 @@ export class WaiterWorkspaceView {
         }
       });
       drawerMount.appendChild(drawer.render());
+
+      const cartButton = mount.querySelector('#btn-pos-menu-floating-cart');
+      const cartCount = mount.querySelector('#pos-menu-floating-cart-count');
+      const refreshFloatingCart = () => {
+        const count = this.posMenuDraftItems.reduce((sum, item) => sum + (Number(item.quantity) || 1), 0);
+        if (cartCount) cartCount.textContent = String(count);
+        if (cartButton) {
+          cartButton.hidden = count === 0;
+          cartButton.setAttribute('aria-label', `View order, ${count} item${count === 1 ? '' : 's'}`);
+        }
+      };
+      const closeCart = () => {
+        drawerMount.classList.remove('is-open');
+        cartButton?.setAttribute('aria-expanded', 'false');
+      };
+      if (cartButton) {
+        cartButton.addEventListener('click', () => {
+          const isOpen = drawerMount.classList.toggle('is-open');
+          cartButton.setAttribute('aria-expanded', String(isOpen));
+          if (isOpen) {
+            drawer.isCollapsed = false;
+            drawer.container.classList.remove('is-collapsed');
+            drawer.updateContent();
+          }
+        });
+      }
+      if (drawerMount) {
+        drawerMount.addEventListener('click', event => {
+          if (event.target === drawerMount) closeCart();
+        });
+      }
+      refreshFloatingCart();
+      this.refreshPosMenuFloatingCart = refreshFloatingCart;
     }
   }
 
