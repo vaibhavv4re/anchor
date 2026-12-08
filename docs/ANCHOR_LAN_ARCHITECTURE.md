@@ -7,7 +7,7 @@
 
 ## 1. Product objective
 
-Anchor LAN is a locally operated deployment of Anchor RestaurantOS. It must preserve the existing web product's business capabilities while adding a dedicated tablet-first Captain PWA, local server authority, LAN realtime, centralised silent printing and controlled cloud synchronisation.
+Anchor LAN is a locally operated deployment of Anchor RestaurantOS. It must preserve the existing web product's business capabilities while adding a dedicated tablet-first Captain PWA, local server authority, LAN realtime and centralised silent printing. Supabase synchronisation is explicitly deferred until the final deployment phase.
 
 The existing production web application, production Supabase project, Vercel deployment and Electron release workflow remain unchanged during development and pilot work.
 
@@ -20,7 +20,7 @@ The existing production web application, production Supabase project, Vercel dep
 5. **Dedicated Captain PWA:** tablet-first, table-aware order-taking and table management; not simply a scaled desktop view and not a separate install per table.
 6. **Central print orchestration:** applications request a document type; the server resolves routing and queues jobs. Windows print endpoints may be needed on PCs hosting locally installed printers.
 7. **Independent releases:** LAN builds/deployments are separate from the current web and Electron production pipelines.
-8. **Safe cloud integration:** staging Supabase is used during development. Production integration is a later, controlled promotion with explicit data ownership and reconciliation rules.
+8. **Local-only MVP:** no Supabase dependency, cloud worker, cloud credentials or cloud writes in the LAN MVP. Supabase synchronisation is designed and implemented only as the final deployment phase.
 
 ## 3. Existing code facts verified on the parent branch
 
@@ -53,7 +53,7 @@ Inspected on `architecture/realtime-modularization`:
 - Local authentication/session and role/permission enforcement.
 - Domain application services for orders, sessions, menu snapshots, billing, production routing and audit.
 - Central print orchestrator, durable print queue and printer routing configuration.
-- Cloud replication worker with durable outbox/inbox, retries, checkpoints and reconciliation.
+- No cloud replication worker in the MVP. Local backup/restore is required; cloud sync is deferred.
 - Health/diagnostics, structured logs, backup/restore and update management.
 
 ### Clients
@@ -77,22 +77,22 @@ The server owns document classification and logical routing:
 
 The exact Windows print transport remains to be selected after inspecting the existing print implementation and the actual Windows printer queue/share configuration. Where a printer is locally installed on a Windows PC, a lightweight endpoint/service on that PC may be required. The endpoint is not the routing authority; it executes a server-issued job against a configured Windows queue and returns spooler/job status. Spooler acceptance must not be represented as proof that paper physically printed.
 
-## 5. Database and cloud ownership
+## 5. Local database and deferred cloud integration
 
-During development:
-- Local PostgreSQL is the LAN operational database.
-- A separate Supabase staging project is used for replication integration tests.
-- Existing production Supabase remains untouched.
-- Use synthetic or sanitised data, not production customer/payment data.
+For the entire MVP and local pilot:
+- Local PostgreSQL is the only operational database and system of record.
+- The application must not require Supabase credentials, endpoints, auth, Realtime or network access to start or operate.
+- Do not perform direct or background writes to Supabase, even when internet is available.
+- Do not make cloud hydration, cloud health checks or cloud token refresh part of local startup or normal workflows.
+- Local backups, restore, audit history and durable queues are required independently of any cloud service.
+- Existing production Supabase and Vercel remain untouched.
 
-For production LAN mode:
-- The local server is authoritative for live restaurant operations.
-- Supabase receives replicated changes for cloud backup, remote access and reporting.
-- Define a per-entity ownership matrix before enabling replication.
-- Avoid uncontrolled dual-writes from web and LAN to the same order/bill/session.
-- Use stable IDs, idempotency keys, transactionally recorded outbox events, version numbers and explicit conflict policies.
-- Define how master data (menu, prices, staff, roles, tax config) is provisioned and updated.
-- Decide how existing web mode coexists during rollout; safest initial pilot is isolated test data or a controlled cutover, not two active writers for the same restaurant.
+Final deployment phase only:
+- Design and add Supabase synchronisation after local feature parity and LAN reliability are proven.
+- Define per-entity ownership, stable IDs, idempotency, transactionally recorded outbox/inbox, versioning and conflict/reconciliation rules.
+- Supabase is a replication/remote-access destination, not a second operational writer.
+- Test sync against a dedicated staging project before any production connection.
+- Never enable uncontrolled dual-writes from web and LAN for the same order, bill or session.
 
 ## 6. Network and deployment constraints
 
@@ -123,7 +123,7 @@ For production LAN mode:
 7. Central print orchestrator and Windows print endpoint prototype.
 8. Staging Supabase replication and recovery tests.
 9. Full restaurant simulation and load/soak tests.
-10. Controlled on-site pilot and production cutover plan.
+10. Controlled on-site local-only pilot.\n11. Final deployment phase: Supabase replication design, staging validation and controlled production enablement.
 
 ## 9. Open decisions / not yet verified
 
