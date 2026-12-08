@@ -865,6 +865,15 @@ export class CashierWorkspaceView {
       alert('No original settled payment was found. Use the normal payment flow for unpaid invoices.');
       return;
     }
+    const originalPaymentMethods = Array.from(new Set(originalPayments.map(row =>
+      String(row.paymentMethod || row.payment_method || '').toUpperCase()
+    ).filter(Boolean)));
+    if (originalPaymentMethods.length > 1) {
+      alert('This bill was settled using multiple payment methods. The correction workflow currently supports one replacement tender only. No correction was recorded; use manual reconciliation for this split-tender bill.');
+      return;
+    }
+    const defaultCorrectionPaymentMethod = originalPaymentMethods[0] || 'CASH';
+    const originalPaidTotal = originalPayments.reduce((sum, row) => sum + Number(row.amount || 0), 0);
     const invoiceTotal = Number(invoices[0].combinedGrandTotal)
       || invoices.reduce((sum, invoice) => sum + Number(invoice.grandTotal || 0), 0);
     const items = revision.items.map(item => ({ ...item }));
@@ -907,9 +916,9 @@ export class CashierWorkspaceView {
         <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Authorised signatory name (required on fiscal documents)</label>
         <input id="invoice-correction-authorised-signatory" class="input-field" type="text" maxlength="120" placeholder="Name of authorised supplier representative" style="width:100%;padding:9px;" />
         <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Actual amount received (₹)</label>
-        <input id="invoice-correction-actual-paid" class="input-field" type="number" min="0" step="0.01" value="${invoiceTotal.toFixed(2)}" style="width:100%;padding:9px;" />
+        <input id="invoice-correction-actual-paid" class="input-field" type="number" min="0" step="0.01" value="${originalPaidTotal.toFixed(2)}" style="width:100%;padding:9px;" />
         <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Actual tender method</label>
-        <select id="invoice-correction-method" class="input-field" style="width:100%;padding:9px;"><option value="CASH">Cash</option><option value="UPI">UPI</option><option value="CARD">Card</option></select>
+        <select id="invoice-correction-method" class="input-field" style="width:100%;padding:9px;"><option value="CASH" ${defaultCorrectionPaymentMethod==='CASH'?'selected':''}>Cash</option><option value="UPI" ${defaultCorrectionPaymentMethod==='UPI'?'selected':''}>UPI</option><option value="CARD" ${defaultCorrectionPaymentMethod==='CARD'?'selected':''}>Card</option></select>
         <div id="invoice-correction-preview" style="margin-top:12px;padding:12px;background:var(--bg-surface-2);border-radius:8px;font-size:.82rem;">Update a price and select Preview to calculate corrected GST / VAT.</div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
           <button type="button" id="btn-preview-invoice-correction" class="btn-secondary">Preview correction</button>
@@ -975,6 +984,7 @@ export class CashierWorkspaceView {
         if (!reason) throw new Error('A correction reason is mandatory.');
         const actual = Number(modal.querySelector('#invoice-correction-actual-paid').value);
         const method = modal.querySelector('#invoice-correction-method').value;
+        if (!['CASH', 'UPI', 'CARD'].includes(method)) throw new Error('Select the actual replacement tender method.');
         const user = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const actorId = user && (user.employeeId || user.id);
         const actorName = user && (user.employeeName || user.name);
