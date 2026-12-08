@@ -162,7 +162,7 @@ class InvoiceCorrectionDocumentModel {
           : isGst
             ? 'CGST Act, 2017 Section 34; CGST Rules, 2017 Rule 53(1A)'
             : 'Maharashtra Value Added Tax Act, 2002 Section 63(6)',
-        outputTaxAdjustmentStatus: isGst && direction === 'CREDIT'
+        outputTaxAdjustmentStatus: !isServiceChargeOnly && isGst && direction === 'CREDIT'
           ? (taxIncidenceNotPassedOn ? 'ELIGIBILITY_ASSERTED_TAX_RETURN_ENTRY_REQUIRED' : 'NO_OUTPUT_TAX_REDUCTION_CLAIMED')
           : 'NOT_APPLICABLE',
         status: 'ISSUED'
@@ -222,7 +222,7 @@ class InvoiceCorrectionDocumentModel {
       (document.serviceChargeComponent ? '<div class="row"><span>Service charge adjustment</span><strong>' + moneyText(document.serviceChargeComponent) + '</strong></div>' : '') +
       '<div class="row total"><span>Total adjustment (' + esc(document.direction) + ')</span><strong>' + moneyText(document.totalAdjustment) + '</strong></div>' +
       '<p class="legal">' + esc(document.legalBasis) + '</p>' +
-      (document.fiscalClass === 'FOOD' ? '<p class="legal">GST output-tax adjustment eligibility is subject to Section 34(2) conditions and return reporting. This document does not itself amend a filed return.</p>' : '') +
+      (String(document.documentType || '').startsWith('GST_') ? '<p class="legal">GST output-tax adjustment eligibility is subject to Section 34(2) conditions and return reporting. This document does not itself amend a filed return.</p>' : '') +
       '<p class="signature">Authorised signatory: ' + esc(document.issuedBy) + '</p>' +
       '<p class="signature">Signature: ______________________________</p></article>';
   }
