@@ -214,7 +214,9 @@ class InvoiceCorrectionModel {
         taxDelta: money(line.taxDelta),
         taxType: line.taxType || (line.fiscalClass === 'BAR' ? 'LIQUOR_VAT' : 'GST'),
         serviceChargeDelta: money(line.serviceChargeDelta),
-        taxLines: Array.isArray(line.taxLines) ? line.taxLines.map(taxLine => ({ ...taxLine })) : []
+        taxLines: Array.isArray(line.taxLines) ? line.taxLines.map(taxLine => ({ ...taxLine })) : [],
+        originalTaxLines: Array.isArray(line.originalTaxLines) ? line.originalTaxLines.map(taxLine => ({ ...taxLine })) : [],
+        taxLineAdjustments: Array.isArray(line.taxLineAdjustments) ? line.taxLineAdjustments.map(taxLine => ({ ...taxLine, amountDelta: money(taxLine.amountDelta) })) : []
       })),
       paymentMethod: paymentMethod ? String(paymentMethod).toUpperCase() : null,
       correctionDocumentType,
