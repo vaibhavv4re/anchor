@@ -8,7 +8,10 @@ export function createHttpServer({ database, startedAt = Date.now() }) {
   const api = createLocalApi(database);
   return http.createServer(async (request, response) => {
     response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("X-Frame-Options", "DENY");
     response.setHeader("Referrer-Policy", "no-referrer");
+    response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'");
     response.setHeader("Cache-Control", "no-store");
     const url = new URL(request.url || "/", "http://localhost");
     if (request.method === "GET" && url.pathname === "/health/live") {
