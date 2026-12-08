@@ -267,6 +267,7 @@ class PaymentModel {
       .filter(row => row && (row.status === 'SETTLED' || !row.status)
         && !(row.correctionId || row.correction_id) && Number(row.amount) > 0);
     if (!existing.length && !originals.length) throw new Error('ORIGINAL_SETTLED_PAYMENTS_NOT_FOUND');
+
     const now = new Date().toISOString();
     const makeRow = (source, entryType, amount, method, referenceNo, index) => {
       const id = 'PAY-CORR-' + String(correctionId).replace(/[^a-zA-Z0-9]/g, '').slice(-18) + '-' + index;
@@ -285,12 +286,32 @@ class PaymentModel {
         correlationId: id, settlementId: correctionId
       };
     };
+
     let rows = existing;
     if (!existing.length) {
       rows = [];
       let index = 1;
-      originals.forEach(source => rows.push(makeRow(source, 'CORRECTION_REVERSAL', -Math.abs(Number(source.amount)), String(source.paymentMethod || source.payment_method || 'CASH').toUpperCase(), source.referenceNo || source.reference_no, index++)));
-      actual.forEach(entry => rows.push(makeRow(null, 'CORRECTED_COLLECTION', entry.amount, entry.paymentMethod, entry.referenceNo, index++)));
+      originals.forEach(source => rows.push(makeRow(
+        source, 'CORRECTION_REVERSAL', -Math.abs(Number(source.amount)),
+        String(source.paymentMethod || source.payment_method || 'CASH').toUpperCase(),
+        source.referenceNo || source.reference_no, index++
+      )));
+      actual.forEach(entry => rows.push(makeRow(
+        null, 'CORRECTED_COLLECTION', entry.amount, entry.paymentMethod, entry.referenceNo, index++
+      )));
+
+      // Refuse to append the payment ledger if a non-zero till adjustment
+      // cannot be posted. This avoids a half-recorded correction when the
+      // cashier register is closed.
+      const plannedNetByMethod = new Map();
+      rows.forEach(row => {
+        const method = String(row.paymentMethod || row.payment_method || 'CASH').toUpperCase();
+        plannedNetByMethod.set(method, Math.round(((plannedNetByMethod.get(method) || 0) + Number(row.amount)) * 100) / 100);
+      });
+      const requiresTillPosting = Array.from(plannedNetByMethod.values()).some(amount => Math.abs(amount) >= 0.01);
+      if (requiresTillPosting && !cashRegisterModel.getCurrentRegister(targetTenantId, 'CASHIER-01', 'RESTAURANT')) {
+        throw new Error('CORRECTION_REGISTER_NOT_OPEN');
+      }
 
       const all = offlineStore.getCollection('payments') || [];
       offlineStore.setCollection('payments', all.concat(rows));
@@ -301,15 +322,15 @@ class PaymentModel {
       }
     }
 
-    // Till receives only the signed net delta per tender. It is not booked as
-    // a physical refund because the correction changes the recorded sale value.
+    // Till receives only the signed net delta per tender. This is a ledger
+    // adjustment, not a physical refund. Correlation IDs make retries safe.
     const netByMethod = new Map();
     rows.forEach(row => {
-      const method = row.paymentMethod;
+      const method = String(row.paymentMethod || row.payment_method || 'CASH').toUpperCase();
       netByMethod.set(method, Math.round(((netByMethod.get(method) || 0) + Number(row.amount)) * 100) / 100);
     });
     netByMethod.forEach((amount, method) => {
-      if (!amount) return;
+      if (Math.abs(amount) < 0.01) return;
       const adjustment = cashRegisterModel.registerCorrectionAdjustment({
         tenantId: targetTenantId, businessUnit: 'RESTAURANT', registerId: 'CASHIER-01',
         amount, paymentMethod: method, correctionId,
