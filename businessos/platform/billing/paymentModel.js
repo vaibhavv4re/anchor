@@ -310,12 +310,13 @@ class PaymentModel {
     });
     netByMethod.forEach((amount, method) => {
       if (!amount) return;
-      cashRegisterModel.registerCorrectionAdjustment({
+      const adjustment = cashRegisterModel.registerCorrectionAdjustment({
         tenantId: targetTenantId, businessUnit: 'RESTAURANT', registerId: 'CASHIER-01',
         amount, paymentMethod: method, correctionId,
         correlationId: correctionId + '-TILL-' + method,
         performedBy: receivedByName, reason
       });
+      if (!adjustment) throw new Error('CORRECTION_REGISTER_NOT_OPEN');
     });
     platformEventBus.publish('payment:correction_recorded', {
       correctionId, sessionId, invoiceNumber, entries: rows, timestamp: now
