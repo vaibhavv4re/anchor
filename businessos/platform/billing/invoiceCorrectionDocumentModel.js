@@ -71,16 +71,17 @@ class InvoiceCorrectionDocumentModel {
     if (!recipientName) throw new Error('CORRECTION_RECIPIENT_NAME_REQUIRED');
     const recipientStateCode = String(recipient.stateCode || '').trim();
     if (recipientGstin && !/^[0-9A-Z]{15}$/.test(recipientGstin)) throw new Error('INVALID_RECIPIENT_GSTIN');
-    if (!recipientAddress || (!recipientGstin && (!recipientState || !recipientStateCode))) {
+    if (!recipientAddress || (!recipientGstin && (!recipientState || !/^\\d{2}$/.test(recipientStateCode)))) {
       throw new Error('UNREGISTERED_RECIPIENT_ADDRESS_AND_STATE_REQUIRED');
     }
     if (!String(issuedBy || '').trim()) throw new Error('AUTHORISED_SIGNATORY_REQUIRED');
 
     const adjustments = Array.isArray(correction.taxAdjustments) ? correction.taxAdjustments : [];
-    const documents = [];
+    const prepared = [];
     const issuedAt = new Date().toISOString();
     const financialYear = this._financialYear(new Date(issuedAt));
 
+    // Validate every fiscal document before consuming any statutory sequence.
     for (const adjustment of adjustments) {
       const fiscalClass = String(adjustment.fiscalClass || '').toUpperCase();
       if (!['FOOD', 'BAR'].includes(fiscalClass)) continue;
@@ -98,9 +99,7 @@ class InvoiceCorrectionDocumentModel {
         : isGst
           ? (direction === 'CREDIT' ? 'GSCN' : 'GSDN')
           : (direction === 'CREDIT' ? 'MVCN' : 'MVDN');
-      const sourceInvoice = invoices.find(inv =>
-        String(inv.billClass || '').toUpperCase() === fiscalClass
-      ) || invoices.find(inv => inv.invoiceNumber);
+      const sourceInvoice = invoices.find(inv => String(inv.billClass || '').toUpperCase() === fiscalClass);
       if (!sourceInvoice || !sourceInvoice.invoiceNumber) {
         throw new Error('SOURCE_' + fiscalClass + '_INVOICE_REFERENCE_REQUIRED');
       }
@@ -109,13 +108,21 @@ class InvoiceCorrectionDocumentModel {
       const barSupplierName = barConfig.separateExciseLicence && barConfig.licenceName ? barConfig.licenceName : supplierName;
       const barSupplierAddress = barConfig.separateExciseLicence && barConfig.address ? barConfig.address : supplierAddress;
       const supplierVatTin = String(barConfig.vatTin || sourceInvoice.vatTin || '').trim();
-      if (isGst && (!supplierName || !supplierAddress || !/^[0-9A-Z]{15}$/.test(supplierGstin))) {
+      if (isServiceChargeOnly) {
+        if (!supplierName || !supplierAddress) throw new Error('CORRECTION_SUPPLIER_IDENTITY_REQUIRED');
+      } else if (isGst && (!supplierName || !supplierAddress || !/^[0-9A-Z]{15}$/.test(supplierGstin))) {
         throw new Error('VALID_GST_SUPPLIER_IDENTITY_REQUIRED');
-      }
-      if (!isGst && (!barSupplierName || !barSupplierAddress || !supplierVatTin)) {
+      } else if (!isGst && (!barSupplierName || !barSupplierAddress || !supplierVatTin)) {
         throw new Error('MAHARASHTRA_VAT_SUPPLIER_IDENTITY_REQUIRED');
       }
 
+      prepared.push({ adjustment, fiscalClass, taxableDelta, taxDelta, serviceChargeDelta, totalDelta, isServiceChargeOnly, isGst, direction, series, sourceInvoice, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin });
+    }
+
+    if (!prepared.length) throw new Error('NO_FISCAL_CORRECTION_DOCUMENT_REQUIRED');
+    const documents = [];
+    for (const entry of prepared) {
+      const { adjustment, fiscalClass, taxableDelta, taxDelta, serviceChargeDelta, totalDelta, isServiceChargeOnly, isGst, direction, series, sourceInvoice, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin } = entry;
       const seriesNo = await this._allocateNumber(tenantId, series, financialYear);
       const taxLineDeltas = (Array.isArray(adjustment.taxLineAdjustments)
         ? adjustment.taxLineAdjustments : []).map(line => ({
@@ -212,9 +219,11 @@ class InvoiceCorrectionDocumentModel {
       '<div class="row"><span>' + esc(line.type) + ' (' + Number(line.rate || 0) +
       '%)</span><strong>' + moneyText(line.amount) + '</strong></div>'
     ).join('');
-    const supplierId = document.fiscalClass === 'FOOD'
-      ? 'GSTIN: ' + esc(document.supplier.gstin)
-      : 'Maharashtra VAT TIN: ' + esc(document.supplier.vatTin);
+    const supplierId = String(document.documentType || '').startsWith('SERVICE_CHARGE_')
+      ? 'Internal non-taxable adjustment'
+      : document.fiscalClass === 'FOOD'
+        ? 'GSTIN: ' + esc(document.supplier.gstin)
+        : 'Maharashtra VAT TIN: ' + esc(document.supplier.vatTin);
     return '<article class="correction-note">' +
       '<h1>' + esc(document.documentTitle) + '</h1>' +
       '<h2>' + esc(document.supplier.name) + '</h2><p>' + esc(document.supplier.address) +
