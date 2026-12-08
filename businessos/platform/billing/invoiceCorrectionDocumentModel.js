@@ -53,15 +53,19 @@ class InvoiceCorrectionDocumentModel {
     if (!correction || !correction.id || !tenantId) throw new Error('CORRECTION_DOCUMENT_CONTEXT_REQUIRED');
     if (!Array.isArray(invoices) || !invoices.length) throw new Error('ORIGINAL_INVOICE_REFERENCE_REQUIRED');
 
-    const config = invoices[0].taxConfigurationSnapshot || taxConfigurationModel.getTaxConfiguration(tenantId);
-    const supplierAddress = invoices[0].address || '';
-    const supplierName = invoices[0].restaurantName || '';
+    const config = invoices[0].taxConfigurationSnapshot;
+    if (!config || typeof config !== 'object') throw new Error('ORIGINAL_TAX_CONFIGURATION_SNAPSHOT_REQUIRED');
+    const gstRegistration = config.gstRegistration || {};
+    const barConfig = config.barBilling || {};
+    const supplierAddress = gstRegistration.address || invoices[0].address || '';
+    const supplierName = gstRegistration.legalName || invoices[0].restaurantName || '';
     const recipientName = String(recipient.name || '').trim();
     const recipientAddress = String(recipient.address || '').trim();
     const recipientGstin = String(recipient.gstin || '').trim().toUpperCase();
     const recipientState = String(recipient.state || '').trim();
     if (!recipientName) throw new Error('CORRECTION_RECIPIENT_NAME_REQUIRED');
     const recipientStateCode = String(recipient.stateCode || '').trim();
+    if (recipientGstin && !/^[0-9A-Z]{15}$/.test(recipientGstin)) throw new Error('INVALID_RECIPIENT_GSTIN');
     if (!recipientAddress || (!recipientGstin && (!recipientState || !recipientStateCode))) {
       throw new Error('UNREGISTERED_RECIPIENT_ADDRESS_AND_STATE_REQUIRED');
     }
@@ -92,13 +96,14 @@ class InvoiceCorrectionDocumentModel {
         throw new Error('SOURCE_' + fiscalClass + '_INVOICE_REFERENCE_REQUIRED');
       }
 
-      const supplierGstin = String(sourceInvoice.gstin || '').trim().toUpperCase();
-      const barConfig = config && config.barBilling ? config.barBilling : {};
+      const supplierGstin = String(gstRegistration.gstin || sourceInvoice.gstin || '').trim().toUpperCase();
+      const barSupplierName = barConfig.separateExciseLicence && barConfig.licenceName ? barConfig.licenceName : supplierName;
+      const barSupplierAddress = barConfig.separateExciseLicence && barConfig.address ? barConfig.address : supplierAddress;
       const supplierVatTin = String(barConfig.vatTin || sourceInvoice.vatTin || '').trim();
       if (isGst && (!supplierName || !supplierAddress || !/^[0-9A-Z]{15}$/.test(supplierGstin))) {
         throw new Error('VALID_GST_SUPPLIER_IDENTITY_REQUIRED');
       }
-      if (!isGst && (!supplierName || !supplierAddress || !supplierVatTin)) {
+      if (!isGst && (!barSupplierName || !barSupplierAddress || !supplierVatTin)) {
         throw new Error('MAHARASHTRA_VAT_SUPPLIER_IDENTITY_REQUIRED');
       }
 
@@ -124,7 +129,8 @@ class InvoiceCorrectionDocumentModel {
         originalInvoiceNumber: sourceInvoice.invoiceNumber,
         originalInvoiceDate: sourceInvoice.issuedAt || sourceInvoice.createdAt || '',
         supplier: {
-          name: supplierName, address: supplierAddress,
+          name: isGst ? supplierName : barSupplierName,
+          address: isGst ? supplierAddress : barSupplierAddress,
           gstin: isGst ? supplierGstin : '',
           vatTin: isGst ? '' : supplierVatTin
         },
