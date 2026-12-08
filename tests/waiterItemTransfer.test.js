@@ -62,3 +62,8 @@ test('waiter session header exposes the whole-table transfer action', () => {
   assert.match(waiterView, /itemTransferService\.transferSessionToTable\(/);
   assert.match(waiterView, /Available destination table/);
 });
+
+test('waiter empty-session close button uses backend reconciliation rather than raw order count', () => {
+  assert.match(waiterView, /sessionStateMachine\.getEmptySessionCloseStatus\(/);
+  assert.match(waiterView, /emptyCloseStatus\.canClose/);
+});
