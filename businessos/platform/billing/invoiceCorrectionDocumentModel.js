@@ -68,6 +68,7 @@ class InvoiceCorrectionDocumentModel {
     if (!recipientAddress || (!recipientGstin && (!recipientState || !recipientStateCode))) {
       throw new Error('UNREGISTERED_RECIPIENT_ADDRESS_AND_STATE_REQUIRED');
     }
+    if (!String(issuedBy || '').trim()) throw new Error('AUTHORISED_SIGNATORY_REQUIRED');
 
     const adjustments = Array.isArray(correction.taxAdjustments) ? correction.taxAdjustments : [];
     const documents = [];
