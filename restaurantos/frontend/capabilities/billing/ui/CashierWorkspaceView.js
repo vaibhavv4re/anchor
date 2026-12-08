@@ -975,7 +975,17 @@ export class CashierWorkspaceView {
         if (Math.abs(preview.originalGrandTotal - invoiceTotal) > .02) {
           throw new Error('The saved tax engine preview does not reconcile to the issued invoice total. This bill needs manual investigation; no correction was recorded.');
         }
-        const changes = getChanges();
+        const changes = getChanges().map(change => {
+          const taxLine = (preview.original.lineTaxes || []).find(line =>
+            (change.itemId && String(line.itemCode || '') === String(change.itemId)) ||
+            String(line.name || '') === String(change.itemName || '')
+          );
+          return {
+            ...change,
+            taxCategoryCode: taxLine ? taxLine.taxCategoryCode : change.taxCategoryCode,
+            fiscalClass: taxLine && String(taxLine.taxType || '').toUpperCase() === 'LIQUOR_VAT' ? 'BAR' : 'FOOD'
+          };
+        });
         const recipient = {
           name: modal.querySelector('#invoice-correction-recipient-name').value.trim(),
           address: modal.querySelector('#invoice-correction-recipient-address').value.trim(),
