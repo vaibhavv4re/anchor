@@ -195,7 +195,8 @@ class InvoiceCorrectionDocumentModel {
       '<div class="row"><span>Original invoice</span><strong>' + esc(document.originalInvoiceNumber) + '</strong></div>' +
       '<div class="row"><span>Original invoice date</span><strong>' + esc(document.originalInvoiceDate) + '</strong></div>' +
       '<h3>Recipient</h3><p>' + esc(document.recipient.name) + '</p><p>' +
-      esc(document.recipient.address) + '</p><p>' + esc(document.recipient.gstin || 'Unregistered recipient') + '</p>' +
+      esc(document.recipient.address) + '</p><p>' + esc(document.recipient.gstin || 'Unregistered recipient') + '</p><p>' +
+      esc([document.recipient.state, document.recipient.stateCode].filter(Boolean).join(' · ')) + '</p>' +
       '<h3>Reason</h3><p>' + esc(document.reason) + '</p>' +
       '<table><thead><tr><th>Item</th><th>Qty</th><th>Original rate</th><th>Corrected rate</th></tr></thead><tbody>' +
       lines + '</tbody></table><hr/>' +
