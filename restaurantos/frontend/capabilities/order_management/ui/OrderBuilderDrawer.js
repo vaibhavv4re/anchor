@@ -16,6 +16,11 @@ export class OrderBuilderDrawer {
     this.isCollapsed = true;
   }
 
+  setDraftItems(draftItems = []) {
+    this.draftItems = Array.isArray(draftItems) ? draftItems : [];
+    if (this.container) this.updateContent();
+  }
+
   render() {
     this.container = document.createElement('div');
     this.container.className = `card order-builder-drawer animate-fade-in${this.isCollapsed ? ' is-collapsed' : ''}`;

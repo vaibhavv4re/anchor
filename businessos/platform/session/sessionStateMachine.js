@@ -37,25 +37,75 @@ class SessionStateMachine {
    * It must never discard an order, unsent waiter draft, bill revision, invoice,
    * or payment. Paid sessions continue through the existing close lifecycle.
    */
-  _getEmptySessionCloseBlocker(session) {
-    if (session.status === SessionMilestones.PAYMENT_RECEIVED) return null;
+  /**
+   * Reconcile operational and financial records before allowing an empty-session
+   * close. Historical order/ticket rows are retained; only live billable lines
+   * prevent closure. Financial documents always require the normal cashier flow.
+   */
+  getEmptySessionCloseStatus(sessionId, tenantId = null, draftItems = null) {
+    const session = sessionModel.getSession(sessionId, tenantId);
+    if (!session) return { canClose: false, reason: 'Session not found.' };
+    if (session.status === SessionMilestones.PAYMENT_RECEIVED) return { canClose: false, reason: 'Use the paid-session close action.' };
+    if ([SessionMilestones.BILL_GENERATED, 'CLOSED'].includes(String(session.status || '').toUpperCase())
+      || ['GENERATED', 'PAID'].includes(String(session.billStatus || '').toUpperCase())) {
+      return { canClose: false, reason: 'This session has entered the billing or settlement workflow.' };
+    }
+
     const id = session.id || session.sessionId;
-    const sameSession = row => row && (row.sessionId === id || row.session_id === id || row.sourceSessionId === id || row.data?.sessionId === id || row.data?.session_id === id);
+    const targetTenantId = session.tenantId || session.tenant_id || tenantId || null;
+    const sameSession = row => row && (
+      row.sessionId === id || row.session_id === id || row.sourceSessionId === id
+      || row.data?.sessionId === id || row.data?.session_id === id
+    );
     const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
     const rows = name => {
-      const local = offlineStore.getCollection(name) || [];
-      const cloud = dg?.getCachedCollection?.(name, session.tenantId || session.tenant_id) || [];
-      return [...local, ...cloud];
+      const local = offlineStore.getCollection(name, targetTenantId) || [];
+      const cloud = dg?.getCachedCollection?.(name, targetTenantId) || [];
+      const byId = new Map();
+      [...local, ...cloud].filter(Boolean).forEach(row => byId.set(row.id || row.invoiceId || row.paymentId || row.ticketId || JSON.stringify(row), row));
+      return Array.from(byId.values()).filter(sameSession);
     };
+
     const drafts = offlineStore.getCollection('order_drafts') || {};
     const draft = drafts && !Array.isArray(drafts) ? drafts[id] : null;
-    if (draft && Array.isArray(draft.items) && draft.items.length) return 'This session has unsent draft items. Remove them before closing the session.';
-    if (rows('orders').some(sameSession)) return 'This session already has an order. It cannot be closed as an empty session.';
-    if (rows('tickets').some(sameSession)) return 'This session already has kitchen/bar tickets. It cannot be closed as an empty session.';
-    if (billRevisionModel.getRevisionsForSession(id, session.tenantId || session.tenant_id || null).length) return 'This session has a bill revision. Use the normal billing and payment workflow.';
-    if (rows('invoices').some(sameSession)) return 'This session has an invoice and cannot be closed as empty.';
-    if (rows('payments').some(sameSession)) return 'This session has payment activity and cannot be closed as empty.';
-    return null;
+    const pendingDraft = Array.isArray(draftItems) ? draftItems : (Array.isArray(draft?.items) ? draft.items : []);
+    if (pendingDraft.length) return { canClose: false, reason: 'This session has unsent draft items. Remove them before closing.' };
+
+    const removed = status => ['CANCELLED', 'VOIDED', 'TRANSFERRED_OUT', 'REJECTED'].includes(String(status || '').toUpperCase());
+    const orders = rows('orders');
+    const activeOrder = orders.find(order => (order.items || []).some(item => {
+      const status = item.itemStatus || item.status || order.orderStatus || order.status || 'CONFIRMED';
+      return !removed(status);
+    }));
+    if (activeOrder) return { canClose: false, reason: 'This session still has active order items. Cancel or transfer them before closing.' };
+
+    // Ticket rows can exist both standalone and embedded in orders. Reconcile
+    // both representations and deduplicate by stable ticket identity.
+    const ticketMap = new Map();
+    [...rows('tickets'), ...orders.flatMap(order => Array.isArray(order.tickets) ? order.tickets : (order.data?.tickets || []))]
+      .filter(ticket => ticket && (ticket.sessionId === id || ticket.session_id === id || ticket.data?.sessionId === id || ticket.data?.session_id === id))
+      .forEach(ticket => ticketMap.set(ticket.ticketId || ticket.id || JSON.stringify(ticket), ticket));
+    const activeTicket = Array.from(ticketMap.values()).find(ticket => {
+      if (removed(ticket.status)) return false;
+      return (ticket.items || []).some(item => {
+        const status = item.itemStatus || item.status || ticket.status || 'QUEUED';
+        return !removed(status);
+      });
+    });
+    if (activeTicket) return { canClose: false, reason: 'This session still has active KOT/BOT items. Resolve them before closing.' };
+
+    if (billRevisionModel.getRevisionsForSession(id, targetTenantId).length) {
+      return { canClose: false, reason: 'This session has a bill revision. Use the normal billing and payment workflow.' };
+    }
+    if (rows('invoices').length) return { canClose: false, reason: 'This session has an invoice and cannot be closed as empty.' };
+    if (rows('payments').length) return { canClose: false, reason: 'This session has payment activity and cannot be closed as empty.' };
+
+    return { canClose: true, reason: null };
+  }
+
+  _getEmptySessionCloseBlocker(session) {
+    const result = this.getEmptySessionCloseStatus(session.id || session.sessionId, session.tenantId || session.tenant_id);
+    return result.canClose ? null : result.reason;
   }
 
   /**
