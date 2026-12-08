@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const service = readFileSync(
+  new URL('../businessos/platform/ordering/itemTransferService.js', import.meta.url),
+  'utf8'
+);
+const waiterView = readFileSync(
+  new URL('../restaurantos/frontend/capabilities/guest_service/ui/ActiveSessionView.js', import.meta.url),
+  'utf8'
+);
+
+test('waiter item transfer is restricted to queued production lines', () => {
+  assert.match(service, /if\s*\(status\s*!==\s*'QUEUED'\)\s*return\s*\{\s*success:\s*false,\s*error:\s*'ONLY_QUEUED_ITEMS_CAN_BE_MOVED'/);
+});
+
+test('transfer requires two distinct active sessions and rejects finalized bills', () => {
+  assert.match(service, /sourceSessionId\s*===\s*destinationSessionId/);
+  assert.match(service, /SOURCE_SESSION_NOT_TRANSFERABLE/);
+  assert.match(service, /DESTINATION_BILL_LOCKED/);
+});
+
+test('transfer retains source history and marks the original line as transferred out', () => {
+  assert.match(service, /transferStatus:\s*'TRANSFERRED_OUT'/);
+  assert.match(service, /transferredToSessionId:\s*destinationSessionId/);
+  assert.match(service, /ORDER_ITEM_TRANSFERRED_OUT/);
+  assert.match(service, /ORDER_ITEM_TRANSFERRED_IN/);
+});
+
+test('destination receives a new order through the normal KOT/BOT routing pipeline', () => {
+  assert.match(service, /orderModel\.createOrder\(/);
+  assert.match(service, /await orderModel\.syncConfirmedOrder\(destinationOrder\)/);
+  assert.match(service, /transferredFrom/);
+});
+
+test('waiter UI exposes Move only for queued items and invokes the transfer service', () => {
+  assert.match(waiterView, /isQueued\s*&&\s*!openRequest\s*&&\s*item\.ticketId\s*&&\s*item\.orderId/);
+  assert.match(waiterView, /itemTransferService\.transferQueuedItem\(/);
+  assert.match(waiterView, /Destination table/);
+});
