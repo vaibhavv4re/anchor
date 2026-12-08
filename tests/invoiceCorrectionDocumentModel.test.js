@@ -58,7 +58,7 @@ test('creates separate GST credit and Maharashtra VAT credit documents with inde
       ]
     },
     invoices,
-    recipient: { name: 'Walk-in customer', address: 'Mumbai', state: 'Maharashtra' },
+    recipient: { name: 'Walk-in customer', address: 'Mumbai', state: 'Maharashtra', stateCode: '27' },
     issuedBy: 'Test Cashier',
     tenantId: 'tenant-test',
     taxIncidenceNotPassedOn: true
@@ -89,7 +89,7 @@ test('rejects missing recipient identity and refuses local-only numbering', asyn
   await assert.rejects(() => invoiceCorrectionDocumentModel.createDocuments({
     correction: { id: 'ICN-TEST-3', reason: 'Price correction', taxAdjustments: [{ fiscalClass: 'FOOD', taxableDelta: -1, taxDelta: -0.05 }] },
     invoices: [invoices[0]],
-    recipient: { name: 'Customer', address: 'Mumbai', state: 'Maharashtra' },
+    recipient: { name: 'Customer', address: 'Mumbai', state: 'Maharashtra', stateCode: '27' },
     tenantId: 'tenant-test'
   }), /CORRECTION_DOCUMENT_NUMBER_ALLOCATION_FAILED/);
 });
