@@ -131,6 +131,19 @@ test('empty-session close remains blocked when bill revisions, invoices or payme
   assert.match(sessionStateMachine.transitionMilestone(paidActivity.id, SessionMilestones.CLOSED, 'WAITER').error, /payment activity/i);
 });
 
+test('stale order header subtotal is not shown when no billable item lines remain', () => {
+  resetOperationalCollections();
+  const session = sessionModel.createSession({ tableNumber: 101, tenantId, assignedWaiterId: 'waiter-test' });
+  offlineStore.setCollection('orders', [{
+    id: 'order-stale-total', sessionId: session.id, tenantId, subtotal: 130,
+    items: [{ lineItemId: 'line-voided', name: 'Voided dish', price: 130, quantity: 1, itemStatus: 'VOIDED' }]
+  }]);
+  const projection = sessionProjectionService.getSessionProjection(session.id, tenantId);
+  assert.equal(projection.itemizedList.length, 0);
+  assert.equal(projection.subtotal, 0);
+  assert.equal(projection.grandTotal, 0);
+});
+
 test('cashier builder uses full-screen menu browser with explicit variants and fiscal category selection', () => {
   const source = readFileSync(new URL('../restaurantos/frontend/capabilities/billing/ui/CashierEmergencyBillModal.js', import.meta.url), 'utf8');
   assert.match(source, /new MenuBrowserView/);
