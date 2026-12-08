@@ -140,7 +140,7 @@ export function createLocalApi(database) {
       const result=await database.query("SELECT id,order_id,station,payload,status,created_at FROM anchor_local_tickets WHERE tenant_id=$1 AND station=$2 AND status IN ('QUEUED','PREPARING') ORDER BY created_at",[actor.tenant_id,station]);
       return send(response,200,{tickets:result.rows});
     }
-    const ticketStateMatch=url.pathname.match(/^\\/api\\/production\\/tickets\\/([0-9a-f-]{36})\\/state$/i);
+    const ticketStateMatch=url.pathname.match(/^\/api\/production\/tickets\/([0-9a-f-]{36})\/state$/i);
     if(request.method==="POST"&&ticketStateMatch){
       const body=await readJson(request);
       const next=String(body.status||"").toUpperCase();
