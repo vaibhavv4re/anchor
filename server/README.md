@@ -32,7 +32,15 @@ The server applies versioned local migrations on startup. It does not load `.env
 
 ## Provisioning
 
-Provisioning/seed import is not included yet. The next setup utility must create the first tenant/admin and import the restaurant's dining areas, tables, staff and menu from an explicit local export. Do not manually insert plaintext PINs; use `hashPin` from `src/security.mjs` when provisioning staff.
+First-run provisioning creates the tenant and first administrator and imports dining areas, tables and menu rows from a local JSON seed. Copy `seed.example.json` to a private `seed.json`, edit it with the restaurant's actual data, then run:
+
+```powershell
+$env:ANCHOR_SEED_FILE = ".\\seed.json"
+$env:ANCHOR_ADMIN_PIN = "choose-a-private-4-to-8-digit-pin"
+npm run setup
+```
+
+The setup command is one-time: it refuses to run if any local staff already exists. The administrator PIN is hashed with scrypt and is never written to the seed file or database as plaintext. Do not commit your private seed file.
 
 ## API implemented
 
@@ -43,7 +51,8 @@ Provisioning/seed import is not included yet. The next setup utility must create
 - `GET /api/menu` — authenticated
 - `POST /api/sessions` — authenticated waiter/manager/admin/owner; body `{ "tableId": "..." }`
 - `POST /api/orders` — authenticated waiter/manager/admin/owner; requires `sessionId`, `items: [{ "itemCode": "...", "quantity": 1 }]` and unique `idempotencyKey`
-- `GET /api/production/queue?station=KITCHEN|BAR` — authenticated
+- `GET /api/production/queue?station=KITCHEN|BAR` — station-role authorized
+- `POST /api/production/tickets/:uuid/state` — authorized station transition `QUEUED → PREPARING → READY`
 
 Every API request is local; no cloud fallback exists. Price and item identity are resolved from the server-side local menu, not trusted from client-supplied prices.
 
