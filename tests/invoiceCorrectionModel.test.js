@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { offlineStore } from '../businessos/platform/offline_store/offlineStore.js';
 import { invoiceCorrectionModel } from '../businessos/platform/billing/invoiceCorrectionModel.js';
 import { paymentModel } from '../businessos/platform/billing/paymentModel.js';
+import { taxConfigurationModel } from '../businessos/platform/accounting/taxConfigurationModel.js';
 
 const validInput = overrides => ({
   sessionId: 'session-correction-1',
@@ -116,4 +117,24 @@ test('payment correction appends reversal and actual collection without mutating
   });
   assert.equal(replay.length, 2);
   assert.equal(paymentModel.getPaymentsForSession('session-payment-correction', 'tenant-payment-correction').length, 3);
+});
+
+
+test('correction preview reuses invoice-time tax snapshot and keeps GST / VAT fiscal sections separate', () => {
+  const config = taxConfigurationModel.getDefaultConfiguration('tenant-preview-test');
+  const preview = invoiceCorrectionModel.previewCorrection({
+    tenantId: 'tenant-preview-test',
+    config,
+    includeServiceCharge: true,
+    items: [
+      { itemId: 'food-1', itemCode: 'FOOD-1', name: 'Food item', quantity: 1, price: 220, lineTotal: 220, fiscalClassification: 'FOOD' },
+      { itemId: 'bar-1', itemCode: 'BAR-1', name: 'Beer', quantity: 1, price: 100, lineTotal: 100, fiscalClassification: 'BEER' }
+    ],
+    priceChanges: [{ itemId: 'food-1', correctedUnitPrice: 200 }]
+  });
+  assert.ok(preview.correctedGrandTotal < preview.originalGrandTotal);
+  assert.equal(preview.taxAdjustments.find(row => row.fiscalClass === 'FOOD').taxableDelta, -20);
+  assert.equal(preview.taxAdjustments.find(row => row.fiscalClass === 'FOOD').taxDelta, -1);
+  assert.equal(preview.taxAdjustments.some(row => row.fiscalClass === 'BAR'), false);
+  assert.equal(preview.corrected.fiscalSections.find(row => row.section === 'BAR').vatAmount, 10);
 });
