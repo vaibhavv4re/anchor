@@ -267,6 +267,9 @@ class PaymentModel {
       .filter(row => row && (row.status === 'SETTLED' || !row.status)
         && !(row.correctionId || row.correction_id) && Number(row.amount) > 0);
     if (!existing.length && !originals.length) throw new Error('ORIGINAL_SETTLED_PAYMENTS_NOT_FOUND');
+    if (originals.some(row => !allowed.includes(String(row.paymentMethod || row.payment_method || '').toUpperCase()))) {
+      throw new Error('UNKNOWN_ORIGINAL_PAYMENT_TENDER');
+    }
 
     const now = new Date().toISOString();
     const makeRow = (source, entryType, amount, method, referenceNo, index) => {
