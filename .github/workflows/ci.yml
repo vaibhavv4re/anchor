@@ -87,6 +87,7 @@ jobs:
           test -f supabase/sequences.sql       || { echo "missing sequences.sql"; exit 1; }
           test -f supabase/backfill_pin_hash.sql || { echo "missing backfill_pin_hash.sql"; exit 1; }
           test -f supabase/functions/pin-login/index.ts || { echo "missing pin-login function"; exit 1; }
+          test -f supabase/migrations/20261209000000_add_invoice_correction_document_sequences.sql || { echo "missing correction document sequence migration"; exit 1; }
 
       - name: Guard against committed production secrets
         # The service_role key must never appear in the shipped source tree.
