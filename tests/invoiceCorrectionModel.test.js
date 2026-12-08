@@ -227,6 +227,7 @@ test('DataGateway createWithStatus distinguishes acknowledged writes from queued
   const localAdapter = {
     rows: [],
     create(collection, record) { this.rows.push({ collection, ...record }); },
+    getById(collection, id) { return this.rows.find(row => row.collection === collection && row.id === id) || null; },
     update(collection, id, record) {
       const index = this.rows.findIndex(row => row.collection === collection && row.id === id);
       if (index >= 0) this.rows[index] = { collection, ...record };
