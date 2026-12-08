@@ -84,7 +84,7 @@ CREATE POLICY tenant_isolation_invoice_correction_document_sequences
 REVOKE ALL ON public.invoice_correction_document_sequences FROM anon, authenticated;
 
 -- The privileged allocator lives in the non-exposed private schema. Its only
--- exposed entry point is the narrow SECURITY INVOKER wrapper below.
+-- exposed entry point is the narrow SECURITY DEFINER wrapper below.
 CREATE OR REPLACE FUNCTION private.allocate_invoice_correction_document_number(
   p_tenant_id text,
   p_document_series text,
