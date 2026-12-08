@@ -152,7 +152,7 @@ class InvoiceCorrectionModel {
     correctedGrandTotal, actualPaidAmount, lineChanges = [], submittedBy,
     submittedByName, tenantId = null, operationId = null, taxAdjustments = [],
     paymentMethod = null, correctionDocumentType = 'PENDING_TAX_RULE_VALIDATION',
-    correctionDocuments = [], correctionId = null
+    correctionDocuments = [], correctionId = null, deferCloudSync = false
   } = {}) {
     const tenant = this._tenantId(tenantId);
     const key = idempotencyKey(operationId);
@@ -236,9 +236,24 @@ class InvoiceCorrectionModel {
     };
 
     offlineStore.appendItem('invoice_corrections', correction);
-    this._syncToCloud(correction);
+    if (!deferCloudSync) this._syncToCloud(correction);
     platformEventBus.publish('invoice_correction:recorded', correction);
     return correction;
+  }
+
+  async syncToCloudAndConfirm(correction) {
+    if (!correction || !correction.id) throw new Error('CORRECTION_RECORD_REQUIRED');
+    const dg = this._dataGateway();
+    if (!dg || typeof dg.createWithStatus !== 'function') {
+      throw new Error('CORRECTION_CLOUD_PERSISTENCE_UNAVAILABLE');
+    }
+    if (dg.isOnline === false) throw new Error('CORRECTION_CLOUD_PERSISTENCE_REQUIRES_ONLINE_CONNECTION');
+    const outcome = await dg.createWithStatus('invoice_corrections', correction);
+    if (!outcome || outcome.status !== 'synced') {
+      throw new Error('CORRECTION_CLOUD_PERSISTENCE_PENDING: ' +
+        (outcome && outcome.error && outcome.error.message ? outcome.error.message : 'Cloud write was queued, not acknowledged'));
+    }
+    return outcome.record || correction;
   }
 
   _syncToCloud(correction) {
