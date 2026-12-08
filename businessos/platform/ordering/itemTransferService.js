@@ -9,6 +9,8 @@ import { offlineStore } from '../offline_store/offlineStore.js';
 import { sessionAuditModel } from '../session/sessionAuditModel.js';
 import { sessionProjectionService } from '../session/sessionProjectionService.js';
 import { platformEventBus } from '../events/platformEvents.js';
+import { tableMasterModel } from '../layout/tableMasterModel.js';
+import { tableStateMachine, PhysicalTableStates } from '../table_state/tableStateMachine.js';
 
 class ItemTransferService {
   _tenantId(value = null) {
@@ -51,6 +53,138 @@ class ItemTransferService {
     });
     order.tickets = embedded;
     order.data = { ...(order.data || {}), tickets: embedded, items: order.items };
+  }
+
+  /**
+   * Move an entire active session to an unoccupied physical table.
+   * Session identity and billing history stay intact; linked orders and ticket
+   * snapshots are retagged so waiter, KDS/BDS and cashier projections agree.
+   */
+  async transferSessionToTable({ sessionId, destinationTableId, reason = '', tenantId = null } = {}) {
+    const targetTenantId = this._tenantId(tenantId);
+    if (!sessionId || !destinationTableId) return { success: false, error: 'TRANSFER_DETAILS_REQUIRED' };
+
+    const sourceSession = sessionModel.getSession(sessionId, targetTenantId);
+    if (!sourceSession) return { success: false, error: 'SOURCE_SESSION_NOT_FOUND' };
+    if (['CLOSED', 'BILL_GENERATED', 'PAYMENT_RECEIVED'].includes(String(sourceSession.status || '').toUpperCase())
+      || ['GENERATED', 'PAID'].includes(String(sourceSession.billStatus || '').toUpperCase())) {
+      return { success: false, error: 'SOURCE_SESSION_LOCKED' };
+    }
+
+    const destination = tableMasterModel.getTableMaster(destinationTableId);
+    if (!destination) return { success: false, error: 'DESTINATION_TABLE_NOT_FOUND' };
+    if (destination.tenantId && destination.tenantId !== targetTenantId) {
+      return { success: false, error: 'DESTINATION_TENANT_MISMATCH' };
+    }
+    if (String(sourceSession.tableId || '') === String(destination.id)
+      || String(sourceSession.tableCode || '').toLowerCase() === String(destination.tableCode || '').toLowerCase()) {
+      return { success: false, error: 'SAME_TABLE' };
+    }
+    const existingSession = sessionModel.getActiveSessionForTable(destination.id, targetTenantId);
+    if (existingSession) return { success: false, error: 'DESTINATION_TABLE_OCCUPIED' };
+    const runtime = tableStateMachine.getTableRuntimeState(destination.id, targetTenantId);
+    if (runtime.currentState !== PhysicalTableStates.AVAILABLE) {
+      return { success: false, error: 'DESTINATION_TABLE_NOT_AVAILABLE' };
+    }
+
+    const now = new Date().toISOString();
+    const transferId = 'tblxfer_' + Math.random().toString(36).slice(2, 11);
+    const previousTable = sourceSession.tableCode || sourceSession.tableNumber;
+    const updates = {
+      tableId: destination.id,
+      tableNumber: destination.tableNumber,
+      tableCode: destination.tableCode,
+      table_id: destination.id,
+      table_number: destination.tableNumber,
+      table_code: destination.tableCode,
+      lastActivityAt: now,
+      updatedAt: now,
+      lastTableTransferId: transferId
+    };
+    const updatedSession = sessionModel.updateSession(sessionId, updates, targetTenantId);
+    if (!updatedSession) return { success: false, error: 'SESSION_UPDATE_FAILED' };
+
+    const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
+    const orders = orderModel.getOrdersForSession(sessionId, targetTenantId);
+    const changedOrders = [];
+    for (const order of orders) {
+      Object.assign(order, {
+        tableId: destination.id, table_id: destination.id,
+        tableNumber: destination.tableNumber, table_number: destination.tableNumber,
+        tableCode: destination.tableCode, table_code: destination.tableCode,
+        updatedAt: now
+      });
+      if (order.data && typeof order.data === 'object') {
+        order.data = { ...order.data, tableId: destination.id, table_id: destination.id,
+          tableNumber: destination.tableNumber, table_number: destination.tableNumber,
+          tableCode: destination.tableCode, table_code: destination.tableCode };
+      }
+      const embedded = Array.isArray(order.tickets) ? order.tickets : (order.data?.tickets || []);
+      embedded.forEach(ticket => Object.assign(ticket, {
+        tableId: destination.id, table_id: destination.id,
+        tableNumber: destination.tableNumber, table_number: destination.tableNumber,
+        tableCode: destination.tableCode, table_code: destination.tableCode,
+        sessionId, session_id: sessionId, updatedAt: now
+      }));
+      order.tickets = embedded;
+      order.data = { ...(order.data || {}), tickets: embedded, items: order.items };
+      const localOrders = offlineStore.getCollection('orders') || [];
+      const idx = localOrders.findIndex(row => (row.id || row.orderId) === (order.id || order.orderId));
+      if (idx >= 0) localOrders[idx] = order; else localOrders.push(order);
+      offlineStore.setCollection('orders', localOrders);
+      if (dg?.update) {
+        try { await dg.update('orders', order.id || order.orderId, order); }
+        catch (error) { console.warn('[itemTransferService] Order table transfer sync pending:', error.message); }
+      }
+      changedOrders.push(order);
+    }
+
+    // Update standalone KOT/BOT rows as well as embedded ticket snapshots.
+    const standaloneTickets = offlineStore.getCollection('tickets') || [];
+    const linkedTicketIds = new Set();
+    changedOrders.forEach(order => {
+      const embedded = Array.isArray(order.tickets) ? order.tickets : [];
+      embedded.forEach(ticket => linkedTicketIds.add(ticket.ticketId || ticket.id));
+    });
+    const changedTickets = [];
+    standaloneTickets.forEach(ticket => {
+      if (!linkedTicketIds.has(ticket.ticketId || ticket.id)) return;
+      Object.assign(ticket, {
+        tableId: destination.id, table_id: destination.id,
+        tableNumber: destination.tableNumber, table_number: destination.tableNumber,
+        tableCode: destination.tableCode, table_code: destination.tableCode,
+        sessionId, session_id: sessionId, updatedAt: now
+      });
+      changedTickets.push(ticket);
+    });
+    if (changedTickets.length) {
+      offlineStore.setCollection('tickets', standaloneTickets);
+      if (dg?.update) {
+        for (const ticket of changedTickets) {
+          try { await dg.update('tickets', ticket.id || ticket.ticketId, ticket); }
+          catch (error) { console.warn('[itemTransferService] Ticket table transfer sync pending:', error.message); }
+        }
+      }
+    }
+
+    const auditMetadata = {
+      transferId, sourceSessionId: sessionId, previousTable,
+      destinationTable: destination.tableCode, destinationTableId: destination.id,
+      affectedOrderIds: changedOrders.map(order => order.id || order.orderId),
+      affectedTicketIds: Array.from(linkedTicketIds), reason: String(reason || '').trim()
+    };
+    sessionAuditModel.logEvent({
+      sessionId, tableNumber: destination.tableNumber, eventType: 'SESSION_TABLE_TRANSFERRED',
+      actorRole: 'WAITER',
+      description: `Session moved from Table ${previousTable} to Table ${destination.tableCode}`,
+      metadata: auditMetadata, tenantId: targetTenantId
+    });
+    platformEventBus.publish('session:table_transferred', { ...auditMetadata, sessionId, tenantId: targetTenantId, timestamp: now });
+    platformEventBus.publish('table:state:changed', { tableNumber: destination.tableNumber, tableCode: destination.tableCode, newState: 'OCCUPIED', sessionId, tenantId: targetTenantId });
+    const projection = sessionProjectionService.getSessionProjection(sessionId, targetTenantId);
+    if (projection) platformEventBus.publish('session:projection:updated', projection);
+
+    return { success: true, transferId, session: updatedSession, previousTable, destinationTable: destination };
   }
 
   async transferQueuedItem({ sourceSessionId, orderId, lineItemId, ticketId, destinationSessionId, reason = '', tenantId = null } = {}) {
