@@ -68,13 +68,13 @@ class InvoiceCorrectionDocumentModel {
     const recipientAddress = String(recipient.address || '').trim();
     const recipientGstin = String(recipient.gstin || '').trim().toUpperCase();
     const recipientState = String(recipient.state || '').trim();
-    const recipientStateCode = String(recipient.stateCode || '').trim();
+    const recipientStateCode = String(recipient.stateCode || (recipientGstin ? recipientGstin.slice(0, 2) : '')).trim();
     if (!recipientName) throw new Error('CORRECTION_RECIPIENT_NAME_REQUIRED');
     if (recipientGstin && !/^[0-9A-Z]{15}$/.test(recipientGstin)) throw new Error('INVALID_RECIPIENT_GSTIN');
-    if (!recipientAddress || (!recipientGstin && (!recipientState || !/^\d{2}$/.test(recipientStateCode)))) {
-      throw new Error('UNREGISTERED_RECIPIENT_ADDRESS_AND_STATE_REQUIRED');
+    if (!recipientAddress || !recipientState || !/^\d{2}$/.test(recipientStateCode)) {
+      throw new Error('CORRECTION_RECIPIENT_ADDRESS_AND_STATE_REQUIRED');
     }
-    if (recipientGstin && recipientStateCode && recipientGstin.slice(0, 2) !== recipientStateCode) {
+    if (recipientGstin && recipientGstin.slice(0, 2) !== recipientStateCode) {
       throw new Error('RECIPIENT_GSTIN_STATE_CODE_MISMATCH');
     }
     if (!String(issuedBy || '').trim()) throw new Error('AUTHORISED_SIGNATORY_REQUIRED');
@@ -96,6 +96,10 @@ class InvoiceCorrectionDocumentModel {
       const sourceInvoice = invoices.find(inv => String(inv.billClass || '').toUpperCase() === fiscalClass);
       if (!sourceInvoice || !sourceInvoice.invoiceNumber) {
         throw new Error('SOURCE_' + fiscalClass + '_INVOICE_REFERENCE_REQUIRED');
+      }
+      const sourceInvoiceDate = sourceInvoice.issuedAt || sourceInvoice.createdAt || sourceInvoice.created_at || '';
+      if (!sourceInvoiceDate || !Number.isFinite(new Date(sourceInvoiceDate).getTime())) {
+        throw new Error('SOURCE_' + fiscalClass + '_INVOICE_DATE_REQUIRED');
       }
       const sourceInvoiceDate = sourceInvoice.issuedAt || sourceInvoice.createdAt || sourceInvoice.created_at || '';
       if (!sourceInvoiceDate || !Number.isFinite(new Date(sourceInvoiceDate).getTime())) {
@@ -138,7 +142,7 @@ class InvoiceCorrectionDocumentModel {
           taxableDelta: 0, taxDelta: 0, serviceChargeDelta,
           totalDelta: serviceChargeDelta, isGst, direction,
           series: direction === 'CREDIT' ? 'SCAN' : 'SCDN',
-          sourceInvoice, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin
+          sourceInvoice, sourceInvoiceDate, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin
         });
       }
     }
