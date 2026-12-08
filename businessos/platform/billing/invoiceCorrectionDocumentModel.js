@@ -9,6 +9,7 @@
  * statutory document is not issued while offline because a local sequence
  * cannot guarantee uniqueness across cashier devices.
  */
+import { offlineStore } from '../offline_store/offlineStore.js';
 import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 
 const money = value => Math.round((Number(value) || 0) * 100) / 100;
@@ -60,7 +61,7 @@ class InvoiceCorrectionDocumentModel {
     const recipientGstin = String(recipient.gstin || '').trim().toUpperCase();
     const recipientState = String(recipient.state || '').trim();
     if (!recipientName) throw new Error('CORRECTION_RECIPIENT_NAME_REQUIRED');
-    if (!recipientGstin && (!recipientAddress || !recipientState)) {
+    if (!recipientAddress || (!recipientGstin && !recipientState)) {
       throw new Error('UNREGISTERED_RECIPIENT_ADDRESS_AND_STATE_REQUIRED');
     }
 
