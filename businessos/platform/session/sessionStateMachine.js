@@ -7,7 +7,6 @@ import { sessionModel } from './sessionModel.js';
 import { platformEventBus } from '../events/platformEvents.js';
 import { tableStateMachine, PhysicalTableStates } from '../table_state/tableStateMachine.js';
 import { billRevisionModel } from '../billing/billRevisionModel.js';
-import { orderModel } from '../ordering/orderModel.js';
 import { offlineStore } from '../offline_store/offlineStore.js';
 
 export const SessionMilestones = Object.freeze({
@@ -73,15 +72,20 @@ class SessionStateMachine {
     if (pendingDraft.length) return { canClose: false, reason: 'This session has unsent draft items. Remove them before closing.' };
 
     const removed = status => ['CANCELLED', 'VOIDED', 'TRANSFERRED_OUT', 'REJECTED'].includes(String(status || '').toUpperCase());
-    const orders = orderModel.getOrdersForSession(id, targetTenantId);
+    const orders = rows('orders');
     const activeOrder = orders.find(order => (order.items || []).some(item => {
       const status = item.itemStatus || item.status || order.orderStatus || order.status || 'CONFIRMED';
       return !removed(status);
     }));
     if (activeOrder) return { canClose: false, reason: 'This session still has active order items. Cancel or transfer them before closing.' };
 
-    const tickets = orderModel.getTicketsForSession(id, targetTenantId);
-    const activeTicket = tickets.find(ticket => {
+    // Ticket rows can exist both standalone and embedded in orders. Reconcile
+    // both representations and deduplicate by stable ticket identity.
+    const ticketMap = new Map();
+    [...rows('tickets'), ...orders.flatMap(order => Array.isArray(order.tickets) ? order.tickets : (order.data?.tickets || []))]
+      .filter(ticket => ticket && (ticket.sessionId === id || ticket.session_id === id || ticket.data?.sessionId === id || ticket.data?.session_id === id))
+      .forEach(ticket => ticketMap.set(ticket.ticketId || ticket.id || JSON.stringify(ticket), ticket));
+    const activeTicket = Array.from(ticketMap.values()).find(ticket => {
       if (removed(ticket.status)) return false;
       return (ticket.items || []).some(item => {
         const status = item.itemStatus || item.status || ticket.status || 'QUEUED';
