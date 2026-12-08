@@ -93,11 +93,12 @@ class InvoiceCorrectionDocumentModel {
       const taxableDelta = money(adjustment.taxableDelta);
       const taxDelta = money(adjustment.taxDelta);
       const serviceChargeDelta = money(adjustment.serviceChargeDelta);
-      const sourceInvoice = invoices.find(inv => String(inv.billClass || '').toUpperCase() === fiscalClass);
-      if (!sourceInvoice || !sourceInvoice.invoiceNumber) {
+      const sourceInvoice = invoices.find(inv => String(inv.billClass || inv.bill_class || '').toUpperCase() === fiscalClass);
+      const sourceInvoiceNumber = sourceInvoice && (sourceInvoice.invoiceNumber || sourceInvoice.invoice_number);
+      if (!sourceInvoice || !sourceInvoiceNumber) {
         throw new Error('SOURCE_' + fiscalClass + '_INVOICE_REFERENCE_REQUIRED');
       }
-      const sourceInvoiceDate = sourceInvoice.issuedAt || sourceInvoice.createdAt || sourceInvoice.created_at || '';
+      const sourceInvoiceDate = sourceInvoice.issuedAt || sourceInvoice.issued_at || sourceInvoice.createdAt || sourceInvoice.created_at || '';
       if (!sourceInvoiceDate || !Number.isFinite(new Date(sourceInvoiceDate).getTime())) {
         throw new Error('SOURCE_' + fiscalClass + '_INVOICE_DATE_REQUIRED');
       }
@@ -126,7 +127,7 @@ class InvoiceCorrectionDocumentModel {
           series: isGst
             ? (direction === 'CREDIT' ? 'GSCN' : 'GSDN')
             : (direction === 'CREDIT' ? 'MVCN' : 'MVDN'),
-          sourceInvoice, sourceInvoiceDate, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin
+          sourceInvoice, sourceInvoiceNumber, sourceInvoiceDate, supplierGstin, barSupplierName, barSupplierAddress, supplierVatTin
         });
       }
 
@@ -148,7 +149,7 @@ class InvoiceCorrectionDocumentModel {
     for (const entry of prepared) {
       const {
         kind, adjustment, fiscalClass, taxableDelta, taxDelta, serviceChargeDelta,
-        totalDelta, isGst, direction, series, sourceInvoice, sourceInvoiceDate, supplierGstin,
+        totalDelta, isGst, direction, series, sourceInvoice, sourceInvoiceNumber, sourceInvoiceDate, supplierGstin,
         barSupplierName, barSupplierAddress, supplierVatTin
       } = entry;
       const isServiceChargeOnly = kind === 'SERVICE_CHARGE';
@@ -178,7 +179,7 @@ class InvoiceCorrectionDocumentModel {
         documentType, documentTitle,
         fiscalClass, direction, documentNumber: seriesNo, financialYear,
         issuedAt, issuedBy: String(issuedBy || ''),
-        originalInvoiceNumber: sourceInvoice.invoiceNumber,
+        originalInvoiceNumber: sourceInvoiceNumber,
         originalInvoiceDate: sourceInvoiceDate,
         supplier: {
           name: isGst || isServiceChargeOnly ? supplierName : barSupplierName,
