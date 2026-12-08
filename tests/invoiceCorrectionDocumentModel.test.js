@@ -64,18 +64,26 @@ test('creates separate GST credit and Maharashtra VAT credit documents with inde
     taxIncidenceNotPassedOn: true
   });
 
-  assert.equal(docs.length, 2);
+  assert.equal(docs.length, 4);
   assert.equal(docs[0].documentType, 'GST_CREDIT_NOTE');
   assert.equal(docs[0].originalInvoiceNumber, 'INV/26-27/1001');
   assert.equal(docs[0].priceComponent, 20);
   assert.equal(docs[0].taxComponent, 1);
+  assert.equal(docs[0].serviceChargeComponent, 0);
+  assert.equal(docs[0].totalAdjustment, 21);
   assert.equal(docs[0].outputTaxAdjustmentStatus, 'ELIGIBILITY_ASSERTED_TAX_RETURN_ENTRY_REQUIRED');
-  assert.equal(docs[1].documentType, 'MAHARASHTRA_VAT_CREDIT_NOTE');
-  assert.equal(docs[1].originalInvoiceNumber, 'INV/26-27/1002R');
-  assert.equal(docs[1].priceComponent, 50);
-  assert.equal(docs[1].taxComponent, 5);
-  assert.equal(calls.length, 2);
-  assert.deepEqual(calls.map(call => call.args.p_document_series), ['GSCN', 'MVCN']);
+  assert.equal(docs[1].documentType, 'SERVICE_CHARGE_CREDIT_ADJUSTMENT');
+  assert.equal(docs[1].serviceChargeComponent, 1);
+  assert.equal(docs[1].totalAdjustment, 1);
+  assert.equal(docs[2].documentType, 'MAHARASHTRA_VAT_CREDIT_NOTE');
+  assert.equal(docs[2].originalInvoiceNumber, 'INV/26-27/1002R');
+  assert.equal(docs[2].priceComponent, 50);
+  assert.equal(docs[2].taxComponent, 5);
+  assert.equal(docs[2].serviceChargeComponent, 0);
+  assert.equal(docs[3].documentType, 'SERVICE_CHARGE_CREDIT_ADJUSTMENT');
+  assert.equal(docs[3].serviceChargeComponent, 2.5);
+  assert.equal(calls.length, 4);
+  assert.deepEqual(calls.map(call => call.args.p_document_series), ['GSCN', 'SCAN', 'MVCN', 'SCAN']);
 });
 
 test('rejects missing recipient identity and refuses local-only numbering', async () => {
