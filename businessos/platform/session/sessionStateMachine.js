@@ -117,7 +117,10 @@ class SessionStateMachine {
 
     const currentMilestone = session.status;
     if (currentMilestone === newMilestone) return { success: true, session };
-    if (newMilestone === SessionMilestones.CLOSED) {
+    if (newMilestone === SessionMilestones.CLOSED && currentMilestone !== SessionMilestones.PAYMENT_RECEIVED) {
+      // A settled session follows the paid-session close path. The empty-session
+      // recovery guard intentionally rejects financial activity and must not
+      // prevent a successfully paid table from entering CLEANING.
       const blocker = this._getEmptySessionCloseBlocker(session);
       if (blocker) return { success: false, error: blocker };
     }
@@ -136,6 +139,7 @@ class SessionStateMachine {
     if (newMilestone === SessionMilestones.PAYMENT_RECEIVED) extraUpdates.billStatus = 'PAID';
 
     const updated = sessionModel.updateSession(sessionId, { status: newMilestone, ...extraUpdates });
+    if (!updated) return { success: false, error: 'Session could not be updated' };
 
     if (newMilestone === SessionMilestones.BILL_GENERATED) {
       tableStateMachine.transitionTableState(updated.tableNumber, PhysicalTableStates.PAYMENT_PENDING);
