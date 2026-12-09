@@ -832,6 +832,28 @@ export function formatRecordForTable(entityName, job) {
     };
   }
 
+  // Commercial waivers are append-only settlement records, never invoice or tax adjustments.
+  // Keep the normalized columns queryable while retaining the complete application
+  // record in JSONB so the read adapter can round-trip camelCase fields.
+  if (entityName === 'commercial_waivers') {
+    const snapshot = p.data && typeof p.data === 'object' ? { ...p.data, ...p } : p;
+    return {
+      id: p.id || p.waiverId || p.waiver_id,
+      tenant_id: job.tenantId || p.tenant_id || p.tenantId || 'tenant_h0qc7wf',
+      session_id: p.session_id || p.sessionId || null,
+      bill_number: p.bill_number || p.billNumber || null,
+      invoice_numbers: Array.isArray(p.invoice_numbers) ? p.invoice_numbers
+        : (Array.isArray(p.invoiceNumbers) ? p.invoiceNumbers : []),
+      amount: Number(p.amount),
+      reason: String(p.reason || '').trim(),
+      cashier_id: p.cashier_id || p.cashierId || null,
+      cashier_name: p.cashier_name || p.cashierName || null,
+      waiver_status: p.waiver_status || p.status || 'RECORDED',
+      data: snapshot,
+      created_at: p.created_at || p.createdAt || new Date().toISOString()
+    };
+  }
+
   if (entityName === 'tax_configurations') {
     return {
       id: p.id || ('taxcfg-' + (job.tenantId || p.tenantId || p.tenant_id || 'tenant_h0qc7wf')),
