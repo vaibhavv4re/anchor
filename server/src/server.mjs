@@ -1,4 +1,6 @@
 import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
 import { loadConfig } from "./config.mjs";
 import { createDatabase } from "./database.mjs";
@@ -70,4 +72,6 @@ async function main(){
   process.on("SIGINT",()=>shutdown("SIGINT"));
   process.on("SIGTERM",()=>shutdown("SIGTERM"));
 }
-main().catch(error=>{console.error("[anchor-lan] startup failed:",error.message);process.exitCode=1;});
+if (process.argv[1] && path.resolve(fileURLToPath(import.meta.url)) === path.resolve(process.argv[1])) {
+  main().catch(error=>{console.error("[anchor-lan] startup failed:",error.message);process.exitCode=1;});
+}
