@@ -28,6 +28,7 @@ ALTER TABLE public.table_sessions  REPLICA IDENTITY FULL;
 ALTER TABLE public.bill_revisions  REPLICA IDENTITY FULL;
 ALTER TABLE public.invoices        REPLICA IDENTITY FULL;
 ALTER TABLE public.payments        REPLICA IDENTITY FULL;
+ALTER TABLE public.commercial_waivers REPLICA IDENTITY FULL;
 ALTER TABLE public.stock_balances  REPLICA IDENTITY FULL;
 ALTER TABLE public.cancellation_requests REPLICA IDENTITY FULL;
 ALTER TABLE public.prepared_item_holds   REPLICA IDENTITY FULL;
@@ -61,6 +62,7 @@ DECLARE
     'bill_revisions',
     'invoices',
     'payments',
+    'commercial_waivers',
     'stock_balances',
     'cancellation_requests',
     'prepared_item_holds',
@@ -106,5 +108,5 @@ SELECT
   )               AS in_realtime_publication
 FROM pg_class c
 WHERE c.relkind = 'r'
-  AND c.relname IN ('orders','table_sessions','bill_revisions','invoices','payments','stock_balances','cancellation_requests','prepared_item_holds','retail_sales','cash_registers','register_transactions','shift_registers','production_batches','attendance','system_config','roles')
+  AND c.relname IN ('orders','table_sessions','bill_revisions','invoices','payments','commercial_waivers','stock_balances','cancellation_requests','prepared_item_holds','retail_sales','cash_registers','register_transactions','shift_registers','production_batches','attendance','system_config','roles')
 ORDER BY c.relname;
