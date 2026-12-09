@@ -1263,19 +1263,19 @@ export class CashierWorkspaceView {
       if(!fiscal.known||!fiscal.complete){summary.review.count++;summary.review.value+=value;}
     });
     const money=n=>'₹'+Number(n||0).toFixed(2),esc=v=>String(v??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-    const metric=(label,count,value)=>'<div class="card" style="padding:12px 14px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;">'+label+'</div><div style="font-size:1.18rem;font-weight:850;margin-top:4px;">'+count+'</div><div style="font-size:.76rem;color:var(--text-secondary);">'+money(value)+'</div></div>';
+    const metric=(label,main,detail)=>'<div class="card" style="padding:12px 14px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;">'+label+'</div><div style="font-size:1.18rem;font-weight:850;margin-top:4px;">'+main+'</div><div style="font-size:.76rem;color:var(--text-secondary);">'+detail+'</div></div>';
     return '<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">'+
       '<div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">💳 Payments Ledger</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per actual payment received. Split Cash/UPI/Card payments remain separate transactions.</p></div>'+
       '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;">'+this.renderDateFilterBar('payments')+
         '<input id="input-search-payments" class="input-field" placeholder="Search payment, bill, invoice, reference…" value="'+esc(this.viewSearchQueries.payments)+'" style="width:250px;padding:8px 10px;"></div>'+
       '<div><div style="font-size:.72rem;color:var(--text-muted);font-weight:800;margin-bottom:7px;">BILL SUMMARY · FILTERED BY BILL / INVOICE ISSUE DATE</div>'+
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;">'+
-          metric('TOTAL BILLS',summary.total.count,summary.total.value)+
-          metric('FOOD-ONLY BILLS',summary.food.count,summary.food.value)+
-          metric('FOOD + BAR BILLS',summary.mixed.count,summary.mixed.value)+
-          metric('BAR-ONLY BILLS',summary.bar.count,summary.bar.value)+
-          metric('NEEDS REVIEW',summary.review.count,summary.review.value)+
-          metric('TOTAL BILLED', summary.total.count + ' bills', summary.total.value)+
+          metric('TOTAL BILLS',summary.total.count,'Bills in selected period')+
+          metric('FOOD-ONLY BILLS',summary.food.count,money(summary.food.value))+
+          metric('FOOD + BAR BILLS',summary.mixed.count,money(summary.mixed.value))+
+          metric('BAR-ONLY BILLS',summary.bar.count,money(summary.bar.value))+
+          metric('NEEDS REVIEW',summary.review.count,money(summary.review.value))+
+          metric('TOTAL BILLED',money(summary.total.value),summary.total.count+' bills')+
         '</div></div>'+
       '<div style="font-size:.72rem;color:var(--text-muted);">Bill summary uses invoice issue date and finalized fiscal sections. Collection totals and rows below use payment received date; payment method and search filters do not change the bill summary.</div>'+
       '<div style="display:flex;gap:10px;flex-wrap:wrap;">'+totals.map(([m,v])=>'<div class="card" style="padding:12px 16px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.7rem;color:var(--text-muted);font-weight:800;">'+m+' COLLECTIONS</div><div style="font-size:1.2rem;font-weight:800;margin-top:4px;">'+money(v)+'</div></div>').join('')+'</div>'+
