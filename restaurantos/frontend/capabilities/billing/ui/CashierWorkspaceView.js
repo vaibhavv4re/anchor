@@ -147,10 +147,16 @@ export class CashierWorkspaceView {
     const method = this.paymentMethodFilters[view] || 'ALL';
     const matchText = values => !q || values.some(v => String(v ?? '').toLowerCase().includes(q));
     if (view === 'invoices') {
-      const records = dateFiltered(invoiceModel.getAllInvoices(tenantId), 'issuedAt')
+      const allInvoices=invoiceModel.getAllInvoices(tenantId), records=dateFiltered(allInvoices,'issuedAt')
         .filter(i => matchText([i.invoiceNumber,i.billNumber,i.tableNumber,i.cashierName,i.billClass]));
+      const revisions=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
+      const groups=new Map();
+      allInvoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!groups.has(sid))groups.set(sid,[]);groups.get(sid).push(inv);});
+      const revisionMap=new Map();
+      revisions.forEach(rev=>{const sid=rev.sessionId||rev.session_id;if(!sid)return;const old=revisionMap.get(sid);if(!old||Number(rev.revisionNumber||rev.revision_number||0)>=Number(old.revisionNumber||old.revision_number||0))revisionMap.set(sid,rev);});
+      const classFor=inv=>{const explicit=String(inv.billClass||'').toUpperCase();if(explicit==='FOOD'||explicit==='BAR')return explicit;const status=this.getBillFiscalInvoiceStatus(revisionMap.get(inv.sessionId||inv.session_id),groups.get(inv.sessionId||inv.session_id)||[inv]);return status.expectedClasses.length===1?status.expectedClasses[0]:null;};
       return { fields:['Invoice Number','Type','Financial Year','Bill Number','Table','Taxable Value','Grand Total','Cashier','Issued At'], keys:records.map(i=>String(i.id||i.invoiceNumber||i.invoice_number||'')),
-        rows:records.map(i=>[i.invoiceNumber||i.invoice_number||'',i.billClass==='BAR'?'Liquor':'Food',i.financialYear||'',i.billNumber||'',this.getCashierTableLabel(i),Number(i.taxableAmount||0),Number(i.grandTotal||0),i.cashierName||'',i.issuedAt||i.createdAt||i.created_at||'']),
+        rows:records.map(i=>[i.invoiceNumber||i.invoice_number||'',classFor(i)==='BAR'?'Liquor':classFor(i)==='FOOD'?'Food':'Unclassified',i.financialYear||'',i.billNumber||'',this.getCashierTableLabel(i),Number(i.taxableAmount||0),Number(i.grandTotal||0),i.cashierName||'',i.issuedAt||i.createdAt||i.created_at||'']),
         filename:'invoice-register' };
     }
     if (view === 'payments') {
@@ -1252,8 +1258,9 @@ export class CashierWorkspaceView {
       summary.total.count++;summary.total.value+=value;
       const key=fiscal.known&&fiscal.expectedClasses.length===1&&fiscal.expectedClasses[0]==='FOOD'?'food'
         :fiscal.known&&fiscal.expectedClasses.length===1&&fiscal.expectedClasses[0]==='BAR'?'bar'
-        :fiscal.known&&fiscal.expectedClasses.length===2?'mixed':'review';
-      summary[key].count++;summary[key].value+=value;
+        :fiscal.known&&fiscal.expectedClasses.length===2?'mixed':null;
+      if(key){summary[key].count++;summary[key].value+=value;}
+      if(!fiscal.known||!fiscal.complete){summary.review.count++;summary.review.value+=value;}
     });
     const money=n=>'₹'+Number(n||0).toFixed(2),esc=v=>String(v??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     const metric=(label,count,value)=>'<div class="card" style="padding:12px 14px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;">'+label+'</div><div style="font-size:1.18rem;font-weight:850;margin-top:4px;">'+count+'</div><div style="font-size:.76rem;color:var(--text-secondary);">'+money(value)+'</div></div>';
