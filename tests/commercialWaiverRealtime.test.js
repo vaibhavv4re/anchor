@@ -57,32 +57,28 @@ test('projects cloud commercial waivers into the local ledger without duplicates
   assert.equal(events[0].type, 'commercial_waiver:updated');
 });
 
-test('does not emit a change when a realtime waiver is already projected', () => {
-  offlineStore.setCollection('commercial_waivers', [{
-    id: 'WVR-EXISTING',
-    tenantId: 'tenant-a',
-    tenant_id: 'tenant-a',
-    sessionId: 'session-1',
-    session_id: 'session-1',
-    amount: 50,
-    reason: 'Existing',
-    status: 'RECORDED',
-    createdAt: '2026-12-09T10:00:00.000Z'
-  }]);
+test('does not emit a change when the same realtime payload is replayed', () => {
+  offlineStore.setCollection('commercial_waivers', []);
   const events = [];
   const realtime = Object.create(SupabaseRealtime.prototype);
   realtime.eventBus = { publish: (type, payload) => events.push({ type, payload }) };
-
-  realtime._syncCloudCommercialWaivers([{
-    id: 'WVR-EXISTING',
+  const payload = [{
+    id: 'WVR-REPLAY',
     tenant_id: 'tenant-a',
     session_id: 'session-1',
+    bill_number: 'BILL-1',
+    invoice_numbers: ['FOOD-1'],
     amount: 50,
-    reason: 'Existing',
+    reason: 'Replay-safe',
+    cashier_id: 'cashier-1',
+    cashier_name: 'Test Cashier',
     waiver_status: 'RECORDED',
     created_at: '2026-12-09T10:00:00.000Z'
-  }], 'tenant-a');
+  }];
 
-  assert.equal(events.length, 0);
+  realtime._syncCloudCommercialWaivers(payload, 'tenant-a');
+  realtime._syncCloudCommercialWaivers(payload, 'tenant-a');
+
+  assert.equal(events.length, 1);
   assert.equal(offlineStore.getCollection('commercial_waivers').length, 1);
 });
