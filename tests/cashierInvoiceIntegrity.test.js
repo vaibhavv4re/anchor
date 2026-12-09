@@ -9,7 +9,7 @@ const section = (name, itemName) => ({ section: name, items: [{ name: itemName }
 
 test('food-only bill accepts exactly one consolidated Food invoice', () => {
   const invoice = { id: 'food-single', invoiceNumber: 'INV-FOOD' };
-  const result = classify({ fiscalSections: [section('FOOD', 'Meal'), section('BAR', null).items.length ? section('BAR', null) : { section: 'BAR', items: [] }] }, [invoice]);
+  const result = classify({ fiscalSections: [section('FOOD', 'Meal'), { section: 'BAR', items: [] }] }, [invoice]);
   assert.equal(result.complete, true);
   assert.deepEqual(result.expectedClasses, ['FOOD']);
   assert.equal(result.foodInvoice, invoice);
