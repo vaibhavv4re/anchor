@@ -72,6 +72,9 @@ jobs:
       - name: Cashier fiscal invoice integrity tests
         run: npm run test:cashier-invoice-integrity
 
+      - name: Commercial waiver settlement regression tests
+        run: npm run test:commercial-waiver
+
       - name: Tenant profile persistence regression tests
         run: npm run test:tenant-profile
 
