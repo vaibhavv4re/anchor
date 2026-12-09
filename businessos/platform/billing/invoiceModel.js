@@ -277,8 +277,10 @@ class InvoiceModel {
 
     const primaryTenant = tenantModel.getPrimaryTenant() || {};
     const barCfg = taxConfigurationModel.getBarBillingConfig(targetTenantId);
-    if ((existingFood && existingFood.revisionId && existingFood.revisionId !== rev.id)
-      || (existingBar && existingBar.revisionId && existingBar.revisionId !== rev.id)) {
+    if ((existingFood && ((existingFood.revisionId && existingFood.revisionId !== rev.id)
+        || (existingFood.billNumber && rev.billNumber && existingFood.billNumber !== rev.billNumber)))
+      || (existingBar && ((existingBar.revisionId && existingBar.revisionId !== rev.id)
+        || (existingBar.billNumber && rev.billNumber && existingBar.billNumber !== rev.billNumber)))) {
       throw new Error('SPLIT_INVOICE_REVISION_MISMATCH: refusing to combine fiscal documents from different bill revisions');
     }
     const settlementId = (existingFood && (existingFood.settlementId || existingFood.correlationId))
@@ -341,7 +343,8 @@ class InvoiceModel {
       taxConfigurationSnapshot: taxConfigurationModel.getTaxConfiguration(targetTenantId)
     };
 
-    const sequenceDate = rev.createdAt ? new Date(rev.createdAt) : new Date();
+    const parsedSequenceDate = rev.createdAt ? new Date(rev.createdAt) : new Date();
+    const sequenceDate = Number.isNaN(parsedSequenceDate.getTime()) ? new Date() : parsedSequenceDate;
     const foodSeq = existingFood ? null : this.generateNextInvoiceSequence('POS', targetTenantId, sequenceDate);
     const foodInvoice = existingFood || {
       ...baseMeta,
@@ -634,7 +637,8 @@ class InvoiceModel {
         ? 'RECOVERY_NOT_REQUIRED_BOTH_FISCAL_INVOICES_EXIST'
         : 'RECOVERY_REQUIRES_EXACTLY_ONE_EXISTING_FISCAL_INVOICE');
     }
-    if (existing[0].revisionId && existing[0].revisionId !== revision.id) {
+    if ((existing[0].revisionId && existing[0].revisionId !== revision.id)
+      || (existing[0].billNumber && revision.billNumber && existing[0].billNumber !== revision.billNumber)) {
       throw new Error('RECOVERY_REVISION_MISMATCH');
     }
 
