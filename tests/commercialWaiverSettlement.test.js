@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { offlineStore } from '../businessos/platform/offline_store/offlineStore.js';
 import { commercialWaiverModel } from '../businessos/platform/billing/commercialWaiverModel.js';
 import { billRevisionModel } from '../businessos/platform/billing/billRevisionModel.js';
+import { hasInvoiceIssuedInPeriod } from '../businessos/platform/billing/billReportingUtils.js';
 
 const tenantId = 'tenant-waiver-test';
 const sessionId = 'session-waiver-test';
@@ -76,4 +77,21 @@ test('does not permit a waiver before an invoice is issued', () => {
   revisions[0].invoiceNumber = null;
   offlineStore.setCollection('bill_revisions', revisions);
   assert.throws(() => commercialWaiverModel.recordWaiver(params), /WAIVER_REQUIRES_ISSUED_INVOICE/);
+});
+
+
+test('includes a mixed bill when any linked fiscal invoice falls in the selected issue period', () => {
+  const start = Date.parse('2026-12-09T00:00:00+05:30');
+  const end = Date.parse('2026-12-09T23:59:59.999+05:30');
+  const inPeriod = invoice => {
+    const timestamp = Date.parse(invoice.issuedAt);
+    return Number.isFinite(timestamp) && timestamp >= start && timestamp <= end;
+  };
+  const mixedBillDocs = [
+    { invoiceNumber: 'INV-FOOD', issuedAt: '2026-12-08T22:11:22+05:30' },
+    { invoiceNumber: 'INV-BAR', issuedAt: '2026-12-09T12:17:05+05:30' }
+  ];
+  assert.equal(hasInvoiceIssuedInPeriod(mixedBillDocs, inPeriod), true);
+  assert.equal(hasInvoiceIssuedInPeriod([{ issuedAt: '2026-12-08T22:11:22+05:30' }], inPeriod), false);
+  assert.equal(hasInvoiceIssuedInPeriod([], inPeriod), false);
 });
