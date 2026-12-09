@@ -31,6 +31,7 @@ create policy tenant_isolation_payment_invoice_links
   using (tenant_id = public.jwt_tenant_id())
   with check (tenant_id = public.jwt_tenant_id());
 revoke all on public.payment_invoice_links from anon, authenticated;
+grant select on public.payment_invoice_links to authenticated;
 
 -- Per-tenant / financial-year / fiscal-series counter. BAR numbers use a
 -- reserved R suffix, so independent counters cannot collide visibly with POS.
