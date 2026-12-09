@@ -778,6 +778,9 @@ export class SupabaseRealtime {
       row.cashierName = row.cashierName || row.cashier_name;
       row.status = row.status || row.waiver_status || 'RECORDED';
       row.createdAt = row.createdAt || row.created_at;
+      // Realtime payloads are tenant-filtered by Supabase, but retain an explicit
+      // projection guard so malformed/broadcast payloads cannot cross tenants.
+      if (tenantId && row.tenantId && row.tenantId !== tenantId) return;
       const key = row.id;
       if (!key) return;
       const previous = map.get(key);
