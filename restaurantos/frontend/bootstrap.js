@@ -5,6 +5,8 @@ import { telemetryCollector } from '../../businessos/platform/observability/tele
 import { healthMonitor } from '../../businessos/platform/health/healthMonitor.js';
 import { systemConfigStore } from '../../businessos/platform/config/systemConfigStore.js';
 import { getDeviceId } from '../../businessos/platform/metadata/entityMetadata.js';
+import { LanDataAdapter } from '../../businessos/platform/data/adapters/lanDataAdapter.js';
+import { LanRealtimeClient } from '../../businessos/platform/realtime/lanRealtimeClient.js';
 import { ApplicationShell } from './app.js';
 
 /**
@@ -20,7 +22,13 @@ import { ApplicationShell } from './app.js';
  * @returns {{ platform: Object, application: Object, shell: ApplicationShell }}
  */
 export function createApplication(options = {}) {
-  const platform = options.platformContainer || createPlatformContainer(options.platform || options);
+  const lanMode = options.lanMode !== undefined ? Boolean(options.lanMode) : runtimeConfig.isLanModeEnabled();
+  const platformOverrides = { ...(options.platform || options) };
+  if (lanMode) {
+    if (!platformOverrides.cloudAdapter) platformOverrides.cloudAdapter = new LanDataAdapter();
+    if (!platformOverrides.realtime) platformOverrides.realtime = new LanRealtimeClient();
+  }
+  const platform = options.platformContainer || createPlatformContainer(platformOverrides);
   const application = options.applicationContainer || createApplicationContainer({
     platformContainer: platform,
     ...options.application
@@ -127,6 +135,9 @@ export function startModularApp(options = {}) {
       if (appGraph.platform.eventBus && typeof appGraph.platform.eventBus.subscribe === 'function') {
         appGraph.platform.eventBus.subscribe('auth:session_started', (session) => {
           hydrate(session && session.tenantId);
+          if (appGraph.platform.realtime && typeof appGraph.platform.realtime.connect === 'function') {
+            appGraph.platform.realtime.connect();
+          }
         });
       }
     }

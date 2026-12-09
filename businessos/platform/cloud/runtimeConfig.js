@@ -73,6 +73,10 @@ export const runtimeConfig = {
     return readEnv('WRITES_MODE') === 'server';
   },
 
+  isLanModeEnabled() {
+    return readEnv('LAN_MODE') === 'true';
+  },
+
   getAccessToken() {
     return accessToken;
   },

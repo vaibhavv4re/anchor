@@ -1,0 +1,55 @@
+/**
+ * BusinessOS Platform - LAN Realtime Client (Phase 3b)
+ *
+ * Connects to /api/events/stream via browser EventSource and dispatches
+ * server-sent domain events onto platformEventBus.
+ */
+import { runtimeConfig } from '../cloud/runtimeConfig.js';
+
+export class LanRealtimeClient {
+  constructor(options = {}) {
+    this.baseUrl = String(options.baseUrl || '').replace(/\/+$/, '');
+    this.EventSourceImpl = options.EventSource || (typeof EventSource !== 'undefined' ? EventSource : null);
+    this.getToken = options.getToken || (() => runtimeConfig.getAccessToken());
+    this.eventBus = options.eventBus || null;
+    this.source = null;
+    this.connected = false;
+  }
+
+  setEventBus(bus) {
+    this.eventBus = bus;
+  }
+
+  connect() {
+    if (this.source || !this.EventSourceImpl) return false;
+    const token = this.getToken();
+    if (!token) return false;
+
+    const url = `${this.baseUrl}/api/events/stream?token=${encodeURIComponent(token)}`;
+    const es = new this.EventSourceImpl(url);
+    this.source = es;
+
+    const forward = (eventType) => (evt) => {
+      let data = {};
+      try { data = evt && evt.data ? JSON.parse(evt.data) : {}; } catch (_) {}
+      if (this.eventBus && typeof this.eventBus.publish === 'function') {
+        this.eventBus.publish('lan:realtime_event', { eventType, ...data });
+      }
+    };
+
+    es.addEventListener('connected', () => { this.connected = true; });
+    for (const evtName of ['FLOOR_UPDATED', 'ORDER_CONFIRMED', 'ORDER_UPDATED', 'TICKET_UPDATED', 'BILL_GENERATED', 'SESSION_SETTLED']) {
+      es.addEventListener(evtName, forward(evtName));
+    }
+    es.onerror = () => { this.connected = false; };
+    return true;
+  }
+
+  disconnect() {
+    if (this.source && typeof this.source.close === 'function') {
+      this.source.close();
+    }
+    this.source = null;
+    this.connected = false;
+  }
+}
