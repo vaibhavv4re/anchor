@@ -247,8 +247,8 @@ export class CashierWorkspaceView {
       const dg = window.__APP__.platform.dataGateway;
       const tenantId = (sessionUser && sessionUser.tenantId) || undefined;
       const refreshFn = typeof dg.refreshForWorkspace === 'function'
-        ? dg.refreshForWorkspace('cashier', ['table_sessions', 'orders', 'bill_revisions', 'invoices', 'payments', 'invoice_corrections', 'cash_registers', 'register_transactions'], tenantId)
-        : dg.hydrateCollections(['table_sessions', 'bill_revisions', 'invoices', 'payments', 'orders', 'cash_registers', 'register_transactions'], tenantId);
+        ? dg.refreshForWorkspace('cashier', ['table_sessions', 'orders', 'bill_revisions', 'invoices', 'payments', 'commercial_waivers', 'invoice_corrections', 'cash_registers', 'register_transactions'], tenantId)
+        : dg.hydrateCollections(['table_sessions', 'bill_revisions', 'invoices', 'payments', 'commercial_waivers', 'orders', 'cash_registers', 'register_transactions'], tenantId);
       refreshFn.then(() => this.updateContent(sessionUser))
         .catch(err => console.warn('[CashierWorkspaceView] Hydration error:', err));
     }
