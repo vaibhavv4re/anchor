@@ -1228,18 +1228,49 @@ export class CashierWorkspaceView {
     const q=String(this.viewSearchQueries.payments||'').toLowerCase();
     payments=payments.filter(p=>!q||[p.paymentId,p.invoiceNumber,p.billNumber,p.tableNumber,p.paymentMethod,p.referenceNo,p.receivedByName].some(v=>String(v??'').toLowerCase().includes(q)));
     const totals=['CASH','UPI','CARD'].map(m=>[m, this.filterViewRecords(all,'payments','receivedAt').filter(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()===m).reduce((n,p)=>n+Number(p.amount||0),0)]);
-    const money=n=>'₹'+Number(n||0).toFixed(2),esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-    return `<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">
-      <div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">💳 Payments Ledger</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per actual payment received. Split Cash/UPI/Card payments remain separate transactions.</p></div>
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;">${this.renderDateFilterBar('payments')}
-        <input id="input-search-payments" class="input-field" placeholder="Search payment, bill, invoice, reference…" value="${esc(this.viewSearchQueries.payments)}" style="width:250px;padding:8px 10px;">
-      </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;">${totals.map(([m,v])=>`<div class="card" style="padding:12px 16px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.7rem;color:var(--text-muted);font-weight:800;">${m} COLLECTIONS</div><div style="font-size:1.2rem;font-weight:800;margin-top:4px;">${money(v)}</div></div>`).join('')}</div>
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong style="font-size:.8rem;">Payment Type</strong><select id="payment-method-filter" class="input-field" style="padding:7px 10px;width:150px;"><option value="ALL" ${filter==='ALL'?'selected':''}>All Methods</option><option value="CASH" ${filter==='CASH'?'selected':''}>Cash</option><option value="UPI" ${filter==='UPI'?'selected':''}>UPI</option><option value="CARD" ${filter==='CARD'?'selected':''}>Card</option></select></div>
-      <div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1150px;">
-        <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="payments" aria-label="Select all payments"></th><th style="padding:11px;">Payment ID</th><th>Date & Time</th><th>Bill</th><th>Invoice</th><th>Table</th><th>Method / Entry</th><th>Reference</th><th style="text-align:right;">Amount</th><th>Cashier</th><th>Actions</th></tr></thead><tbody>
-        ${payments.map(p=>`<tr style="border-top:1px solid var(--border-subtle);"><td style="padding:10px;"><input type="checkbox" class="select-report-row" data-select-view="payments" data-row-key="${esc(String(p.paymentId||p.id||''))}" ${this.selectedReportRows.payments.has(String(p.paymentId||p.id||''))?'checked':''}></td><td style="padding:10px;font-family:monospace;">${esc(p.paymentId||p.id)}</td><td>${esc(new Date(p.receivedAt||p.createdAt||p.created_at||Date.now()).toLocaleString())}</td><td>${esc(p.billNumber||'—')}</td><td style="font-weight:700;color:var(--accent-primary);">${esc(p.invoiceNumber||p.invoice_number||'—')}</td><td>${esc(this.getCashierTableLabel(p))}</td><td>${esc(p.paymentMethod||p.payment_method||'—')}<div style="font-size:.68rem;color:var(--text-muted);">${esc(p.entryType||p.entry_type||'COLLECTION')}</div></td><td>${esc(p.referenceNo||p.reference_no||'—')}</td><td style="text-align:right;font-weight:800;color:${Number(p.amount)<0?'var(--status-danger)':'inherit'};">${money(p.amount)}</td><td>${esc(p.receivedByName||'Cashier')}</td><td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(p.sessionId||p.session_id)}" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-view-linked-invoices" data-session-id="${esc(p.sessionId||p.session_id)}" style="padding:5px 7px;">Invoice(s)</button></td></tr>`).join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No payments for this period and payment type.</td></tr>'}
-        </tbody></table></div></div>`;
+    const allInvoices=invoiceModel.getAllInvoices(tenantId);
+    const revisions=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
+    const revisionMap=new Map();
+    revisions.forEach(rev=>{const sid=rev.sessionId||rev.session_id;if(!sid)return;const current=revisionMap.get(sid);if(!current||Number(rev.revisionNumber||rev.revision_number||0)>=Number(current.revisionNumber||current.revision_number||0))revisionMap.set(sid,rev);});
+    const invoiceGroups=new Map();
+    allInvoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!invoiceGroups.has(sid))invoiceGroups.set(sid,[]);invoiceGroups.get(sid).push(inv);});
+    const summary={total:{count:0,value:0},food:{count:0,value:0},mixed:{count:0,value:0},bar:{count:0,value:0},review:{count:0,value:0}};
+    invoiceGroups.forEach((docs,sid)=>{
+      const issuedAt=docs.map(i=>i.issuedAt||i.createdAt||i.created_at).filter(Boolean).sort()[0]||'';
+      if(!this.filterViewRecords([{issuedAt}],'payments','issuedAt').length)return;
+      const revision=revisionMap.get(sid)||null;
+      const fiscal=this.getBillFiscalInvoiceStatus(revision,docs);
+      const revisionTotal=Number(revision&&revision.grandTotal);
+      const combinedTotal=Number(docs.find(i=>Number.isFinite(Number(i.combinedGrandTotal)))?.combinedGrandTotal);
+      const value=Number.isFinite(revisionTotal)&&revisionTotal>0?revisionTotal:(Number.isFinite(combinedTotal)&&combinedTotal>0?combinedTotal:docs.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0));
+      summary.total.count++;summary.total.value+=value;
+      const key=fiscal.known&&fiscal.expectedClasses.length===1&&fiscal.expectedClasses[0]==='FOOD'?'food'
+        :fiscal.known&&fiscal.expectedClasses.length===1&&fiscal.expectedClasses[0]==='BAR'?'bar'
+        :fiscal.known&&fiscal.expectedClasses.length===2?'mixed':'review';
+      summary[key].count++;summary[key].value+=value;
+    });
+    const money=n=>'₹'+Number(n||0).toFixed(2),esc=v=>String(v??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const metric=(label,count,value)=>'<div class="card" style="padding:12px 14px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;">'+label+'</div><div style="font-size:1.18rem;font-weight:850;margin-top:4px;">'+count+'</div><div style="font-size:.76rem;color:var(--text-secondary);">'+money(value)+'</div></div>';
+    return '<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">'+
+      '<div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">💳 Payments Ledger</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per actual payment received. Split Cash/UPI/Card payments remain separate transactions.</p></div>'+
+      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;">'+this.renderDateFilterBar('payments')+
+        '<input id="input-search-payments" class="input-field" placeholder="Search payment, bill, invoice, reference…" value="'+esc(this.viewSearchQueries.payments)+'" style="width:250px;padding:8px 10px;"></div>'+
+      '<div><div style="font-size:.72rem;color:var(--text-muted);font-weight:800;margin-bottom:7px;">BILL SUMMARY · FILTERED BY BILL / INVOICE ISSUE DATE</div>'+
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;">'+
+          metric('TOTAL BILLS',summary.total.count,summary.total.value)+
+          metric('FOOD-ONLY BILLS',summary.food.count,summary.food.value)+
+          metric('FOOD + BAR BILLS',summary.mixed.count,summary.mixed.value)+
+          metric('BAR-ONLY BILLS',summary.bar.count,summary.bar.value)+
+          metric('NEEDS REVIEW',summary.review.count,summary.review.value)+
+          metric('TOTAL BILLED', '', summary.total.value)+
+        '</div></div>'+
+      '<div style="font-size:.72rem;color:var(--text-muted);">Bill summary uses invoice issue date and finalized fiscal sections. Collection totals and rows below use payment received date; payment method and search filters do not change the bill summary.</div>'+
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;">'+totals.map(([m,v])=>'<div class="card" style="padding:12px 16px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.7rem;color:var(--text-muted);font-weight:800;">'+m+' COLLECTIONS</div><div style="font-size:1.2rem;font-weight:800;margin-top:4px;">'+money(v)+'</div></div>').join('')+'</div>'+
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong style="font-size:.8rem;">Payment Type</strong><select id="payment-method-filter" class="input-field" style="padding:7px 10px;width:150px;"><option value="ALL" '+(filter==='ALL'?'selected':'')+'>All Methods</option><option value="CASH" '+(filter==='CASH'?'selected':'')+'>Cash</option><option value="UPI" '+(filter==='UPI'?'selected':'')+'>UPI</option><option value="CARD" '+(filter==='CARD'?'selected':'')+'>Card</option></select></div>'+
+      '<div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1150px;">'+
+      '<thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="payments" aria-label="Select all payments"></th><th style="padding:11px;">Payment ID</th><th>Date & Time</th><th>Bill</th><th>Invoice</th><th>Table</th><th>Method / Entry</th><th>Reference</th><th style="text-align:right;">Amount</th><th>Cashier</th><th>Actions</th></tr></thead><tbody>'+
+      (payments.map(p=>'<tr style="border-top:1px solid var(--border-subtle);"><td style="padding:10px;"><input type="checkbox" class="select-report-row" data-select-view="payments" data-row-key="'+esc(String(p.paymentId||p.id||''))+'" '+(this.selectedReportRows.payments.has(String(p.paymentId||p.id||''))?'checked':'')+'></td><td style="padding:10px;font-family:monospace;">'+esc(p.paymentId||p.id)+'</td><td>'+esc(new Date(p.receivedAt||p.createdAt||p.created_at||Date.now()).toLocaleString())+'</td><td>'+esc(p.billNumber||'—')+'</td><td style="font-weight:700;color:var(--accent-primary);">'+esc(p.invoiceNumber||p.invoice_number||'—')+'</td><td>'+esc(this.getCashierTableLabel(p))+'</td><td>'+esc(p.paymentMethod||p.payment_method||'—')+'<div style="font-size:.68rem;color:var(--text-muted);">'+esc(p.entryType||p.entry_type||'COLLECTION')+'</div></td><td>'+esc(p.referenceNo||p.reference_no||'—')+'</td><td style="text-align:right;font-weight:800;color:'+(Number(p.amount)<0?'var(--status-danger)':'inherit')+';">'+money(p.amount)+'</td><td>'+esc(p.receivedByName||'Cashier')+'</td><td><button class="btn-secondary btn-view-customer-copy" data-session-id="'+esc(p.sessionId||p.session_id)+'" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-view-linked-invoices" data-session-id="'+esc(p.sessionId||p.session_id)+'" style="padding:5px 7px;">Invoice(s)</button></td></tr>').join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No payments for this period and payment type.</td></tr>')+
+      '</tbody></table></div></div>';
   }
 
   renderCashierReports() {
