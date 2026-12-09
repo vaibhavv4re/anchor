@@ -83,7 +83,7 @@ const foodRec = pair.find(i => i.billClass === 'FOOD');
 const barRec = pair.find(i => i.billClass === 'BAR');
 const foodSec = mixedTax.fiscalSections.find(s => s.section === 'FOOD');
 const barSec = mixedTax.fiscalSections.find(s => s.section === 'BAR');
-const combined = Math.round((foodSec.sectionTotal + barSec.sectionTotal) * 100) / 100;
+const combined = Math.round(mixedTax.grandTotal * 100) / 100;
 
 check('mixed issueInvoice() produced exactly 2 invoice records', pair.length === 2 && !!foodRec && !!barRec);
 check('anchor returned to caller is the FOOD/GST record', anchor && anchor.id === foodRec.id);
