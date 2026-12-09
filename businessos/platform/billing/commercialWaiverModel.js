@@ -91,12 +91,13 @@ class CommercialWaiverModel {
   } = {}) {
     const tenant = this._tenantId(tenantId);
     const value = money(amount);
-    this.validateWaiver({ sessionId, amount: value, reason, cashierId, cashierName, tenantId: tenant }); 
+    const cleanReason = String(reason || '').trim();
     const rows = this.getAll(tenant);
     if (operationId) {
       const existing = rows.find(row => row.operationId === operationId);
       if (existing) return existing;
     }
+    this.validateWaiver({ sessionId, amount: value, reason: cleanReason, cashierId, cashierName, tenantId: tenant });
 
     const now = new Date().toISOString();
     const id = 'WVR-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
