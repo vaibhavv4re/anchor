@@ -241,7 +241,7 @@ class InvoiceModel {
    * the mixed-bill routing (prevents any delegation loop).
    * @returns {Object} { settlementId, combinedGrandTotal, foodInvoice, barInvoice, invoices[] }
    */
-  issueSplitInvoices({ sessionId, cashierId = 'emp-cashier', cashierName = 'Cashier', tenantId = null, _skipMixedRouting = false } = {}) {
+  issueSplitInvoices({ sessionId, cashierId = 'emp-cashier', cashierName = 'Cashier', tenantId = null, _skipMixedRouting = false, _deferCloudSync = false } = {}) {
     const targetTenantId = this._getTenantId(tenantId);
     const existing = this.getAllInvoicesForSession(sessionId, targetTenantId)
       .filter(i => i.billClass === 'FOOD' || i.billClass === 'BAR');
@@ -254,6 +254,13 @@ class InvoiceModel {
       if ((existingFood.revisionId && existingFood.revisionId !== rev.id)
         || (existingBar.revisionId && existingBar.revisionId !== rev.id)) {
         throw new Error('SPLIT_INVOICE_REVISION_MISMATCH: existing fiscal pair belongs to a different bill revision');
+      }
+      if (!_deferCloudSync && runtimeConfig.isServerWritesEnabled()) {
+        const dg = this._getDataGateway();
+        this._syncSplitInvoicesToCloud(
+          dg, [], existingFood, existingBar, targetTenantId,
+          existingFood.settlementId || existingFood.correlationId || rev.correlationId
+        );
       }
       return this._describeSplit(existing);
     }
@@ -397,7 +404,7 @@ class InvoiceModel {
     barInvoice.foodInvoiceNumber = foodInvoice.invoiceNumber;
 
     const dg = this._getDataGateway();
-    if (additions.length) {
+    if (additions.length && !_deferCloudSync) {
       this._syncSplitInvoicesToCloud(dg, additions, foodInvoice, barInvoice, targetTenantId, settlementId);
     }
 
@@ -585,6 +592,81 @@ class InvoiceModel {
     });
 
     return invoiceRecord;
+  }
+
+  /**
+   * Explicit recovery path for a previously settled mixed bill with exactly
+   * one fiscal invoice persisted. It refreshes authoritative cloud snapshots,
+   * completes the missing class locally, then awaits the atomic database RPC.
+   * The RPC also appends payment_invoice_links for every historical tender.
+   *
+   * Requires WRITES_MODE=server after the split-invoice migration is deployed.
+   * Never edits/deletes the original invoice or payment rows.
+   */
+  async recoverMissingSplitInvoiceFromCloud({
+    sessionId, tenantId = null, cashierId = 'emp-cashier', cashierName = 'Cashier'
+  } = {}) {
+    if (!sessionId) throw new Error('RECOVERY_SESSION_REQUIRED');
+    if (!runtimeConfig.isServerWritesEnabled()) throw new Error('SERVER_WRITES_MODE_REQUIRED');
+    const targetTenantId = this._getTenantId(tenantId);
+    const dg = this._getDataGateway();
+    if (!dg || dg.isOnline !== true || typeof dg.rpc !== 'function' || typeof dg.getCollection !== 'function') {
+      throw new Error('RECOVERY_REQUIRES_ONLINE_DATA_GATEWAY');
+    }
+
+    // Refresh the immutable source revision, existing invoices, payments and
+    // tax/tenant snapshots before building the missing document.
+    await dg.getCollection('bill_revisions', targetTenantId);
+    await dg.getCollection('invoices', targetTenantId);
+    await dg.getCollection('payments', targetTenantId);
+    await dg.getCollection('tax_configurations', targetTenantId);
+    await dg.getCollection('tenants', targetTenantId);
+
+    const revision = billRevisionModel.getLatestRevisionForSession(sessionId, targetTenantId);
+    if (!revision || !this._hasMixedFiscalSections(revision)) {
+      throw new Error('RECOVERY_REQUIRES_MIXED_FINALIZED_BILL_REVISION');
+    }
+    const existing = this.getAllInvoicesForSession(sessionId, targetTenantId)
+      .filter(invoice => invoice.billClass === 'FOOD' || invoice.billClass === 'BAR');
+    if (existing.length !== 1) {
+      throw new Error(existing.length === 2
+        ? 'RECOVERY_NOT_REQUIRED_BOTH_FISCAL_INVOICES_EXIST'
+        : 'RECOVERY_REQUIRES_EXACTLY_ONE_EXISTING_FISCAL_INVOICE');
+    }
+    if (existing[0].revisionId && existing[0].revisionId !== revision.id) {
+      throw new Error('RECOVERY_REVISION_MISMATCH');
+    }
+
+    const pair = this.issueSplitInvoices({
+      sessionId, cashierId, cashierName, tenantId: targetTenantId, _deferCloudSync: true
+    });
+    if (!pair.foodInvoice || !pair.barInvoice) throw new Error('RECOVERY_SPLIT_PAIR_BUILD_FAILED');
+
+    const response = await dg.rpc('rpc_issue_split_invoices', {
+      p_tenant_id: targetTenantId,
+      p_session_id: sessionId,
+      p_financial_year: pair.foodInvoice.financialYear || revision.financialYear || this.getCurrentFinancialYear(),
+      p_food_payload: pair.foodInvoice,
+      p_bar_payload: pair.barInvoice
+    });
+    const data = response && response.success && response.data
+      ? (response.data[0] || response.data)
+      : null;
+    if (!data || !data.foodInvoice || !data.barInvoice) {
+      throw new Error((response && response.error) || 'RECOVERY_SPLIT_RPC_FAILED');
+    }
+
+    const now = new Date().toISOString();
+    this._reconcileIssuedInvoice(pair.foodInvoice, data.foodInvoice, targetTenantId, pair.settlementId, now);
+    this._reconcileIssuedInvoice(pair.barInvoice, data.barInvoice, targetTenantId, pair.settlementId, now);
+    return {
+      success: true,
+      sessionId,
+      settlementId: pair.settlementId,
+      invoiceNumbers: [data.foodInvoice.invoiceNumber, data.barInvoice.invoiceNumber],
+      invoices: [pair.foodInvoice, pair.barInvoice],
+      historicalPaymentsLinked: true
+    };
   }
 
   /**
