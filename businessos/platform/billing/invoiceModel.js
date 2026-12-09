@@ -245,7 +245,9 @@ class InvoiceModel {
     const targetTenantId = this._getTenantId(tenantId);
     const existing = this.getAllInvoicesForSession(sessionId, targetTenantId)
       .filter(i => i.billClass === 'FOOD' || i.billClass === 'BAR');
-    if (existing.length >= 2) {
+    const existingFood = existing.find(i => i.billClass === 'FOOD') || null;
+    const existingBar = existing.find(i => i.billClass === 'BAR') || null;
+    if (existingFood && existingBar) {
       return this._describeSplit(existing);
     }
 
@@ -292,8 +294,8 @@ class InvoiceModel {
       taxConfigurationSnapshot: taxConfigurationModel.getTaxConfiguration(targetTenantId)
     };
 
-    const foodSeq = this.generateNextInvoiceSequence('POS', targetTenantId);
-    const foodInvoice = {
+    const foodSeq = existingFood ? null : this.generateNextInvoiceSequence('POS', targetTenantId);
+    const foodInvoice = existingFood || {
       ...baseMeta,
       id: 'inv_' + Math.random().toString(36).substring(2, 9),
       billClass: 'FOOD',
@@ -312,13 +314,8 @@ class InvoiceModel {
       issuedAt: new Date().toISOString(), createdAt: new Date().toISOString(), status: 'ISSUED', correlationId: settlementId
     };
 
-    // Reserve the FOOD number in the store BEFORE deriving the BAR number, so
-    // generateNextInvoiceSequence's collision check sees it and hands out a
-    // distinct, strictly-sequential number (two records must never share one).
-    offlineStore.appendItem('invoices', foodInvoice);
-
-    const barSeq = this.generateNextInvoiceSequence('BAR', targetTenantId);
-    const barInvoice = {
+    const barSeq = existingBar ? null : this.generateNextInvoiceSequence('BAR', targetTenantId);
+    const barInvoice = existingBar || {
       ...baseMeta,
       id: 'inv_' + Math.random().toString(36).substring(2, 9),
       billClass: 'BAR',
@@ -340,11 +337,16 @@ class InvoiceModel {
       issuedAt: new Date().toISOString(), createdAt: new Date().toISOString(), status: 'ISSUED', correlationId: settlementId
     };
 
-    // Mark the source revision issued against the primary (FOOD/GST) invoice so
-    // the cashier's recall/issue lock behaves as it does for a consolidated bill.
-    billRevisionModel.markRevisionIssued(sessionId, foodInvoice.invoiceNumber, targetTenantId);
+    // Persist only the missing fiscal document. A retry after a partial issue
+    // must never create a second FOOD or BAR invoice.
+    const localInvoices = this.getAllInvoices(targetTenantId);
+    const additions = [];
+    if (!existingFood) additions.push(foodInvoice);
+    if (!existingBar) additions.push(barInvoice);
+    if (additions.length) offlineStore.setCollection('invoices', localInvoices.concat(additions));
 
-    offlineStore.appendItem('invoices', barInvoice);
+    // Mark the source revision only after the complete local pair is present.
+    billRevisionModel.markRevisionIssued(sessionId, foodInvoice.invoiceNumber, targetTenantId);
 
     // Annotate the FOOD anchor with split metadata so single-record callers
     // (payment modal, register, print preview) can show both numbers and the
@@ -355,8 +357,9 @@ class InvoiceModel {
     barInvoice.foodInvoiceNumber = foodInvoice.invoiceNumber;
 
     const dg = this._getDataGateway();
-    this._syncInvoiceToCloud(dg, foodInvoice, targetTenantId, settlementId, foodInvoice.issuedAt);
-    this._syncInvoiceToCloud(dg, barInvoice, targetTenantId, settlementId, barInvoice.issuedAt);
+    if (additions.length) {
+      this._syncSplitInvoicesToCloud(dg, additions, foodInvoice, barInvoice, targetTenantId, settlementId);
+    }
 
     platformEventBus.publish('invoice:issued', {
       sessionId, tableNumber: baseMeta.tableNumber, settlementId, combinedGrandTotal,
@@ -387,9 +390,19 @@ class InvoiceModel {
    */
   issueInvoice({ sessionId, revisionId = null, cashierId = 'emp-cashier', cashierName = 'Cashier', tenantId = null, correlationId = null, operationId = null, _skipMixedRouting = false }) {
     const targetTenantId = this._getTenantId(tenantId);
-    const existingInvoice = this.getInvoiceForSession(sessionId, targetTenantId);
-    if (existingInvoice) {
-      return existingInvoice; // Invoice already issued
+    const sessionInvoices = this.getAllInvoicesForSession(sessionId, targetTenantId);
+    const existingInvoice = sessionInvoices.find(i => !['FOOD', 'BAR'].includes(i.billClass))
+      || sessionInvoices.find(i => i.billClass === 'FOOD')
+      || sessionInvoices[0]
+      || null;
+    const knownRevision = revisionId
+      ? (offlineStore.getCollection('bill_revisions') || []).find(r => r.id === revisionId || r.revisionId === revisionId)
+      : billRevisionModel.getLatestRevisionForSession(sessionId, targetTenantId);
+    // A mixed bill with an existing fiscal-class invoice must pass through the
+    // split recovery path; a legacy consolidated invoice remains untouched.
+    if (existingInvoice && (!this._hasMixedFiscalSections(knownRevision)
+      || sessionInvoices.some(i => !['FOOD', 'BAR'].includes(i.billClass)))) {
+      return existingInvoice;
     }
 
     let cid = correlationId || null;
@@ -531,6 +544,42 @@ class InvoiceModel {
     });
 
     return invoiceRecord;
+  }
+
+  /**
+   * Persist a split pair through one database transaction when server writes
+   * are enabled. The RPC is idempotent per session + fiscal class, so retrying
+   * after a lost response safely returns the already-committed pair.
+   */
+  _syncSplitInvoicesToCloud(dg, additions, foodInvoice, barInvoice, tenantId, settlementId) {
+    const useServer = runtimeConfig.isServerWritesEnabled()
+      && dg && typeof dg.rpc === 'function'
+      && dg.isOnline === true;
+    if (useServer) {
+      dg.rpc('rpc_issue_split_invoices', {
+        p_tenant_id: tenantId,
+        p_session_id: foodInvoice.sessionId,
+        p_financial_year: foodInvoice.financialYear,
+        p_food_payload: foodInvoice,
+        p_bar_payload: barInvoice
+      }).then(res => {
+        const data = res && res.success && res.data ? (res.data[0] || res.data) : null;
+        if (!data || !data.foodInvoice || !data.barInvoice) {
+          throw new Error((res && res.error) || 'RPC_ISSUE_SPLIT_INVOICES_EMPTY');
+        }
+        this._reconcileIssuedInvoice(foodInvoice, data.foodInvoice, tenantId, settlementId, foodInvoice.issuedAt);
+        this._reconcileIssuedInvoice(barInvoice, data.barInvoice, tenantId, settlementId, barInvoice.issuedAt);
+      }).catch(error => {
+        // Do not fall back to two independent REST inserts: the server may have
+        // committed before a transport failure. A later idempotent retry is safe.
+        console.error('[invoiceModel] Atomic split invoice sync pending retry:', error.message);
+      });
+      return;
+    }
+
+    additions.forEach(invoice => {
+      this._syncInvoiceToCloud(dg, invoice, tenantId, settlementId, invoice.issuedAt);
+    });
   }
 
   /**
