@@ -201,9 +201,9 @@ export class CashierWorkspaceView {
       const guest=Number(g.session.guestCount??g.session.guest_count)||0;
       const billNo=invs[0]?.billNumber||latest.billNumber||'';
       const settlementStatus=comp?'COMPLIMENTARY':(outstanding<=0.01?(waived>0?'SETTLED WITH WAIVER':'PAID'):(collected>0?'PARTIAL':'UNPAID'));
-      return {g,invs,ps,latest,comp,billValue,collected,waivers,waived,outstanding,settlementStatus,guest,billNo,selected,fiscal};
+      return {g,invs,ps,latest,comp,billValue,collected,waivers,waived,outstanding,settlementStatus,guest,billNo,selected,fiscal,latestIssuedAt};
     }).filter(r=>(method==='ALL'||r.selected.length>0)&&matchText([r.billNo,r.sid,r.g.session.tableNumber,r.invs.map(i=>i.invoiceNumber).join(' '),r.invs[0]?.cashierName]));
-    return { fields:['Bill Number','Latest Invoice Issued','Table','Pax','Food Invoice','Liquor Invoice','Invoice Integrity','Bill Value','Discount','Settlement Status','Payment Methods','Collected','Waived','Waiver Reasons','Outstanding','Avg Spend / Pax','Cashier'], keys:rows.map(r=>String(r.g.sid)),
+    return { fields:['Bill Number','Latest Invoice Issued','Table','Pax','Food Invoice','Liquor Invoice','Invoice Integrity','Bill Value','Discount','Settlement Status','Payment Methods','Collected to Date','Waived','Waiver Reasons','Outstanding','Avg Spend / Pax','Cashier'], keys:rows.map(r=>String(r.g.sid)),
       rows:rows.map(r=>[r.billNo,r.latestIssuedAt||'',this.getCashierTableLabel(r.g.session,r.invs[0]),r.guest||'Not recorded',
         r.fiscal.foodInvoice?.invoiceNumber||'',r.fiscal.barInvoice?.invoiceNumber||'',r.fiscal.label,r.billValue,
         r.invs.reduce((n,i)=>n+Number(i.discountsTotal||0),0),
