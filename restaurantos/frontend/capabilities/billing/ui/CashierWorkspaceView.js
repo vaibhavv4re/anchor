@@ -809,26 +809,110 @@ export class CashierWorkspaceView {
 
   // --- ACCOUNTING MODULE VIEWS ---
 
+  getBillFiscalInvoiceStatus(revision, invoices = []) {
+    const documents = Array.isArray(invoices) ? invoices.filter(Boolean) : [];
+    const normalizeClass = value => {
+      const key = String(value || '').trim().toUpperCase();
+      if (key === 'FOOD') return 'FOOD';
+      if (key === 'BAR' || key === 'LIQUOR') return 'BAR';
+      return null;
+    };
+    let sections = Array.isArray(revision && revision.fiscalSections) ? revision.fiscalSections : [];
+    if (!sections.length) {
+      const invoiceWithSections = documents.find(invoice => Array.isArray(invoice.fiscalSections) && invoice.fiscalSections.length);
+      sections = invoiceWithSections ? invoiceWithSections.fiscalSections : [];
+    }
+    let expectedClasses = Array.from(new Set(sections
+      .filter(section => section && Array.isArray(section.items) && section.items.length > 0)
+      .map(section => normalizeClass(section.section)).filter(Boolean)));
+    if (!expectedClasses.length) {
+      const sourceItems = Array.isArray(revision && revision.items) && revision.items.length
+        ? revision.items
+        : (documents.find(invoice => Array.isArray(invoice.items) && invoice.items.length) || {}).items || [];
+      const itemClasses = sourceItems.map(item => {
+        const fiscal = String(item && (item.fiscalClassification || item.taxCategoryCode || item.taxRuleCode) || '').toUpperCase();
+        if (/BAR|LIQUOR|EXCISE|VAT/.test(fiscal)) return 'BAR';
+        if (/FOOD|GST/.test(fiscal)) return 'FOOD';
+        if (item && typeof item.isLiquor === 'boolean') return item.isLiquor ? 'BAR' : 'FOOD';
+        return null;
+      });
+      if (itemClasses.length && itemClasses.every(Boolean)) expectedClasses = Array.from(new Set(itemClasses));
+    }
+    expectedClasses = ['FOOD', 'BAR'].filter(value => expectedClasses.includes(value));
+    const known = expectedClasses.length > 0;
+    const byClass = { FOOD: null, BAR: null };
+    const explicitClasses = documents.map(invoice => normalizeClass(invoice.billClass));
+    documents.forEach((invoice, index) => {
+      const invoiceClass = explicitClasses[index];
+      if (invoiceClass && !byClass[invoiceClass]) byClass[invoiceClass] = invoice;
+    });
+    // Legacy single-document invoices have no billClass; infer only from one authoritative fiscal section.
+    if (known && expectedClasses.length === 1 && documents.length === 1 && !explicitClasses[0]) {
+      byClass[expectedClasses[0]] = documents[0];
+    }
+    const actualClasses = ['FOOD', 'BAR'].filter(value => byClass[value]);
+    const missingClasses = known ? expectedClasses.filter(value => !byClass[value]) : [];
+    const unexpectedClasses = explicitClasses.filter(value => value && !expectedClasses.includes(value));
+    const duplicateClasses = explicitClasses.filter(Boolean).length > new Set(explicitClasses.filter(Boolean)).size;
+    const complete = known && missingClasses.length === 0 && unexpectedClasses.length === 0
+      && !duplicateClasses && documents.length === expectedClasses.length;
+    const classLabel = value => value === 'BAR' ? 'Bar' : 'Food';
+    let label = 'Unverified · fiscal breakdown unavailable';
+    if (known && complete) label = 'Complete · ' + documents.length + '/' + expectedClasses.length + ' invoice' + (expectedClasses.length === 1 ? '' : 's');
+    else if (known && missingClasses.length) label = 'Missing ' + missingClasses.map(classLabel).join(' + ') + ' · ' + actualClasses.length + '/' + expectedClasses.length;
+    else if (known) label = 'Mismatch · verify invoice types';
+    return { known, expectedClasses, actualClasses, missingClasses, unexpectedClasses, complete, label,
+      foodInvoice: byClass.FOOD, barInvoice: byClass.BAR };
+  }
+
   renderInvoiceRegister() {
     const tenant=tenantModel.getPrimaryTenant()||{},tenantId=tenant.tenantId||'tenant_h0qc7wf';
-    const invoices=this.filterViewRecords(invoiceModel.getAllInvoices(tenantId),'invoices','issuedAt')
-      .filter(i=>{const q=String(this.viewSearchQueries.invoices||'').toLowerCase();return !q||[i.invoiceNumber,i.billNumber,i.tableNumber,i.cashierName,i.billClass].some(v=>String(v??'').toLowerCase().includes(q));});
-    const money=n=>'₹'+Number(n||0).toFixed(2), esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-    return `<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">
-      <div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">🧾 Invoice Register</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per official fiscal invoice. Food and Liquor documents remain separate and link to the same customer bill.</p></div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-        ${this.renderDateFilterBar('invoices')}
-        <input id="input-search-invoices" class="input-field" placeholder="Search invoice, bill, table or cashier…" value="${esc(this.viewSearchQueries.invoices)}" style="width:230px;padding:8px 10px;">
-      </div>
-      <div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1100px;">
-        <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="invoices" aria-label="Select all invoices"></th><th style="padding:11px;">Invoice Number</th><th>Type</th><th>FY</th><th>Table</th><th>Bill</th><th style="text-align:right;">Taxable Value</th><th style="text-align:right;">Grand Total</th><th>Cashier</th><th>Issued</th><th>Actions</th></tr></thead><tbody>
-        ${invoices.map(i=>`<tr style="border-top:1px solid var(--border-subtle);transition:background .15s;"><td style="padding:10px;"><input type="checkbox" class="select-report-row" data-select-view="invoices" data-row-key="${esc(String(i.id||i.invoiceNumber||i.invoice_number||''))}" ${this.selectedReportRows.invoices.has(String(i.id||i.invoiceNumber||i.invoice_number||''))?'checked':''}></td>
-          <td style="padding:10px;font-weight:800;color:var(--accent-primary);">${esc(i.invoiceNumber||i.invoice_number)}</td><td>${i.billClass==='BAR'?'Liquor':'Food'}</td><td>${esc(i.financialYear||'—')}</td><td>${esc(this.getCashierTableLabel(i))}</td><td>${esc(i.billNumber||'—')}</td>
-          <td style="text-align:right;">${money(i.taxableAmount)}</td><td style="text-align:right;font-weight:800;">${money(i.grandTotal)}</td><td>${esc(i.cashierName||'—')}</td>
-          <td>${esc(new Date(i.issuedAt||i.createdAt||i.created_at||Date.now()).toLocaleString())}</td>
-          <td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-reprint-invoice" data-session-id="${esc(i.sessionId||i.session_id)}" data-invoice-id="${esc(i.id)}" style="padding:5px 7px;">Invoice</button> <button class="btn-secondary btn-open-invoice-correction" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;color:var(--status-warning);">Correct</button> ${invoiceCorrectionDocumentModel.getForSession(i.sessionId||i.session_id,tenantId).length ? `<button class="btn-secondary btn-print-invoice-correction" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;">Correction note</button>` : ''}</td>
-        </tr>`).join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No invoices for this period.</td></tr>'}
-        </tbody></table></div></div>`;
+    const allInvoices=invoiceModel.getAllInvoices(tenantId);
+    const dateInvoices=this.filterViewRecords(allInvoices,'invoices','issuedAt');
+    const q=String(this.viewSearchQueries.invoices||'').toLowerCase();
+    const invoices=dateInvoices.filter(i=>!q||[i.invoiceNumber,i.billNumber,i.tableNumber,i.cashierName,i.billClass].some(v=>String(v??'').toLowerCase().includes(q)));
+    const revisions=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
+    const revisionMap=new Map();
+    revisions.forEach(rev=>{const sid=rev.sessionId||rev.session_id;if(!sid)return;const current=revisionMap.get(sid);if(!current||Number(rev.revisionNumber||rev.revision_number||0)>=Number(current.revisionNumber||current.revision_number||0))revisionMap.set(sid,rev);});
+    const allBySession=new Map();
+    allInvoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!allBySession.has(sid))allBySession.set(sid,[]);allBySession.get(sid).push(inv);});
+    const fiscalStatusBySession=new Map();
+    allBySession.forEach((docs,sid)=>fiscalStatusBySession.set(sid,this.getBillFiscalInvoiceStatus(revisionMap.get(sid),docs)));
+    const invoiceClass=inv=>{
+      const explicit=String(inv.billClass||'').toUpperCase();
+      if(explicit==='FOOD'||explicit==='BAR')return explicit;
+      const status=fiscalStatusBySession.get(inv.sessionId||inv.session_id);
+      return status&&status.expectedClasses.length===1?status.expectedClasses[0]:null;
+    };
+    const money=n=>'₹'+Number(n||0).toFixed(2), esc=v=>String(v??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const foodInvoices=dateInvoices.filter(i=>invoiceClass(i)==='FOOD');
+    const barInvoices=dateInvoices.filter(i=>invoiceClass(i)==='BAR');
+    const unclassifiedInvoices=dateInvoices.filter(i=>!invoiceClass(i));
+    const totalInvoiced=dateInvoices.reduce((sum,i)=>sum+Number(i.grandTotal||i.grand_total||0),0);
+    const metric=(label,value,detail)=>'<div class="card" style="padding:13px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;">'+label+'</div><div style="font-size:1.25rem;font-weight:850;margin-top:4px;">'+value+'</div><div style="font-size:.72rem;color:var(--text-secondary);">'+detail+'</div></div>';
+    return '<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">'+
+      '<div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">🧾 Invoice Register</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per official fiscal invoice. Food and Liquor documents remain separate and link to the same customer bill.</p></div>'+
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">'+this.renderDateFilterBar('invoices')+
+        '<input id="input-search-invoices" class="input-field" placeholder="Search invoice, bill, table or cashier…" value="'+esc(this.viewSearchQueries.invoices)+'" style="width:230px;padding:8px 10px;"></div>'+
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:9px;">'+
+        metric('TOTAL INVOICES',dateInvoices.length,'Fiscal documents')+
+        metric('FOOD INVOICES',foodInvoices.length,money(foodInvoices.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0)))+
+        metric('BAR INVOICES',barInvoices.length,money(barInvoices.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0)))+
+        metric('TOTAL INVOICED',money(totalInvoiced),'Food + Bar document totals')+
+        (unclassifiedInvoices.length?metric('UNCLASSIFIED',unclassifiedInvoices.length,'Fiscal source needs review'):'')+
+      '</div>'+
+      '<div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1100px;">'+
+      '<thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="invoices" aria-label="Select all invoices"></th><th style="padding:11px;">Invoice Number</th><th>Type</th><th>FY</th><th>Table</th><th>Bill</th><th style="text-align:right;">Taxable Value</th><th style="text-align:right;">Grand Total</th><th>Cashier</th><th>Issued</th><th>Actions</th></tr></thead><tbody>'+
+      (invoices.map(i=>{
+        const cls=invoiceClass(i),key=String(i.id||i.invoiceNumber||i.invoice_number||'');
+        const correctionButtons=invoiceCorrectionDocumentModel.getForSession(i.sessionId||i.session_id,tenantId).length?'<button class="btn-secondary btn-print-invoice-correction" data-session-id="'+esc(i.sessionId||i.session_id)+'" style="padding:5px 7px;">Correction note</button>':'';
+        return '<tr style="border-top:1px solid var(--border-subtle);transition:background .15s;"><td style="padding:10px;"><input type="checkbox" class="select-report-row" data-select-view="invoices" data-row-key="'+esc(key)+'" '+(this.selectedReportRows.invoices.has(key)?'checked':'')+'></td>'+
+          '<td style="padding:10px;font-weight:800;color:var(--accent-primary);">'+esc(i.invoiceNumber||i.invoice_number)+'</td><td>'+(cls==='BAR'?'Liquor':cls==='FOOD'?'Food':'Unclassified')+'</td><td>'+esc(i.financialYear||'—')+'</td><td>'+esc(this.getCashierTableLabel(i))+'</td><td>'+esc(i.billNumber||'—')+'</td>'+
+          '<td style="text-align:right;">'+money(i.taxableAmount)+'</td><td style="text-align:right;font-weight:800;">'+money(i.grandTotal)+'</td><td>'+esc(i.cashierName||'—')+'</td>'+
+          '<td>'+esc(new Date(i.issuedAt||i.createdAt||i.created_at||Date.now()).toLocaleString())+'</td>'+
+          '<td><button class="btn-secondary btn-view-customer-copy" data-session-id="'+esc(i.sessionId||i.session_id)+'" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-reprint-invoice" data-session-id="'+esc(i.sessionId||i.session_id)+'" data-invoice-id="'+esc(i.id)+'" style="padding:5px 7px;">Invoice</button> <button class="btn-secondary btn-open-invoice-correction" data-session-id="'+esc(i.sessionId||i.session_id)+'" style="padding:5px 7px;color:var(--status-warning);">Correct</button> '+correctionButtons+'</td></tr>';
+      }).join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No invoices for this period.</td></tr>')+
+      '</tbody></table></div></div>';
   }
 
   printInvoiceCorrectionDocuments(sessionId) {
