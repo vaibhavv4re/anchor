@@ -333,6 +333,30 @@ begin
     );
   end if;
 
+  -- The source revision is finalized in the same transaction as the pair.
+  -- A failed invoice insert therefore cannot leave the revision falsely ISSUED.
+  update public.bill_revisions
+  set revision_status = 'ACCEPTED',
+      invoice_status = 'ISSUED',
+      data = coalesce(data, '{}'::jsonb) || jsonb_build_object(
+        'revisionStatus', 'ACCEPTED',
+        'revision_status', 'ACCEPTED',
+        'invoiceStatus', 'ISSUED',
+        'invoice_status', 'ISSUED',
+        'status', 'ISSUED',
+        'invoiceNumber', v_food.invoice_number,
+        'invoice_number', v_food.invoice_number,
+        'invoiceNumbers', jsonb_build_array(v_food.invoice_number, v_bar.invoice_number),
+        'updatedAt', now()
+      ),
+      updated_at = now()
+  where tenant_id = v_tenant
+    and session_id = p_session_id
+    and id = coalesce(nullif(p_food_payload ->> 'revisionId', ''), nullif(p_bar_payload ->> 'revisionId', ''));
+  if not found then
+    raise exception 'BILL_REVISION_NOT_FOUND';
+  end if;
+
   -- Append links for every tender already recorded against this session. This
   -- repairs the payment-to-document relationship without changing old payments.
   insert into public.payment_invoice_links (tenant_id, payment_id, session_id, invoice_number)
