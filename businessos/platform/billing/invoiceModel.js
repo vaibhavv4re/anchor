@@ -247,12 +247,16 @@ class InvoiceModel {
       .filter(i => i.billClass === 'FOOD' || i.billClass === 'BAR');
     const existingFood = existing.find(i => i.billClass === 'FOOD') || null;
     const existingBar = existing.find(i => i.billClass === 'BAR') || null;
-    if (existingFood && existingBar) {
-      return this._describeSplit(existing);
-    }
 
     const rev = billRevisionModel.getLatestRevisionForSession(sessionId, targetTenantId);
     if (!rev) return this.issueInvoice({ sessionId, cashierId, cashierName, tenantId: targetTenantId, _skipMixedRouting: true });
+    if (existingFood && existingBar) {
+      if ((existingFood.revisionId && existingFood.revisionId !== rev.id)
+        || (existingBar.revisionId && existingBar.revisionId !== rev.id)) {
+        throw new Error('SPLIT_INVOICE_REVISION_MISMATCH: existing fiscal pair belongs to a different bill revision');
+      }
+      return this._describeSplit(existing);
+    }
 
     const sections = Array.isArray(rev.fiscalSections) ? rev.fiscalSections : [];
     const foodSec = sections.find(s => s && s.section === 'FOOD' && Array.isArray(s.items) && s.items.length);
