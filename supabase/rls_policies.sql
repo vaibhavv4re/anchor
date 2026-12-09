@@ -36,7 +36,7 @@ declare
     'stock_transfers','stock_issues','stock_adjustments','stock_counts',
     'stock_balances','stock_operations','stock_transactions','inventory_requests',
     'offline_journal','audit_logs','orders','table_sessions','bill_revisions',
-    'invoices','payments','session_audit_logs','tax_configurations','tax_audit_log',
+    'invoices','payments','invoice_corrections','session_audit_logs','tax_configurations','tax_audit_log',
     'cancellation_requests','prepared_item_holds','disposition_policies',
     'retail_products','retail_sales','cash_registers','register_transactions','retail_categories',
     'shift_registers','production_batches'
@@ -75,7 +75,7 @@ declare
     'stock_transfers','stock_issues','stock_adjustments','stock_counts',
     'stock_balances','stock_operations','stock_transactions','inventory_requests',
     'offline_journal','audit_logs','orders','table_sessions','bill_revisions',
-    'invoices','payments','session_audit_logs','tax_configurations','tax_audit_log',
+    'invoices','payments','invoice_corrections','session_audit_logs','tax_configurations','tax_audit_log',
     'cancellation_requests','prepared_item_holds','disposition_policies',
     'retail_products','retail_sales','cash_registers','register_transactions','retail_categories',
     'shift_registers','production_batches'
@@ -119,6 +119,15 @@ begin
 end $$;
 
 grant select, insert, update, delete on all tables in schema public to authenticated;
+
+-- Invoice corrections are an append-only financial ledger. The table may not
+-- exist yet on older installs, so guard the privilege hardening.
+do $revoke$
+begin
+  if to_regclass('public.invoice_corrections') is not null then
+    execute 'revoke delete on table public.invoice_corrections from authenticated';
+  end if;
+end $revoke$;
 grant usage, select on all sequences in schema public to authenticated;
 grant execute on all functions in schema public to authenticated;
 -- rpc_issue_invoice / rpc_record_payment (Stage 1C) are SECURITY DEFINER and run

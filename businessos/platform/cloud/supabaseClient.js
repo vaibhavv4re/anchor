@@ -773,6 +773,17 @@ export function formatRecordForTable(entityName, job) {
     };
   }
 
+  if (entityName === 'invoice_corrections') {
+    return {
+      id: p.id || genTempId('icn_'),
+      tenant_id: job.tenantId || p.tenantId || p.tenant_id || 'tenant_h0qc7wf',
+      session_id: p.sessionId || p.session_id || '',
+      invoice_numbers: Array.isArray(p.invoiceNumbers) ? p.invoiceNumbers : (Array.isArray(p.invoice_numbers) ? p.invoice_numbers : []),
+      correction_status: p.status || p.correctionStatus || p.correction_status || 'RECORDED',
+      data: p
+    };
+  }
+
   if (entityName === 'payments') {
     return {
       id: p.id || p.paymentId || ('PAY-2026-' + Math.floor(1000 + Math.random() * 9000)),
@@ -818,6 +829,28 @@ export function formatRecordForTable(entityName, job) {
       workspace_default: p.workspaceDefault || p.workspace_default || 'waiter',
       status: p.status || 'ACTIVE',
       data: p
+    };
+  }
+
+  // Commercial waivers are append-only settlement records, never invoice or tax adjustments.
+  // Keep the normalized columns queryable while retaining the complete application
+  // record in JSONB so the read adapter can round-trip camelCase fields.
+  if (entityName === 'commercial_waivers') {
+    const snapshot = p.data && typeof p.data === 'object' ? { ...p.data, ...p } : p;
+    return {
+      id: p.id || p.waiverId || p.waiver_id,
+      tenant_id: job.tenantId || p.tenant_id || p.tenantId || 'tenant_h0qc7wf',
+      session_id: p.session_id || p.sessionId || null,
+      bill_number: p.bill_number || p.billNumber || null,
+      invoice_numbers: Array.isArray(p.invoice_numbers) ? p.invoice_numbers
+        : (Array.isArray(p.invoiceNumbers) ? p.invoiceNumbers : []),
+      amount: Number(p.amount),
+      reason: String(p.reason || '').trim(),
+      cashier_id: p.cashier_id || p.cashierId || null,
+      cashier_name: p.cashier_name || p.cashierName || null,
+      waiver_status: p.waiver_status || p.status || 'RECORDED',
+      data: snapshot,
+      created_at: p.created_at || p.createdAt || new Date().toISOString()
     };
   }
 
@@ -1358,6 +1391,13 @@ export function formatPatchForTable(entityName, patch) {
     copyIfPresent('grandTotal', 'grand_total', v => parseFloat(v) || 0);
     copyIfPresent('status', 'status');
     result.data = { ...(p.data || p), ...(result.status ? { status: result.status } : {}) };
+  } else if (entityName === 'invoice_corrections') {
+    copyIfPresent('id', 'id');
+    copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('sessionId', 'session_id');
+    copyIfPresent('invoiceNumbers', 'invoice_numbers');
+    copyIfPresent('status', 'correction_status');
+    result.data = { ...(p.data || p), ...(result.correction_status ? { status: result.correction_status } : {}) };
   } else if (entityName === 'payments') {
     copyIfPresent('id', 'id');
     copyIfPresent('tenantId', 'tenant_id');

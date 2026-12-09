@@ -308,6 +308,48 @@ class CashRegisterModel {
     return txn;
   }
 
+  /**
+   * Append a signed till adjustment when an issued invoice's payment ledger is
+   * corrected. Positive adds to takings; negative removes the overstated tender.
+   * This is not a cash REFUND: it corrects the recorded sale amount and never
+   * implies that cash physically left the drawer.
+   */
+  registerCorrectionAdjustment(opts = {}) {
+    const tenantId = this._getTenantId(opts.tenantId);
+    const { businessUnit, registerId } = this._ctx(opts, null);
+    const amount = Math.round((Number(opts.amount) || 0) * 100) / 100;
+    if (!amount) return null;
+    const correlationId = String(opts.correlationId || '').trim();
+    if (!correlationId) throw new Error('CORRECTION_CORRELATION_REQUIRED');
+    const duplicate = this._txns(tenantId, registerId, businessUnit)
+      .find(row => String(this._field(row, 'correlationId', 'correlation_id') || '') === correlationId
+        && String(this._field(row, 'transactionType', 'transaction_type') || '').toUpperCase() === 'CORRECTION_ADJUSTMENT');
+    if (duplicate) return duplicate;
+    const open = this.getCurrentRegister(tenantId, registerId, businessUnit);
+    if (!open) return null;
+    const paymentMethod = String(opts.paymentMethod || 'CASH').toUpperCase();
+    if (!['CASH', 'UPI', 'CARD'].includes(paymentMethod)) throw new Error('INVALID_CORRECTION_TENDER');
+    const now = new Date().toISOString();
+    const actor = opts.performedBy || open.operatorName || 'Cashier';
+    const txn = {
+      id: 'rt-' + Math.random().toString(36).slice(2, 9),
+      tenantId, tenant_id: tenantId, registerId, register_id: registerId,
+      businessUnit, business_unit: businessUnit,
+      transactionType: 'CORRECTION_ADJUSTMENT', transaction_type: 'CORRECTION_ADJUSTMENT',
+      paymentMethod, payment_method: paymentMethod, amount,
+      referenceType: 'INVOICE_CORRECTION', reference_type: 'INVOICE_CORRECTION',
+      referenceId: opts.correctionId || '', reference_id: opts.correctionId || '',
+      correlationId, correlation_id: correlationId,
+      performedBy: actor, performed_by: actor,
+      note: String(opts.reason || 'Post-issuance invoice correction'),
+      occurredAt: now, occurred_at: now, createdAt: now
+    };
+    offlineStore.appendItem('register_transactions', txn);
+    if (!opts.deferCloudSync) this._cloudCreate('register_transactions', txn);
+    platformEventBus.publish('register:cash', { businessUnit, registerId, direction: 'CORRECTION_ADJUSTMENT', amount, paymentMethod, timestamp: now });
+    return txn;
+  }
+
   _patchRegister(updated) {
     const all = offlineStore.getCollection('cash_registers') || [];
     const idx = all.findIndex(r => r.id === updated.id);
@@ -334,6 +376,7 @@ class CashRegisterModel {
 
     let cashSales = 0, digitalSales = 0, totalSales = 0;
     let cashRefunds = 0, digitalRefunds = 0, totalRefunds = 0;
+    let cashCorrectionAdjustments = 0, digitalCorrectionAdjustments = 0, totalCorrectionAdjustments = 0;
     let cashIn = 0, cashOut = 0;
     const salesCount = { SALE: 0, REFUND: 0, CASH_IN: 0, CASH_OUT: 0 };
 
@@ -347,13 +390,16 @@ class CashRegisterModel {
       } else if (type === 'REFUND') {
         totalRefunds += amt; salesCount.REFUND++;
         if (isCash) cashRefunds += amt; else digitalRefunds += amt;
+      } else if (type === 'CORRECTION_ADJUSTMENT') {
+        totalCorrectionAdjustments += amt;
+        if (isCash) cashCorrectionAdjustments += amt; else digitalCorrectionAdjustments += amt;
       } else if (type === 'CASH_IN') { cashIn += amt; salesCount.CASH_IN++; }
       else if (type === 'CASH_OUT') { cashOut += amt; salesCount.CASH_OUT++; }
     });
 
     const r2 = (n) => Math.round(n * 100) / 100;
     const openingBalance = parseFloat(this._field(register, 'openingBalance', 'opening_balance')) || 0;
-    const expectedCash = r2(openingBalance + cashSales - cashRefunds + cashIn - cashOut);
+    const expectedCash = r2(openingBalance + cashSales - cashRefunds + cashCorrectionAdjustments + cashIn - cashOut);
 
     return {
       registerId, businessUnit, status: this._field(register, 'status') || 'OPEN',
@@ -362,8 +408,9 @@ class CashRegisterModel {
       salesCount: salesCount.SALE, refundCount: salesCount.REFUND,
       totalSales: r2(totalSales), cashSales: r2(cashSales), digitalSales: r2(digitalSales),
       totalRefunds: r2(totalRefunds), cashRefunds: r2(cashRefunds), digitalRefunds: r2(digitalRefunds),
+      totalCorrectionAdjustments: r2(totalCorrectionAdjustments), cashCorrectionAdjustments: r2(cashCorrectionAdjustments), digitalCorrectionAdjustments: r2(digitalCorrectionAdjustments),
       cashIn: r2(cashIn), cashOut: r2(cashOut),
-      netCollections: r2(totalSales - totalRefunds),
+      netCollections: r2(totalSales - totalRefunds + totalCorrectionAdjustments),
       expectedCash
     };
   }

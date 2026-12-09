@@ -59,7 +59,7 @@ class OfflineStore {
     // Collections that must NEVER be length-capped: financial + journal rows
     // are append-only evidence and losing them is the core offline data-loss bug.
     this.NO_TRUNCATE = [
-      'offline_journal', 'orders', 'payments', 'invoices', 'bill_revisions', 'table_sessions'
+      'offline_journal', 'orders', 'payments', 'invoices', 'bill_revisions', 'table_sessions', 'invoice_corrections', 'commercial_waivers'
     ];
     // Durable backing store (Stage 2A). Best-effort; null until opened.
     this._db = null;
@@ -560,6 +560,9 @@ class OfflineStore {
     }
     if (!this.getCollection('notifications')) {
       this.setCollection('notifications', []);
+    }
+    if (!this.getCollection('invoice_corrections')) {
+      this.setCollection('invoice_corrections', []);
     }
   }
 }

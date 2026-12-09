@@ -634,7 +634,7 @@ export class DataGateway {
     return merged;
   }
 
-  async hydrateCollections(collections = ['tenants', 'identities', 'employees', 'table_sessions', 'orders', 'bill_revisions', 'invoices', 'payments', 'session_audit_logs', 'cancellation_requests', 'prepared_item_holds', 'disposition_policies'], tenantId = null) {
+  async hydrateCollections(collections = ['tenants', 'identities', 'employees', 'table_sessions', 'orders', 'bill_revisions', 'invoices', 'payments', 'invoice_corrections', 'session_audit_logs', 'cancellation_requests', 'prepared_item_holds', 'disposition_policies'], tenantId = null) {
     if (connectivityManager && typeof connectivityManager.notifySyncStart === 'function') {
       connectivityManager.notifySyncStart();
     }
@@ -815,13 +815,20 @@ export class DataGateway {
     return cached;
   }
 
-  async create(collection, record) {
+  async createWithStatus(collection, record) {
     if (collection === 'offline_journal') {
       if (this.localAdapter) this.localAdapter.create(collection, record);
-      return record;
+      return { status: 'local', record };
     }
     if (this.localAdapter) {
-      this.localAdapter.create(collection, record);
+      const existingLocal = record && record.id && typeof this.localAdapter.getById === 'function'
+        ? this.localAdapter.getById(collection, record.id, record.tenantId || record.tenant_id || null)
+        : null;
+      if (existingLocal && typeof this.localAdapter.update === 'function') {
+        this.localAdapter.update(collection, record.id, record);
+      } else {
+        this.localAdapter.create(collection, record);
+      }
     }
     if (this.isOnline && this.cloudAdapter) {
       try {
@@ -830,17 +837,22 @@ export class DataGateway {
           const id = cloudRecord.id || record.id;
           this.localAdapter.update(collection, id, cloudRecord);
         }
-        return cloudRecord || record;
+        return { status: 'synced', record: cloudRecord || record };
       } catch (e) {
         console.warn(`[DataGateway] Cloud create failed for "${collection}", queuing offline job:`, e.message);
         this._recordOfflineMutation('CREATE', collection, record, record.tenantId);
         this._scheduleFastFlush();
+        return { status: 'queued', record, error: e };
       }
-    } else {
-      console.log(`[DataGateway] collection=${collection} mode=OFFLINE queuing offline CREATE job`);
-      this._recordOfflineMutation('CREATE', collection, record, record.tenantId);
     }
-    return record;
+    console.log(`[DataGateway] collection=${collection} mode=OFFLINE queuing offline CREATE job`);
+    this._recordOfflineMutation('CREATE', collection, record, record.tenantId);
+    return { status: 'queued', record };
+  }
+
+  async create(collection, record) {
+    const outcome = await this.createWithStatus(collection, record);
+    return outcome.record || record;
   }
 
   async update(collection, id, patch) {

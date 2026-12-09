@@ -193,6 +193,8 @@ export class SupabaseDataAdapter {
           if (item.session_id && !item.sessionId) item.sessionId = item.session_id;
           if (item.bill_number && !item.billNumber) item.billNumber = item.bill_number;
           if (item.invoice_number && !item.invoiceNumber) item.invoiceNumber = item.invoice_number;
+          if (Array.isArray(item.invoice_numbers) && !Array.isArray(item.invoiceNumbers)) item.invoiceNumbers = item.invoice_numbers;
+          if (!Array.isArray(item.invoiceNumbers) && item.data && Array.isArray(item.data.invoiceNumbers)) item.invoiceNumbers = item.data.invoiceNumbers;
           if (item.payment_method && !item.paymentMethod) item.paymentMethod = item.payment_method;
           if (!item.paymentId) item.paymentId = item.id;
         }
@@ -234,6 +236,38 @@ export class SupabaseDataAdapter {
         }
         return item;
       });
+
+      // Payments keep their original primary invoice_number for compatibility.
+      // Enrich the read model from the append-only bridge so historical and
+      // future split settlements expose every linked fiscal document.
+      if (collection === 'payments' && this.client && typeof this.client.fetchTableData === 'function') {
+        try {
+          const linkRes = await this.client.fetchTableData('payment_invoice_links');
+          if (linkRes && linkRes.success && Array.isArray(linkRes.data)) {
+            const linksByPayment = new Map();
+            linkRes.data.forEach(link => {
+              const paymentId = link.payment_id || link.paymentId;
+              const invoiceNumber = link.invoice_number || link.invoiceNumber;
+              if (!paymentId || !invoiceNumber) return;
+              const values = linksByPayment.get(paymentId) || [];
+              values.push(invoiceNumber);
+              linksByPayment.set(paymentId, values);
+            });
+            list = list.map(payment => {
+              const linked = linksByPayment.get(payment.id) || [];
+              const invoiceNumbers = Array.from(new Set([
+                ...(Array.isArray(payment.invoiceNumbers) ? payment.invoiceNumbers : []),
+                ...(Array.isArray(payment.invoice_numbers) ? payment.invoice_numbers : []),
+                ...(payment.invoiceNumber ? [payment.invoiceNumber] : []),
+                ...linked
+              ]));
+              return { ...payment, invoiceNumbers };
+            });
+          }
+        } catch (linkError) {
+          console.warn('[SupabaseDataAdapter] Payment invoice-link enrichment failed:', linkError.message);
+        }
+      }
 
       if (tenantId) {
         list = list.filter(item => {

@@ -15,6 +15,11 @@ import { platformEventBus } from '../../../../../businessos/platform/events/plat
 import { billRevisionModel } from '../../../../../businessos/platform/billing/billRevisionModel.js';
 import { invoiceModel } from '../../../../../businessos/platform/billing/invoiceModel.js';
 import { paymentModel } from '../../../../../businessos/platform/billing/paymentModel.js';
+import { invoiceCorrectionModel } from '../../../../../businessos/platform/billing/invoiceCorrectionModel.js';
+import { commercialWaiverModel } from '../../../../../businessos/platform/billing/commercialWaiverModel.js';
+import { hasInvoiceIssuedInPeriod } from '../../../../../businessos/platform/billing/billReportingUtils.js';
+import { invoiceCorrectionDocumentModel } from '../../../../../businessos/platform/billing/invoiceCorrectionDocumentModel.js';
+import { printHtmlDocument } from '../../../shared/printing/standardPrint.js';
 import { sessionAuditModel } from '../../../../../businessos/platform/session/sessionAuditModel.js';
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
 import { TaxInvoicePrintModal } from './TaxInvoicePrintModal.js';
@@ -144,10 +149,16 @@ export class CashierWorkspaceView {
     const method = this.paymentMethodFilters[view] || 'ALL';
     const matchText = values => !q || values.some(v => String(v ?? '').toLowerCase().includes(q));
     if (view === 'invoices') {
-      const records = dateFiltered(invoiceModel.getAllInvoices(tenantId), 'issuedAt')
+      const allInvoices=invoiceModel.getAllInvoices(tenantId), records=dateFiltered(allInvoices,'issuedAt')
         .filter(i => matchText([i.invoiceNumber,i.billNumber,i.tableNumber,i.cashierName,i.billClass]));
-      return { fields:['Invoice Number','Type','Financial Year','Bill Number','Table','Taxable Value','Grand Total','Cashier','Issued At'], keys:records.map(i=>String(i.id||i.invoiceNumber||i.invoice_number||'')),
-        rows:records.map(i=>[i.invoiceNumber||i.invoice_number||'',i.billClass==='BAR'?'Liquor':'Food',i.financialYear||'',i.billNumber||'',this.getCashierTableLabel(i),Number(i.taxableAmount||0),Number(i.grandTotal||0),i.cashierName||'',i.issuedAt||i.createdAt||i.created_at||'']),
+      const revisions=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
+      const groups=new Map();
+      allInvoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!groups.has(sid))groups.set(sid,[]);groups.get(sid).push(inv);});
+      const revisionMap=new Map();
+      revisions.forEach(rev=>{const sid=rev.sessionId||rev.session_id;if(!sid)return;const old=revisionMap.get(sid);if(!old||Number(rev.revisionNumber||rev.revision_number||0)>=Number(old.revisionNumber||old.revision_number||0))revisionMap.set(sid,rev);});
+      const classFor=inv=>{const explicit=String(inv.billClass||'').toUpperCase();if(explicit==='FOOD'||explicit==='BAR')return explicit;const status=this.getBillFiscalInvoiceStatus(revisionMap.get(inv.sessionId||inv.session_id),groups.get(inv.sessionId||inv.session_id)||[inv]);return status.expectedClasses.length===1?status.expectedClasses[0]:null;};
+      return { fields:['Invoice Number','Type','Financial Year','Bill Number','Table','Taxable Value','Grand Total','Cashier','Invoice Issued At'], keys:records.map(i=>String(i.id||i.invoiceNumber||i.invoice_number||'')),
+        rows:records.map(i=>[i.invoiceNumber||i.invoice_number||'',classFor(i)==='BAR'?'Liquor':classFor(i)==='FOOD'?'Food':'Unclassified',i.financialYear||'',i.billNumber||'',this.getCashierTableLabel(i),Number(i.taxableAmount||0),Number(i.grandTotal||0),i.cashierName||'',i.issuedAt||i.issued_at||i.createdAt||i.created_at||'']),
         filename:'invoice-register' };
     }
     if (view === 'payments') {
@@ -158,36 +169,46 @@ export class CashierWorkspaceView {
         rows:records.map(p=>[p.paymentId||p.id||'',p.receivedAt||p.createdAt||'',p.billNumber||'',p.invoiceNumber||p.invoice_number||'',this.getCashierTableLabel(p),p.paymentMethod||p.payment_method||'',p.referenceNo||p.reference_no||'',Number(p.amount||0),p.receivedByName||'']),
         filename:'payments-ledger' };
     }
-    const invoices = dateFiltered(invoiceModel.getAllInvoices(tenantId),'issuedAt');
+    const allInvoices = invoiceModel.getAllInvoices(tenantId);
+    const invoices = dateFiltered(allInvoices,'issuedAt');
     const allPayments = paymentModel.getAllPayments(tenantId);
     const sessions = sessionModel.getAllSessions(tenantId);
     const sessionMap = new Map(sessions.map(s=>[s.id||s.sessionId,s]));
+    const revisions = (offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
+    const allBySession = new Map();
+    allInvoices.forEach(i=>{const sid=i.sessionId||i.session_id;if(!sid)return;if(!allBySession.has(sid))allBySession.set(sid,[]);allBySession.get(sid).push(i);});
     const groups = new Map();
     invoices.forEach(i=>{
       const sid=i.sessionId||i.session_id;
       if(!sid)return;
-      if(!groups.has(sid))groups.set(sid,{sid,invoices:[],session:sessionMap.get(sid)||{}});
-      groups.get(sid).invoices.push(i);
+      if(!groups.has(sid))groups.set(sid,{sid,invoices:allBySession.get(sid)||[],session:sessionMap.get(sid)||{}});
     });
     const rows = Array.from(groups.values()).map(g=>{
       const invs=g.invoices, ps=allPayments.filter(p=>(p.sessionId||p.session_id)===g.sid);
-      const latest=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.sessionId||r.session_id)===g.sid).slice(-1)[0]||{};
+      const revRows=revisions.filter(r=>(r.sessionId||r.session_id)===g.sid).sort((a,b)=>Number(a.revisionNumber||a.revision_number||0)-Number(b.revisionNumber||b.revision_number||0));
+      const latest=revRows[revRows.length-1]||{};
+      const fiscal=this.getBillFiscalInvoiceStatus(latest,invs);
       const comp=String(latest.settlementType||latest.settlement_type||'').toUpperCase()==='COMPLIMENTARY';
-      const billValue=Number(invs[0]?.combinedGrandTotal)||invs.reduce((n,i)=>n+Number(i.grandTotal||0),0);
+      const revisionValue=Number(latest.grandTotal);
+      const combinedValue=Number(invs.find(i=>Number.isFinite(Number(i.combinedGrandTotal)))?.combinedGrandTotal);
+      const billValue=Number.isFinite(revisionValue)&&revisionValue>0?revisionValue:(Number.isFinite(combinedValue)&&combinedValue>0?combinedValue:invs.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0));
       const selected=ps.filter(p=>method==='ALL'||String(p.paymentMethod||p.payment_method||'').toUpperCase()===method);
       const collected=ps.reduce((n,p)=>n+Number(p.amount||0),0);
+      const latestIssuedAt=invs.map(i=>i.issuedAt||i.createdAt||i.created_at).filter(Boolean).sort().slice(-1)[0]||'';
+      const waivers=commercialWaiverModel.getForSession(g.sid,tenantId);
+      const waived=waivers.reduce((n,w)=>n+Number(w.amount||0),0);
+      const outstanding=Math.max(0,Math.round((billValue-collected-waived)*100)/100);
       const guest=Number(g.session.guestCount??g.session.guest_count)||0;
       const billNo=invs[0]?.billNumber||latest.billNumber||'';
-      return {g,invs,ps,latest,comp,billValue,collected,guest,billNo,selected};
+      const settlementStatus=comp?'COMPLIMENTARY':(outstanding<=0.01?(waived>0?'SETTLED WITH WAIVER':'PAID'):(collected>0?'PARTIAL':'UNPAID'));
+      return {g,invs,ps,latest,comp,billValue,collected,waivers,waived,outstanding,settlementStatus,guest,billNo,selected,fiscal,latestIssuedAt};
     }).filter(r=>(method==='ALL'||r.selected.length>0)&&matchText([r.billNo,r.sid,r.g.session.tableNumber,r.invs.map(i=>i.invoiceNumber).join(' '),r.invs[0]?.cashierName]));
-    return { fields:['Bill Number','Date & Time','Table','Pax','Food Invoice','Liquor Invoice','Bill Value','Discount','Settlement Status','Payment Methods','Collected','Outstanding','Avg Spend / Pax','Cashier'], keys:rows.map(r=>String(r.g.sid)),
-      rows:rows.map(r=>[r.billNo,r.invs[0]?.issuedAt||'',this.getCashierTableLabel(r.g.session,r.invs[0]),r.guest||'Not recorded',
-        r.invs.find(i=>i.billClass==='FOOD')?.invoiceNumber||r.invs.find(i=>i.billClass!=='BAR')?.invoiceNumber||'',
-        r.invs.find(i=>i.billClass==='BAR')?.invoiceNumber||'',r.billValue,
+    return { fields:['Bill Number','Bill Finalized At','Food Invoice','Food Invoice Issued At','Liquor Invoice','Liquor Invoice Issued At','Table','Pax','Invoice Integrity','Bill Value','Discount','Settlement Status','Payment Methods','Collected to Date','Waived','Waiver Reasons','Outstanding','Avg Spend / Pax','Cashier'], keys:rows.map(r=>String(r.g.sid)),
+      rows:rows.map(r=>[r.billNo,r.latest.finalizedAt||r.latest.finalized_at||r.latest.createdAt||r.latest.created_at||'',r.fiscal.foodInvoice?.invoiceNumber||'',r.fiscal.foodInvoice?(r.fiscal.foodInvoice.issuedAt||r.fiscal.foodInvoice.issued_at||r.fiscal.foodInvoice.createdAt||r.fiscal.foodInvoice.created_at||''):'',r.fiscal.barInvoice?.invoiceNumber||'',r.fiscal.barInvoice?(r.fiscal.barInvoice.issuedAt||r.fiscal.barInvoice.issued_at||r.fiscal.barInvoice.createdAt||r.fiscal.barInvoice.created_at||''):'',this.getCashierTableLabel(r.g.session,r.invs[0]),r.guest||'Not recorded',r.fiscal.label,r.billValue,
         r.invs.reduce((n,i)=>n+Number(i.discountsTotal||0),0),
-        r.comp?'COMPLIMENTARY':r.collected>=r.billValue-.01?'PAID':r.collected>0?'PARTIAL':'UNPAID',
+        r.settlementStatus,
         Array.from(new Set(r.ps.map(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()))).join(' + ')||'—',
-        r.collected,r.comp?0:Math.max(0,r.billValue-r.collected),r.guest?r.billValue/r.guest:'',r.invs[0]?.cashierName||'']),
+        r.collected,r.waived,r.waivers.map(w=>w.reason).join(' | '),r.comp?0:r.outstanding,r.guest?r.billValue/r.guest:'',r.invs[0]?.cashierName||'']),
       filename:'cashier-bill-report' };
   }
 
@@ -226,7 +247,7 @@ export class CashierWorkspaceView {
       const dg = window.__APP__.platform.dataGateway;
       const tenantId = (sessionUser && sessionUser.tenantId) || undefined;
       const refreshFn = typeof dg.refreshForWorkspace === 'function'
-        ? dg.refreshForWorkspace('cashier', ['table_sessions', 'orders', 'bill_revisions', 'invoices', 'payments', 'cash_registers', 'register_transactions'], tenantId)
+        ? dg.refreshForWorkspace('cashier', ['table_sessions', 'orders', 'bill_revisions', 'invoices', 'payments', 'invoice_corrections', 'cash_registers', 'register_transactions'], tenantId)
         : dg.hydrateCollections(['table_sessions', 'bill_revisions', 'invoices', 'payments', 'orders', 'cash_registers', 'register_transactions'], tenantId);
       refreshFn.then(() => this.updateContent(sessionUser))
         .catch(err => console.warn('[CashierWorkspaceView] Hydration error:', err));
@@ -806,26 +827,416 @@ export class CashierWorkspaceView {
 
   // --- ACCOUNTING MODULE VIEWS ---
 
+  getBillFiscalInvoiceStatus(revision, invoices = []) {
+    const documents = Array.isArray(invoices) ? invoices.filter(Boolean) : [];
+    const normalizeClass = value => {
+      const key = String(value || '').trim().toUpperCase();
+      if (key === 'FOOD') return 'FOOD';
+      if (key === 'BAR' || key === 'LIQUOR') return 'BAR';
+      return null;
+    };
+    let sections = Array.isArray(revision && revision.fiscalSections) ? revision.fiscalSections : [];
+    if (!sections.length) {
+      const invoiceWithSections = documents.find(invoice => Array.isArray(invoice.fiscalSections) && invoice.fiscalSections.length);
+      sections = invoiceWithSections ? invoiceWithSections.fiscalSections : [];
+    }
+    let expectedClasses = Array.from(new Set(sections
+      .filter(section => section && Array.isArray(section.items) && section.items.length > 0)
+      .map(section => normalizeClass(section.section)).filter(Boolean)));
+    if (!expectedClasses.length) {
+      const sourceItems = Array.isArray(revision && revision.items) && revision.items.length
+        ? revision.items
+        : (documents.find(invoice => Array.isArray(invoice.items) && invoice.items.length) || {}).items || [];
+      const itemClasses = sourceItems.map(item => {
+        const fiscal = String(item && (item.fiscalClassification || item.taxCategoryCode || item.taxRuleCode) || '').toUpperCase();
+        if (/BAR|LIQUOR|EXCISE|VAT/.test(fiscal)) return 'BAR';
+        if (/FOOD|GST/.test(fiscal)) return 'FOOD';
+        if (item && typeof item.isLiquor === 'boolean') return item.isLiquor ? 'BAR' : 'FOOD';
+        return null;
+      });
+      if (itemClasses.length && itemClasses.every(Boolean)) expectedClasses = Array.from(new Set(itemClasses));
+    }
+    expectedClasses = ['FOOD', 'BAR'].filter(value => expectedClasses.includes(value));
+    const known = expectedClasses.length > 0;
+    const byClass = { FOOD: null, BAR: null };
+    const explicitClasses = documents.map(invoice => normalizeClass(invoice.billClass));
+    documents.forEach((invoice, index) => {
+      const invoiceClass = explicitClasses[index];
+      if (invoiceClass && !byClass[invoiceClass]) byClass[invoiceClass] = invoice;
+    });
+    // Legacy single-document invoices have no billClass; infer only from one authoritative fiscal section.
+    if (known && expectedClasses.length === 1 && documents.length === 1 && !explicitClasses[0]) {
+      byClass[expectedClasses[0]] = documents[0];
+    }
+    const actualClasses = ['FOOD', 'BAR'].filter(value => byClass[value]);
+    const missingClasses = known ? expectedClasses.filter(value => !byClass[value]) : [];
+    const unexpectedClasses = explicitClasses.filter(value => value && !expectedClasses.includes(value));
+    const duplicateClasses = explicitClasses.filter(Boolean).length > new Set(explicitClasses.filter(Boolean)).size;
+    const complete = known && missingClasses.length === 0 && unexpectedClasses.length === 0
+      && !duplicateClasses && documents.length === expectedClasses.length;
+    const classLabel = value => value === 'BAR' ? 'Bar' : 'Food';
+    let label = 'Unverified · fiscal breakdown unavailable';
+    if (known && complete) label = 'Complete · ' + documents.length + '/' + expectedClasses.length + ' invoice' + (expectedClasses.length === 1 ? '' : 's');
+    else if (known && missingClasses.length) label = 'Missing ' + missingClasses.map(classLabel).join(' + ') + ' · ' + actualClasses.length + '/' + expectedClasses.length;
+    else if (known) label = 'Mismatch · verify invoice types';
+    return { known, expectedClasses, actualClasses, missingClasses, unexpectedClasses, complete, label,
+      foodInvoice: byClass.FOOD, barInvoice: byClass.BAR };
+  }
+
   renderInvoiceRegister() {
     const tenant=tenantModel.getPrimaryTenant()||{},tenantId=tenant.tenantId||'tenant_h0qc7wf';
-    const invoices=this.filterViewRecords(invoiceModel.getAllInvoices(tenantId),'invoices','issuedAt')
-      .filter(i=>{const q=String(this.viewSearchQueries.invoices||'').toLowerCase();return !q||[i.invoiceNumber,i.billNumber,i.tableNumber,i.cashierName,i.billClass].some(v=>String(v??'').toLowerCase().includes(q));});
-    const money=n=>'₹'+Number(n||0).toFixed(2), esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-    return `<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">
-      <div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">🧾 Invoice Register</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per official fiscal invoice. Food and Liquor documents remain separate and link to the same customer bill.</p></div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-        ${this.renderDateFilterBar('invoices')}
-        <input id="input-search-invoices" class="input-field" placeholder="Search invoice, bill, table or cashier…" value="${esc(this.viewSearchQueries.invoices)}" style="width:230px;padding:8px 10px;">
-      </div>
-      <div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1100px;">
-        <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="invoices" aria-label="Select all invoices"></th><th style="padding:11px;">Invoice Number</th><th>Type</th><th>FY</th><th>Table</th><th>Bill</th><th style="text-align:right;">Taxable Value</th><th style="text-align:right;">Grand Total</th><th>Cashier</th><th>Issued</th><th>Actions</th></tr></thead><tbody>
-        ${invoices.map(i=>`<tr style="border-top:1px solid var(--border-subtle);transition:background .15s;"><td style="padding:10px;"><input type="checkbox" class="select-report-row" data-select-view="invoices" data-row-key="${esc(String(i.id||i.invoiceNumber||i.invoice_number||''))}" ${this.selectedReportRows.invoices.has(String(i.id||i.invoiceNumber||i.invoice_number||''))?'checked':''}></td>
-          <td style="padding:10px;font-weight:800;color:var(--accent-primary);">${esc(i.invoiceNumber||i.invoice_number)}</td><td>${i.billClass==='BAR'?'Liquor':'Food'}</td><td>${esc(i.financialYear||'—')}</td><td>${esc(this.getCashierTableLabel(i))}</td><td>${esc(i.billNumber||'—')}</td>
-          <td style="text-align:right;">${money(i.taxableAmount)}</td><td style="text-align:right;font-weight:800;">${money(i.grandTotal)}</td><td>${esc(i.cashierName||'—')}</td>
-          <td>${esc(new Date(i.issuedAt||i.createdAt||i.created_at||Date.now()).toLocaleString())}</td>
-          <td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(i.sessionId||i.session_id)}" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-reprint-invoice" data-session-id="${esc(i.sessionId||i.session_id)}" data-invoice-id="${esc(i.id)}" style="padding:5px 7px;">Invoice</button></td>
-        </tr>`).join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No invoices for this period.</td></tr>'}
-        </tbody></table></div></div>`;
+    const allInvoices=invoiceModel.getAllInvoices(tenantId);
+    const dateInvoices=this.filterViewRecords(allInvoices,'invoices','issuedAt');
+    const q=String(this.viewSearchQueries.invoices||'').toLowerCase();
+    const invoices=dateInvoices.filter(i=>!q||[i.invoiceNumber,i.billNumber,i.tableNumber,i.cashierName,i.billClass].some(v=>String(v??'').toLowerCase().includes(q)));
+    const revisions=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
+    const revisionMap=new Map();
+    revisions.forEach(rev=>{const sid=rev.sessionId||rev.session_id;if(!sid)return;const current=revisionMap.get(sid);if(!current||Number(rev.revisionNumber||rev.revision_number||0)>=Number(current.revisionNumber||current.revision_number||0))revisionMap.set(sid,rev);});
+    const allBySession=new Map();
+    allInvoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!allBySession.has(sid))allBySession.set(sid,[]);allBySession.get(sid).push(inv);});
+    const fiscalStatusBySession=new Map();
+    allBySession.forEach((docs,sid)=>fiscalStatusBySession.set(sid,this.getBillFiscalInvoiceStatus(revisionMap.get(sid),docs)));
+    const invoiceClass=inv=>{
+      const explicit=String(inv.billClass||'').toUpperCase();
+      if(explicit==='FOOD'||explicit==='BAR')return explicit;
+      const status=fiscalStatusBySession.get(inv.sessionId||inv.session_id);
+      return status&&status.expectedClasses.length===1?status.expectedClasses[0]:null;
+    };
+    const money=n=>'₹'+Number(n||0).toFixed(2), esc=v=>String(v??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const foodInvoices=dateInvoices.filter(i=>invoiceClass(i)==='FOOD');
+    const barInvoices=dateInvoices.filter(i=>invoiceClass(i)==='BAR');
+    const unclassifiedInvoices=dateInvoices.filter(i=>!invoiceClass(i));
+    const totalInvoiced=dateInvoices.reduce((sum,i)=>sum+Number(i.grandTotal||i.grand_total||0),0);
+    const metric=(label,value,detail)=>'<div class="card" style="padding:13px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;">'+label+'</div><div style="font-size:1.25rem;font-weight:850;margin-top:4px;">'+value+'</div><div style="font-size:.72rem;color:var(--text-secondary);">'+detail+'</div></div>';
+    return '<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">'+
+      '<div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">🧾 Invoice Register</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per official fiscal invoice. Food and Liquor documents remain separate and link to the same customer bill.</p></div>'+
+      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">'+this.renderDateFilterBar('invoices')+
+        '<input id="input-search-invoices" class="input-field" placeholder="Search invoice, bill, table or cashier…" value="'+esc(this.viewSearchQueries.invoices)+'" style="width:230px;padding:8px 10px;"></div>'+
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:9px;">'+
+        metric('TOTAL INVOICES',dateInvoices.length,'Fiscal documents')+
+        metric('FOOD INVOICES',foodInvoices.length,money(foodInvoices.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0)))+
+        metric('BAR INVOICES',barInvoices.length,money(barInvoices.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0)))+
+        metric('TOTAL INVOICED',money(totalInvoiced),'Food + Bar document totals')+
+        (unclassifiedInvoices.length?metric('UNCLASSIFIED',unclassifiedInvoices.length,'Fiscal source needs review'):'')+
+      '</div>'+
+      '<div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1100px;">'+
+      '<thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="invoices" aria-label="Select all invoices"></th><th style="padding:11px;">Invoice Number</th><th>Type</th><th>FY</th><th>Table</th><th>Bill</th><th style="text-align:right;">Taxable Value</th><th style="text-align:right;">Grand Total</th><th>Cashier</th><th>Invoice Issued At</th><th>Actions</th></tr></thead><tbody>'+
+      (invoices.map(i=>{
+        const cls=invoiceClass(i),key=String(i.id||i.invoiceNumber||i.invoice_number||'');
+        const correctionButtons=invoiceCorrectionDocumentModel.getForSession(i.sessionId||i.session_id,tenantId).length?'<button class="btn-secondary btn-print-invoice-correction" data-session-id="'+esc(i.sessionId||i.session_id)+'" style="padding:5px 7px;">Correction note</button>':'';
+        return '<tr style="border-top:1px solid var(--border-subtle);transition:background .15s;"><td style="padding:10px;"><input type="checkbox" class="select-report-row" data-select-view="invoices" data-row-key="'+esc(key)+'" '+(this.selectedReportRows.invoices.has(key)?'checked':'')+'></td>'+
+          '<td style="padding:10px;font-weight:800;color:var(--accent-primary);">'+esc(i.invoiceNumber||i.invoice_number)+'</td><td>'+(cls==='BAR'?'Liquor':cls==='FOOD'?'Food':'Unclassified')+'</td><td>'+esc(i.financialYear||'—')+'</td><td>'+esc(this.getCashierTableLabel(i))+'</td><td>'+esc(i.billNumber||'—')+'</td>'+
+          '<td style="text-align:right;">'+money(i.taxableAmount)+'</td><td style="text-align:right;font-weight:800;">'+money(i.grandTotal)+'</td><td>'+esc(i.cashierName||'—')+'</td>'+
+          '<td>'+esc((i.issuedAt||i.issued_at||i.createdAt||i.created_at)?new Date(i.issuedAt||i.issued_at||i.createdAt||i.created_at).toLocaleString():'—')+'</td>'+
+          '<td><button class="btn-secondary btn-view-customer-copy" data-session-id="'+esc(i.sessionId||i.session_id)+'" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-reprint-invoice" data-session-id="'+esc(i.sessionId||i.session_id)+'" data-invoice-id="'+esc(i.id)+'" style="padding:5px 7px;">Invoice</button> <button class="btn-secondary btn-open-invoice-correction" data-session-id="'+esc(i.sessionId||i.session_id)+'" style="padding:5px 7px;color:var(--status-warning);">Correct</button> '+correctionButtons+'</td></tr>';
+      }).join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No invoices for this period.</td></tr>')+
+      '</tbody></table></div></div>';
+  }
+
+  printInvoiceCorrectionDocuments(sessionId) {
+    const tenant = tenantModel.getPrimaryTenant() || {};
+    const tenantId = tenant.tenantId || 'tenant_h0qc7wf';
+    const documents = invoiceCorrectionDocumentModel.getForSession(sessionId, tenantId);
+    if (!documents.length) {
+      alert('No correction documents are available for this invoice.');
+      return;
+    }
+    const bodyHtml = documents.map(doc => invoiceCorrectionDocumentModel.buildPrintHtml(doc))
+      .join('<div style="page-break-after:always;"></div>');
+    printHtmlDocument({ title: 'Invoice Correction Documents', bodyHtml })
+      .catch(error => alert(error.message || 'Unable to print correction documents.'));
+  }
+
+  async openInvoiceCorrectionModal(sessionId) {
+    const tenant = tenantModel.getPrimaryTenant() || {};
+    const tenantId = tenant.tenantId || 'tenant_h0qc7wf';
+    const invoices = invoiceModel.getAllInvoicesForSession(sessionId, tenantId);
+    const revisionRows = billRevisionModel.getRevisionsForSession(sessionId, tenantId);
+    const revision = revisionRows[revisionRows.length - 1] || null;
+    const originalPayments = paymentModel.getPaymentsForSession(sessionId, tenantId)
+      .filter(row => !(row.correctionId || row.correction_id) && Number(row.amount) > 0);
+    if (!invoices.length || !revision || !Array.isArray(revision.items) || !revision.items.length) {
+      alert('Cannot correct this invoice: the original invoice lines or bill snapshot are unavailable.');
+      return;
+    }
+    const existingCorrection = invoiceCorrectionModel.getForSession(sessionId, tenantId)[0] || null;
+    if (existingCorrection) {
+      const user = this.authEngine ? this.authEngine.getCurrentSession() : null;
+      const actorId = user && (user.employeeId || user.id);
+      const actorName = user && (user.employeeName || user.name);
+      if (!actorId || !actorName) {
+        alert('An existing correction was found, but a signed-in cashier is required to resume its cloud reconciliation.');
+        return;
+      }
+      try {
+        await invoiceCorrectionModel.syncToCloudAndConfirm(existingCorrection);
+        const actualPaidAmount = Number(existingCorrection.actualPaidAmount || 0);
+        const paymentMethod = String(existingCorrection.paymentMethod || '').toUpperCase();
+        if (actualPaidAmount > 0 && !['CASH', 'UPI', 'CARD'].includes(paymentMethod)) {
+          throw new Error('The saved replacement tender is missing or unsupported. Manual reconciliation is required.');
+        }
+        await paymentModel.recordCorrectionSettlementAndSync({
+          correctionId: existingCorrection.id,
+          sessionId,
+          invoiceNumber: (existingCorrection.invoiceNumbers || []).join(','),
+          originalPayments,
+          actualEntries: actualPaidAmount > 0 ? [{ paymentMethod, amount: actualPaidAmount }] : [],
+          receivedBy: actorId,
+          receivedByName: actorName,
+          tenantId,
+          reason: existingCorrection.reason
+        });
+        sessionModel.updateSession(sessionId, {
+          correctedBillTotal: existingCorrection.correctedGrandTotal,
+          amountCollected: actualPaidAmount,
+          correctionId: existingCorrection.id,
+          billStatus: existingCorrection.settlementStatus === 'BALANCE_DUE' ? 'PARTIAL' : 'PAID',
+          paymentStatus: existingCorrection.settlementStatus
+        });
+        alert('An existing invoice correction was found. Its correction, payment and till records have now been synchronized. No second correction was created.');
+        this.updateContent(user);
+      } catch (error) {
+        alert('The existing correction is not fully synchronized yet: ' + (error.message || 'Cloud reconciliation pending') + '. No second correction was created. Retry this action after restoring connectivity or opening the cashier register.');
+      }
+      return;
+    }
+    if (!originalPayments.length) {
+      alert('No original settled payment was found. Use the normal payment flow for unpaid invoices.');
+      return;
+    }
+    const originalPaymentMethods = Array.from(new Set(originalPayments.map(row =>
+      String(row.paymentMethod || row.payment_method || '').toUpperCase()
+    ).filter(Boolean)));
+    const hasUnknownOriginalTender = originalPayments.some(row =>
+      !['CASH', 'UPI', 'CARD'].includes(String(row.paymentMethod || row.payment_method || '').toUpperCase())
+    );
+    if (hasUnknownOriginalTender) {
+      alert('At least one original payment has an unknown or unsupported tender type. No correction was recorded; use manual reconciliation.');
+      return;
+    }
+    if (originalPaymentMethods.length > 1) {
+      alert('This bill was settled using multiple payment methods. The correction workflow currently supports one replacement tender only. No correction was recorded; use manual reconciliation for this split-tender bill.');
+      return;
+    }
+    if (!originalPaymentMethods.length) {
+      alert('The original payment method is unavailable. No correction was recorded; use manual reconciliation so the tender is not guessed.');
+      return;
+    }
+    const defaultCorrectionPaymentMethod = originalPaymentMethods[0];
+    const originalPaidTotal = originalPayments.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+    const invoiceTotal = Number(invoices[0].combinedGrandTotal)
+      || invoices.reduce((sum, invoice) => sum + Number(invoice.grandTotal || 0), 0);
+    const items = revision.items.map(item => ({ ...item }));
+    const esc = value => String(value ?? '').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+    const money = value => '₹' + Number(value || 0).toFixed(2);
+    const modal = document.createElement('div');
+    modal.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.68);display:flex;align-items:center;justify-content:center;padding:18px;';
+    modal.innerHTML = `
+      <div class="card" style="width:min(760px,96vw);max-height:92vh;overflow:auto;padding:22px;background:var(--bg-surface-1);">
+        <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;">
+          <div><h3 style="margin:0;font-size:1.2rem;">Correct Issued Invoice</h3><p style="margin:4px 0;color:var(--text-muted);font-size:.8rem;">Original invoice remains unchanged. A correction and payment audit trail will be appended.</p></div>
+          <button type="button" id="btn-close-invoice-correction" class="btn-secondary">Close</button>
+        </div>
+        <div style="padding:10px;background:var(--bg-surface-2);border-radius:8px;margin:12px 0;font-size:.82rem;">
+          <strong>Original invoice(s):</strong> ${invoices.map(inv => esc(inv.invoiceNumber)).join(' · ')}<br/>
+          <strong>Original billed total:</strong> ${money(invoiceTotal)}<br/>
+          <strong>Previously recorded payment:</strong> ${money(originalPayments.reduce((sum,row)=>sum+Number(row.amount||0),0))}
+        </div>
+        <label style="font-weight:800;font-size:.82rem;">Corrected item prices</label>
+        <div style="display:grid;grid-template-columns:minmax(0,1fr) 100px 130px;gap:8px;padding:8px 0;font-size:.75rem;color:var(--text-muted);"><span>Item</span><span>Qty</span><span>Correct unit price</span></div>
+        <div id="invoice-correction-lines">
+          ${items.map((item,index)=>`<div style="display:grid;grid-template-columns:minmax(0,1fr) 100px 130px;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--border-subtle);">
+            <div style="font-size:.82rem;font-weight:700;">${esc(item.name||item.itemName||'Item')}<div style="font-size:.7rem;color:var(--text-muted);">Original ${money(item.price||item.unitPrice)} / unit</div></div>
+            <div style="font-size:.82rem;text-align:center;">${Number(item.quantity||item.qty||1)}</div>
+            <input class="input-field correction-unit-price" data-index="${index}" type="number" min="0" step="0.01" value="${Number(item.price||item.unitPrice||0)}" style="width:100%;padding:8px;" />
+          </div>`).join('')}
+        </div>
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Reason (mandatory)</label>
+        <textarea id="invoice-correction-reason" class="input-field" rows="2" maxlength="500" placeholder="e.g. Incorrect item price entered by cashier" style="width:100%;padding:9px;"></textarea>
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Recipient name (required for correction document)</label>
+        <input id="invoice-correction-recipient-name" class="input-field" type="text" maxlength="120" value="" placeholder="Customer / registered recipient name" style="width:100%;padding:9px;" />
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:8px;">Recipient address (required if unregistered)</label>
+        <input id="invoice-correction-recipient-address" class="input-field" type="text" maxlength="250" value="" placeholder="Customer address" style="width:100%;padding:9px;" />
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+          <input id="invoice-correction-recipient-gstin" class="input-field" type="text" maxlength="15" placeholder="Recipient GSTIN (if registered)" style="width:100%;padding:9px;" />
+          <input id="invoice-correction-recipient-state" class="input-field" type="text" maxlength="80" placeholder="Recipient State" style="width:100%;padding:9px;" />
+          <input id="invoice-correction-recipient-state-code" class="input-field" type="text" maxlength="2" placeholder="State code (e.g. 27)" style="width:100%;padding:9px;" />
+        </div>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-size:.78rem;margin-top:10px;"><input id="invoice-correction-tax-incidence" type="checkbox" /> I confirm the GST on the excess amount was not passed on to the customer (for Section 34 output-tax adjustment eligibility).</label>
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Authorised signatory name (required on fiscal documents)</label>
+        <input id="invoice-correction-authorised-signatory" class="input-field" type="text" maxlength="120" placeholder="Name of authorised supplier representative" style="width:100%;padding:9px;" />
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Actual amount received (₹)</label>
+        <input id="invoice-correction-actual-paid" class="input-field" type="number" min="0" step="0.01" value="${originalPaidTotal.toFixed(2)}" style="width:100%;padding:9px;" />
+        <label style="display:block;font-size:.82rem;font-weight:800;margin-top:12px;">Actual tender method</label>
+        <select id="invoice-correction-method" class="input-field" style="width:100%;padding:9px;"><option value="CASH" ${defaultCorrectionPaymentMethod==='CASH'?'selected':''}>Cash</option><option value="UPI" ${defaultCorrectionPaymentMethod==='UPI'?'selected':''}>UPI</option><option value="CARD" ${defaultCorrectionPaymentMethod==='CARD'?'selected':''}>Card</option></select>
+        <div id="invoice-correction-preview" style="margin-top:12px;padding:12px;background:var(--bg-surface-2);border-radius:8px;font-size:.82rem;">Update a price and select Preview to calculate corrected GST / VAT.</div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+          <button type="button" id="btn-preview-invoice-correction" class="btn-secondary">Preview correction</button>
+          <button type="button" id="btn-submit-invoice-correction" class="btn-primary" disabled>Record correction</button>
+        </div>
+        <p style="font-size:.7rem;color:var(--text-muted);margin:10px 0 0;">Recording issues separate Food GST and Bar Maharashtra VAT correction documents. GST output-tax reduction is not automatically posted to a return; Section 34 conditions still apply.</p>
+      </div>`;
+    const mount = this.container.querySelector('#cashier-modal-mount');
+    if (!mount) return;
+    mount.appendChild(modal);
+    const close = () => modal.remove();
+    modal.querySelector('#btn-close-invoice-correction').addEventListener('click', close);
+    let preview = null;
+    const getChanges = () => items.map((item,index) => ({
+      itemIndex: index,
+      itemId: item.itemId || item.itemCode || item.id || null,
+      itemName: item.name || item.itemName || 'Item',
+      quantity: Number(item.quantity || item.qty || 1),
+      originalUnitPrice: Number(item.price || item.unitPrice || 0),
+      correctedUnitPrice: Number(modal.querySelector('.correction-unit-price[data-index="'+index+'"]').value),
+      taxCategoryCode: item.taxCategoryCode || null,
+      fiscalClass: item.fiscalClassification || item.fiscalClass || (String(item.taxType || '').toUpperCase() === 'LIQUOR_VAT' || /ALCOHOL|LIQUOR|BEER|WINE|SPIRIT/.test(String(item.taxCategoryCode || '').toUpperCase()) ? 'BAR' : 'FOOD')
+    })).filter(line => Math.abs(line.originalUnitPrice-line.correctedUnitPrice) > 0.0001);
+    modal.querySelector('#btn-preview-invoice-correction').addEventListener('click', () => {
+      try {
+        const changes = getChanges();
+        if (!changes.length) throw new Error('Change at least one item price.');
+        preview = invoiceCorrectionModel.previewCorrection({
+          items, priceChanges: changes, discountRecords: revision.discountRecords || [],
+          tenantId, config: invoices[0].taxConfigurationSnapshot || null,
+          includeServiceCharge: Number(revision.serviceChargeAmount || 0) > 0
+        });
+        const actual = Number(modal.querySelector('#invoice-correction-actual-paid').value);
+        if (!Number.isFinite(actual) || actual < 0) throw new Error('Enter the actual amount received.');
+        preview.priceChanges = changes.map(change => ({ ...change }));
+        preview.actualPaidAmount = actual;
+        const delta = preview.correctedGrandTotal - actual;
+        modal.querySelector('#invoice-correction-preview').innerHTML =
+          '<strong>Corrected bill:</strong> '+money(preview.correctedGrandTotal)+'<br/>'+
+          '<strong>Original recorded bill:</strong> '+money(invoiceTotal)+'<br/>'+
+          '<strong>Taxable adjustment:</strong> '+money(preview.taxableDelta)+' · <strong>Tax adjustment:</strong> '+money(preview.taxDelta)+'<br/>'+
+          '<strong>Settlement:</strong> '+(Math.abs(delta)<=.01?'Matched':delta>0?'Balance due '+money(delta):'Customer credit due '+money(-delta))+
+          '<div style="color:var(--status-warning);margin-top:7px;">Check original invoice total against tax preview: '+money(preview.originalGrandTotal)+'.</div>';
+        modal.querySelector('#btn-submit-invoice-correction').disabled = false;
+      } catch (error) {
+        preview = null;
+        modal.querySelector('#btn-submit-invoice-correction').disabled = true;
+        alert(error.message || 'Unable to preview invoice correction.');
+      }
+    });
+    let correctionSubmitting = false;
+    let correctionOperationId = null;
+    let correctionRecordId = null;
+    modal.querySelector('#btn-submit-invoice-correction').addEventListener('click', async () => {
+      if (correctionSubmitting) return;
+      correctionSubmitting = true;
+      const submitButton = modal.querySelector('#btn-submit-invoice-correction');
+      submitButton.disabled = true;
+      submitButton.textContent = 'Recording…';
+      try {
+        if (!preview) throw new Error('Preview the correction before recording it.');
+        const reason = modal.querySelector('#invoice-correction-reason').value.trim();
+        if (!reason) throw new Error('A correction reason is mandatory.');
+        const actual = Number(modal.querySelector('#invoice-correction-actual-paid').value);
+        const method = modal.querySelector('#invoice-correction-method').value;
+        if (!['CASH', 'UPI', 'CARD'].includes(method)) throw new Error('Select the actual replacement tender method.');
+        const user = this.authEngine ? this.authEngine.getCurrentSession() : null;
+        const actorId = user && (user.employeeId || user.id);
+        const actorName = user && (user.employeeName || user.name);
+        if (!actorId || !actorName) throw new Error('A signed-in cashier identity is required.');
+        if (Math.abs(preview.originalGrandTotal - invoiceTotal) > .02) {
+          throw new Error('The saved tax engine preview does not reconcile to the issued invoice total. This bill needs manual investigation; no correction was recorded.');
+        }
+        const currentChanges = getChanges();
+        if (Math.abs(Number(preview.actualPaidAmount) - actual) > 0.01 || JSON.stringify(currentChanges) !== JSON.stringify(preview.priceChanges || [])) {
+          preview = null;
+          throw new Error('The prices or actual received amount changed after preview. Preview the correction again.');
+        }
+        const taxLines = Array.isArray(preview.original.lineTaxes) ? preview.original.lineTaxes : [];
+        const changes = currentChanges.map(change => {
+          const byCode = change.itemId ? taxLines.filter(line => String(line.itemCode || '') === String(change.itemId)) : [];
+          const byName = taxLines.filter(line => String(line.name || '') === String(change.itemName || ''));
+          const indexedLine = Number.isInteger(change.itemIndex) ? taxLines[change.itemIndex] : null;
+          const indexedMatches = indexedLine && (
+            (change.itemId && String(indexedLine.itemCode || '') === String(change.itemId))
+            || String(indexedLine.name || '') === String(change.itemName || '')
+          );
+          const taxLine = indexedMatches ? indexedLine : (byCode.length === 1 ? byCode[0] : (byCode.length === 0 && byName.length === 1 ? byName[0] : null));
+          if (!taxLine) throw new Error('Unable to uniquely match corrected item "' + change.itemName + '" to its original tax line. No correction was recorded.');
+          const taxType = String(taxLine.taxType || '').toUpperCase();
+          const fallbackClass = String(change.fiscalClass || '').toUpperCase();
+          const barClassification = ['BAR', 'ALCOHOL', 'LIQUOR', 'SPIRITS', 'BEER', 'WINE', 'ALCOHOL_SPIRITS', 'ALCOHOL_BEER', 'ALCOHOL_WINE'].includes(fallbackClass)
+            || /ALCOHOL|LIQUOR|BEER|WINE|SPIRIT/.test(String(taxLine.taxCategoryCode || change.taxCategoryCode || '').toUpperCase());
+          const fiscalClass = taxType === 'LIQUOR_VAT' ? 'BAR' : taxType === 'GST' ? 'FOOD' : (barClassification ? 'BAR' : (fallbackClass === 'FOOD' ? 'FOOD' : null));
+          if (!['FOOD', 'BAR'].includes(fiscalClass)) throw new Error('Unable to determine the original fiscal classification for "' + change.itemName + '". No correction was recorded.');
+          return { ...change, taxCategoryCode: taxLine.taxCategoryCode || change.taxCategoryCode, fiscalClass };
+        });
+        const authorisedSignatory = modal.querySelector('#invoice-correction-authorised-signatory').value.trim();
+        if (!authorisedSignatory) throw new Error('An authorised signatory name is required for the correction document.');
+        const recipient = {
+          name: modal.querySelector('#invoice-correction-recipient-name').value.trim(),
+          address: modal.querySelector('#invoice-correction-recipient-address').value.trim(),
+          gstin: modal.querySelector('#invoice-correction-recipient-gstin').value.trim(),
+          state: modal.querySelector('#invoice-correction-recipient-state').value.trim(),
+          stateCode: modal.querySelector('#invoice-correction-recipient-state-code').value.trim()
+        };
+        if (!correctionOperationId) {
+          correctionOperationId = 'CORR-' + sessionId + '-' + Date.now();
+          correctionRecordId = 'ICN-' + sessionId + '-' + Date.now();
+        }
+        let correction = invoiceCorrectionModel.getForSession(sessionId, tenantId)
+          .find(row => row.operationId === correctionOperationId) || null;
+        if (!correction) {
+          const documentDraft = {
+            id: correctionRecordId, reason, taxAdjustments: preview.taxAdjustments,
+            lineChanges: changes
+          };
+          const correctionDocuments = await invoiceCorrectionDocumentModel.createDocuments({
+            correction: documentDraft, invoices, recipient, issuedBy: authorisedSignatory, tenantId,
+            taxIncidenceNotPassedOn: modal.querySelector('#invoice-correction-tax-incidence').checked
+          });
+          correction = invoiceCorrectionModel.submit({
+            sessionId, invoiceNumbers: invoices.map(inv => inv.invoiceNumber),
+            reason, originalGrandTotal: invoiceTotal,
+            correctedGrandTotal: preview.correctedGrandTotal,
+            actualPaidAmount: actual, lineChanges: changes,
+            taxAdjustments: preview.taxAdjustments,
+            submittedBy: actorId, submittedByName: actorName, tenantId,
+            operationId: correctionOperationId, correctionId: correctionRecordId,
+            correctionDocuments,
+            paymentMethod: method,
+            correctionDocumentType: 'GST_SECTION_34_AND_MVAT_SECTION_63_ADJUSTMENT',
+            deferCloudSync: true
+          });
+        }
+        await invoiceCorrectionModel.syncToCloudAndConfirm(correction);
+        const settlementAmount = Number(correction.actualPaidAmount || 0);
+        const settlementMethod = correction.paymentMethod || method;
+        await paymentModel.recordCorrectionSettlementAndSync({
+          correctionId: correction.id, sessionId,
+          invoiceNumber: invoices.map(inv => inv.invoiceNumber).join(','),
+          originalPayments, actualEntries: settlementAmount > 0 ? [{ paymentMethod: settlementMethod, amount: settlementAmount }] : [],
+          receivedBy: actorId, receivedByName: actorName, tenantId, reason: correction.reason
+        });
+        sessionModel.updateSession(sessionId, {
+          correctedBillTotal: correction.correctedGrandTotal,
+          amountCollected: settlementAmount,
+          correctionId: correction.id,
+          billStatus: correction.settlementStatus === 'BALANCE_DUE' ? 'PARTIAL' : 'PAID',
+          paymentStatus: correction.settlementStatus
+        });
+        sessionAuditModel.logEvent({
+          sessionId, eventType: 'POST_ISSUANCE_INVOICE_CORRECTED',
+          actorId, actorName, actorRole: 'CASHIER',
+          description: 'Issued invoice corrected with reason and append-only payment reconciliation',
+          metadata: { correctionId: correction.id, invoiceNumbers: correction.invoiceNumbers, originalGrandTotal: correction.originalGrandTotal, correctedGrandTotal: correction.correctedGrandTotal, actualPaidAmount: settlementAmount, reason: correction.reason },
+          tenantId
+        });
+        alert('Correction and payment ledger adjustment recorded. Linked correction document(s) are generated and ready to print; the supplier or authorised representative must sign them before issue. Original invoice is preserved.');
+        close();
+        this.updateContent(user);
+      } catch (error) {
+        correctionSubmitting = false;
+        submitButton.disabled = false;
+        submitButton.textContent = 'Record correction';
+        alert(error.message || 'Unable to record invoice correction.');
+      }
+    });
   }
 
   renderPaymentsLedger() {
@@ -835,54 +1246,104 @@ export class CashierWorkspaceView {
     const q=String(this.viewSearchQueries.payments||'').toLowerCase();
     payments=payments.filter(p=>!q||[p.paymentId,p.invoiceNumber,p.billNumber,p.tableNumber,p.paymentMethod,p.referenceNo,p.receivedByName].some(v=>String(v??'').toLowerCase().includes(q)));
     const totals=['CASH','UPI','CARD'].map(m=>[m, this.filterViewRecords(all,'payments','receivedAt').filter(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()===m).reduce((n,p)=>n+Number(p.amount||0),0)]);
-    const money=n=>'₹'+Number(n||0).toFixed(2),esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-    return `<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">
-      <div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">💳 Payments Ledger</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per actual payment received. Split Cash/UPI/Card payments remain separate transactions.</p></div>
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;">${this.renderDateFilterBar('payments')}
-        <input id="input-search-payments" class="input-field" placeholder="Search payment, bill, invoice, reference…" value="${esc(this.viewSearchQueries.payments)}" style="width:250px;padding:8px 10px;">
-      </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;">${totals.map(([m,v])=>`<div class="card" style="padding:12px 16px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.7rem;color:var(--text-muted);font-weight:800;">${m} COLLECTIONS</div><div style="font-size:1.2rem;font-weight:800;margin-top:4px;">${money(v)}</div></div>`).join('')}</div>
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong style="font-size:.8rem;">Payment Type</strong><select id="payment-method-filter" class="input-field" style="padding:7px 10px;width:150px;"><option value="ALL" ${filter==='ALL'?'selected':''}>All Methods</option><option value="CASH" ${filter==='CASH'?'selected':''}>Cash</option><option value="UPI" ${filter==='UPI'?'selected':''}>UPI</option><option value="CARD" ${filter==='CARD'?'selected':''}>Card</option></select></div>
-      <div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1150px;">
-        <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="payments" aria-label="Select all payments"></th><th style="padding:11px;">Payment ID</th><th>Date & Time</th><th>Bill</th><th>Invoice</th><th>Table</th><th>Method</th><th>Reference</th><th style="text-align:right;">Amount</th><th>Cashier</th><th>Actions</th></tr></thead><tbody>
-        ${payments.map(p=>`<tr style="border-top:1px solid var(--border-subtle);"><td style="padding:10px;"><input type="checkbox" class="select-report-row" data-select-view="payments" data-row-key="${esc(String(p.paymentId||p.id||''))}" ${this.selectedReportRows.payments.has(String(p.paymentId||p.id||''))?'checked':''}></td><td style="padding:10px;font-family:monospace;">${esc(p.paymentId||p.id)}</td><td>${esc(new Date(p.receivedAt||p.createdAt||p.created_at||Date.now()).toLocaleString())}</td><td>${esc(p.billNumber||'—')}</td><td style="font-weight:700;color:var(--accent-primary);">${esc(p.invoiceNumber||p.invoice_number||'—')}</td><td>${esc(this.getCashierTableLabel(p))}</td><td>${esc(p.paymentMethod||p.payment_method||'—')}</td><td>${esc(p.referenceNo||p.reference_no||'—')}</td><td style="text-align:right;font-weight:800;">${money(p.amount)}</td><td>${esc(p.receivedByName||'Cashier')}</td><td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(p.sessionId||p.session_id)}" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-view-linked-invoices" data-session-id="${esc(p.sessionId||p.session_id)}" style="padding:5px 7px;">Invoice(s)</button></td></tr>`).join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No payments for this period and payment type.</td></tr>'}
-        </tbody></table></div></div>`;
+    const allInvoices=invoiceModel.getAllInvoices(tenantId);
+    const revisions=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
+    const revisionMap=new Map();
+    revisions.forEach(rev=>{const sid=rev.sessionId||rev.session_id;if(!sid)return;const current=revisionMap.get(sid);if(!current||Number(rev.revisionNumber||rev.revision_number||0)>=Number(current.revisionNumber||current.revision_number||0))revisionMap.set(sid,rev);});
+    const invoiceGroups=new Map();
+    allInvoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!invoiceGroups.has(sid))invoiceGroups.set(sid,[]);invoiceGroups.get(sid).push(inv);});
+    const summary={total:{count:0,value:0},food:{count:0,value:0},mixed:{count:0,value:0},bar:{count:0,value:0},review:{count:0,value:0}};
+    invoiceGroups.forEach((docs,sid)=>{
+      // A bill belongs in the selected issue-date period when ANY official
+      // fiscal document for that bill was issued in the period. Using the
+      // earliest document incorrectly drops mixed bills whose Food and Bar
+      // invoices were issued on different calendar days.
+      const hasInvoiceInPeriod=hasInvoiceIssuedInPeriod(docs,doc=>
+        this.filterViewRecords([doc],'payments','issuedAt').length>0
+      );
+      if(!hasInvoiceInPeriod)return;
+      const revision=revisionMap.get(sid)||null;
+      const fiscal=this.getBillFiscalInvoiceStatus(revision,docs);
+      const revisionTotal=Number(revision&&revision.grandTotal);
+      const combinedTotal=Number(docs.find(i=>Number.isFinite(Number(i.combinedGrandTotal)))?.combinedGrandTotal);
+      const value=Number.isFinite(revisionTotal)&&revisionTotal>0?revisionTotal:(Number.isFinite(combinedTotal)&&combinedTotal>0?combinedTotal:docs.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0));
+      summary.total.count++;summary.total.value+=value;
+      const key=fiscal.known&&fiscal.expectedClasses.length===1&&fiscal.expectedClasses[0]==='FOOD'?'food'
+        :fiscal.known&&fiscal.expectedClasses.length===1&&fiscal.expectedClasses[0]==='BAR'?'bar'
+        :fiscal.known&&fiscal.expectedClasses.length===2?'mixed':null;
+      if(key){summary[key].count++;summary[key].value+=value;}
+      if(!fiscal.known||!fiscal.complete){summary.review.count++;summary.review.value+=value;}
+    });
+    const money=n=>'₹'+Number(n||0).toFixed(2),esc=v=>String(v??'').replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    const metric=(label,main,detail)=>'<div class="card" style="padding:12px 14px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;">'+label+'</div><div style="font-size:1.18rem;font-weight:850;margin-top:4px;">'+main+'</div><div style="font-size:.76rem;color:var(--text-secondary);">'+detail+'</div></div>';
+    return '<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">'+
+      '<div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">💳 Payments Ledger</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per actual payment received. Split Cash/UPI/Card payments remain separate transactions.</p></div>'+
+      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;">'+this.renderDateFilterBar('payments')+
+        '<input id="input-search-payments" class="input-field" placeholder="Search payment, bill, invoice, reference…" value="'+esc(this.viewSearchQueries.payments)+'" style="width:250px;padding:8px 10px;"></div>'+
+      '<div><div style="font-size:.72rem;color:var(--text-muted);font-weight:800;margin-bottom:7px;">BILL SUMMARY · FILTERED BY BILL / INVOICE ISSUE DATE</div>'+
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;">'+
+          metric('TOTAL BILLS',summary.total.count,'Bills in selected period')+
+          metric('FOOD-ONLY BILLS',summary.food.count,money(summary.food.value))+
+          metric('FOOD + BAR BILLS',summary.mixed.count,money(summary.mixed.value))+
+          metric('BAR-ONLY BILLS',summary.bar.count,money(summary.bar.value))+
+          metric('NEEDS REVIEW',summary.review.count,money(summary.review.value))+
+          metric('FULL BILL VALUE',money(summary.total.value),summary.total.count+' bills with an invoice issued in period')+
+        '</div></div>'+
+      '<div style="font-size:.72rem;color:var(--text-muted);">Bill summary includes a customer bill when at least one of its Food / Liquor invoices was issued in the selected period, and shows the full finalized bill value. Invoice Register totals only the individual fiscal documents issued in that period, so the totals can differ when a split bill has documents issued on different dates. Collection rows below use payment received date.</div>'+
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;">'+totals.map(([m,v])=>'<div class="card" style="padding:12px 16px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.7rem;color:var(--text-muted);font-weight:800;">'+m+' COLLECTIONS</div><div style="font-size:1.2rem;font-weight:800;margin-top:4px;">'+money(v)+'</div></div>').join('')+'</div>'+
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong style="font-size:.8rem;">Payment Type</strong><select id="payment-method-filter" class="input-field" style="padding:7px 10px;width:150px;"><option value="ALL" '+(filter==='ALL'?'selected':'')+'>All Methods</option><option value="CASH" '+(filter==='CASH'?'selected':'')+'>Cash</option><option value="UPI" '+(filter==='UPI'?'selected':'')+'>UPI</option><option value="CARD" '+(filter==='CARD'?'selected':'')+'>Card</option></select></div>'+
+      '<div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1150px;">'+
+      '<thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="payments" aria-label="Select all payments"></th><th style="padding:11px;">Payment ID</th><th>Date & Time</th><th>Bill</th><th>Invoice</th><th>Table</th><th>Method / Entry</th><th>Reference</th><th style="text-align:right;">Amount</th><th>Cashier</th><th>Actions</th></tr></thead><tbody>'+
+      (payments.map(p=>'<tr style="border-top:1px solid var(--border-subtle);"><td style="padding:10px;"><input type="checkbox" class="select-report-row" data-select-view="payments" data-row-key="'+esc(String(p.paymentId||p.id||''))+'" '+(this.selectedReportRows.payments.has(String(p.paymentId||p.id||''))?'checked':'')+'></td><td style="padding:10px;font-family:monospace;">'+esc(p.paymentId||p.id)+'</td><td>'+esc(new Date(p.receivedAt||p.createdAt||p.created_at||Date.now()).toLocaleString())+'</td><td>'+esc(p.billNumber||'—')+'</td><td style="font-weight:700;color:var(--accent-primary);">'+esc(p.invoiceNumber||p.invoice_number||'—')+'</td><td>'+esc(this.getCashierTableLabel(p))+'</td><td>'+esc(p.paymentMethod||p.payment_method||'—')+'<div style="font-size:.68rem;color:var(--text-muted);">'+esc(p.entryType||p.entry_type||'COLLECTION')+'</div></td><td>'+esc(p.referenceNo||p.reference_no||'—')+'</td><td style="text-align:right;font-weight:800;color:'+(Number(p.amount)<0?'var(--status-danger)':'inherit')+';">'+money(p.amount)+'</td><td>'+esc(p.receivedByName||'Cashier')+'</td><td><button class="btn-secondary btn-view-customer-copy" data-session-id="'+esc(p.sessionId||p.session_id)+'" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-view-linked-invoices" data-session-id="'+esc(p.sessionId||p.session_id)+'" style="padding:5px 7px;">Invoice(s)</button></td></tr>').join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No payments for this period and payment type.</td></tr>')+
+      '</tbody></table></div></div>';
   }
 
   renderCashierReports() {
     const tenant=tenantModel.getPrimaryTenant()||{},tenantId=tenant.tenantId||'tenant_h0qc7wf';
-    const invoices=this.filterViewRecords(invoiceModel.getAllInvoices(tenantId),'reports','issuedAt');
+    const allInvoices=invoiceModel.getAllInvoices(tenantId);
+    const invoices=this.filterViewRecords(allInvoices,'reports','issuedAt');
     const allPayments=paymentModel.getAllPayments(tenantId);
     const payments=this.filterViewRecords(allPayments,'reports','receivedAt');
+    const allWaivers=commercialWaiverModel.getAll(tenantId);
     const sessions=sessionModel.getAllSessions(tenantId)||[];
     const sessionMap=new Map(sessions.map(s=>[s.id||s.sessionId,s]));
     const revisions=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
+    const allBySession=new Map();
+    allInvoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!allBySession.has(sid))allBySession.set(sid,[]);allBySession.get(sid).push(inv);});
     const groups=new Map();
-    invoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!groups.has(sid))groups.set(sid,{sid,invoices:[],session:sessionMap.get(sid)||{}});groups.get(sid).invoices.push(inv);});
+    invoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!groups.has(sid))groups.set(sid,{sid,invoices:allBySession.get(sid)||[],session:sessionMap.get(sid)||{}});});
     const q=String(this.viewSearchQueries.reports||'').toLowerCase(),method=this.paymentMethodFilters.reports||'ALL';
     const money=n=>'₹'+Number(n||0).toFixed(2),esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     let rows=Array.from(groups.values()).map(g=>{
-      const revs=revisions.filter(r=>(r.sessionId||r.session_id)===g.sid),latest=revs[revs.length-1]||{};
+      const revs=revisions.filter(r=>(r.sessionId||r.session_id)===g.sid).sort((a,b)=>Number(a.revisionNumber||a.revision_number||0)-Number(b.revisionNumber||b.revision_number||0)),latest=revs[revs.length-1]||{};
+      const invs=g.invoices;
       const comp=String(latest.settlementType||latest.settlement_type||'').toUpperCase()==='COMPLIMENTARY';
+      const fiscalStatus=this.getBillFiscalInvoiceStatus(latest,invs);
       const allSessionPayments=allPayments.filter(p=>(p.sessionId||p.session_id)===g.sid);
       const periodPayments=payments.filter(p=>(p.sessionId||p.session_id)===g.sid);
       const selectedPayments=periodPayments.filter(p=>method==='ALL'||String(p.paymentMethod||p.payment_method||'').toUpperCase()===method);
-      const invs=g.invoices, billValue=Number(invs[0]?.combinedGrandTotal)||invs.reduce((n,i)=>n+Number(i.grandTotal||0),0);
+      const revisionValue=Number(latest.grandTotal), combinedValue=Number(invs.find(i=>Number.isFinite(Number(i.combinedGrandTotal)))?.combinedGrandTotal), billValue=Number.isFinite(revisionValue)&&revisionValue>0?revisionValue:(Number.isFinite(combinedValue)&&combinedValue>0?combinedValue:invs.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0));
       const collected=periodPayments.reduce((n,p)=>n+Number(p.amount||0),0);
       const allCollected=allSessionPayments.reduce((n,p)=>n+Number(p.amount||0),0);
-      const outstanding=comp?0:Math.max(0,billValue-allCollected);
-      const status=comp?'COMPLIMENTARY':allCollected>=billValue-.01?'PAID':allCollected>0?'PARTIAL':'UNPAID';
+      const waivers=allWaivers.filter(w=>(w.sessionId||w.session_id)===g.sid);
+      const waived=waivers.reduce((n,w)=>n+Number(w.amount||0),0);
+      const outstanding=comp?0:Math.max(0,Math.round((billValue-allCollected-waived)*100)/100);
+      const status=comp?'COMPLIMENTARY':outstanding<=.01?(waived>0?'SETTLED WITH WAIVER':'PAID'):allCollected>0?'PARTIAL':'UNPAID';
       const guest=Number(g.session.guestCount??g.session.guest_count)||0;
-      return {...g,invs,latest,comp,billValue,collected:allCollected,outstanding,status,guest,periodPayments,selectedPayments,
+      return {...g,invs,latest,comp,billValue,collected:allCollected,waivers,waived,outstanding,status,settlementStatus:status,guest,periodPayments,selectedPayments,
+        invoiceIntegrity:fiscalStatus,foodInvoice:fiscalStatus.foodInvoice,barInvoice:fiscalStatus.barInvoice,
         discount:invs.reduce((n,i)=>n+Number(i.discountsTotal||0),0),
         paymentMethods:Array.from(new Set(allSessionPayments.map(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()))),
-        cashier:invs[0]?.cashierName||'—',issuedAt:invs[0]?.issuedAt||invs[0]?.createdAt||''};
+        cashier:invs[0]?.cashierName||'—',billFinalizedAt:latest.finalizedAt||latest.finalized_at||latest.createdAt||latest.created_at||'',foodIssuedAt:fiscalStatus.foodInvoice?.issuedAt||fiscalStatus.foodInvoice?.issued_at||fiscalStatus.foodInvoice?.createdAt||fiscalStatus.foodInvoice?.created_at||'',barIssuedAt:fiscalStatus.barInvoice?.issuedAt||fiscalStatus.barInvoice?.issued_at||fiscalStatus.barInvoice?.createdAt||fiscalStatus.barInvoice?.created_at||''};
     }).filter(r=>(method==='ALL'||r.selectedPayments.length>0)&&(!q||[r.invs.map(i=>i.invoiceNumber).join(' '),r.invs[0]?.billNumber,r.sid,r.session.tableNumber,r.cashier].some(v=>String(v??'').toLowerCase().includes(q))));
     const reportSessionIds=new Set(rows.map(r=>r.sid));
     const periodReportPayments=payments.filter(p=>reportSessionIds.has(p.sessionId||p.session_id)&&(method==='ALL'||String(p.paymentMethod||p.payment_method||'').toUpperCase()===method));
     const totalBills=rows.length,gross=rows.reduce((n,r)=>n+r.invs.reduce((a,i)=>a+Number(i.grossSales||0),0),0),
       discount=rows.reduce((n,r)=>n+r.discount,0),billValue=rows.reduce((n,r)=>n+r.billValue,0),
       collected=periodReportPayments.reduce((n,p)=>n+Number(p.amount||0),0),compValue=rows.filter(r=>r.comp).reduce((n,r)=>n+r.billValue,0),
+      collectedToDate=rows.reduce((n,r)=>n+r.collected,0),
+      waivedTotal=rows.reduce((n,r)=>n+r.waived,0),
+      outstandingTotal=rows.reduce((n,r)=>n+r.outstanding,0),
       unpaid=rows.filter(r=>r.status==='UNPAID'||r.status==='PARTIAL').length,covers=rows.reduce((n,r)=>n+r.guest,0),
       knownCovers=rows.filter(r=>r.guest>0).length,avgBill=totalBills?billValue/totalBills:0,avgSpend=covers?billValue/covers:0;
     const methodTotal=m=>periodReportPayments.filter(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()===m).reduce((n,p)=>n+Number(p.amount||0),0);
@@ -890,17 +1351,38 @@ export class CashierWorkspaceView {
     const compRows=rows.filter(r=>r.comp);
     const recalled=sessions.flatMap(s=>sessionAuditModel.getAuditLogsForSession(s.id||s.sessionId,tenantId)).filter(e=>String(e.eventType||e.event_type).toUpperCase().includes('RECALL')&&this.isRecordInDateRange(e.timestamp||e.createdAt,this.getViewDateFilter('reports').preset)).length;
     return `<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">
-      <div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">📊 Cashier Reports</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per customer bill. Bill activity uses invoice issue date; collection and settlement use payment received records.</p></div>
+      <div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">📊 Cashier Reports</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per customer bill. Bill inclusion uses invoice issue date; period collections use payment received date; settlement is calculated to date.</p></div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">${this.renderDateFilterBar('reports')}<input id="input-cashier-report-search" class="input-field" placeholder="Search bill, invoice, table or cashier…" value="${esc(this.viewSearchQueries.reports)}" style="width:250px;padding:8px 10px;"></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong style="font-size:.8rem;">Payment Type</strong><select id="report-payment-method-filter" class="input-field" style="padding:7px 10px;width:150px;"><option value="ALL" ${method==='ALL'?'selected':''}>All Methods</option><option value="CASH" ${method==='CASH'?'selected':''}>Cash</option><option value="UPI" ${method==='UPI'?'selected':''}>UPI</option><option value="CARD" ${method==='CARD'?'selected':''}>Card</option></select><span style="font-size:.75rem;color:var(--text-muted);">Payment filter applies to bill rows and report export; totals below reflect the selected bills.</span></div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;">${[['Bills',totalBills],['Bill Value',money(billValue)],['Gross Sales',money(gross)],['Discounts',money(discount)],['Collected',money(collected)],['Outstanding Bills',unpaid],['Complimentary',money(compValue)],['Average Bill',money(avgBill)],['Covers',covers],['Spend / Pax',covers?money(avgSpend):'—']].map(([l,v])=>`<div class="card" style="padding:12px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;text-transform:uppercase;">${l}</div><div style="font-size:1.12rem;font-weight:800;margin-top:4px;">${v}</div></div>`).join('')}</div>
-      <div style="display:grid;grid-template-columns:repeat(3,minmax(130px,1fr));gap:9px;">${[['Cash',cash],['UPI',upi],['Card',card]].map(([l,v])=>`<div class="card" style="padding:12px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;">${l} COLLECTIONS</div><div style="font-size:1.12rem;font-weight:800;margin-top:4px;">${money(v)}</div></div>`).join('')}</div>
-      <div class="card" style="padding:0;overflow:auto;"><div style="padding:12px 14px;font-weight:800;">Bill Register (${rows.length})</div><table style="width:100%;border-collapse:collapse;font-size:.78rem;min-width:1500px;">
-        <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:10px;"><input type="checkbox" class="select-all-rows" data-select-view="reports" aria-label="Select all bills"></th><th style="padding:10px;">Bill Number</th><th>Date & Time</th><th>Table</th><th>Pax</th><th>Food Invoice</th><th>Liquor Invoice</th><th style="text-align:right;">Bill Value</th><th style="text-align:right;">Discount</th><th>Settlement</th><th>Payment Method</th><th style="text-align:right;">Collected</th><th style="text-align:right;">Outstanding</th><th style="text-align:right;">Avg / Pax</th><th>Cashier</th><th>Actions</th></tr></thead><tbody>
-        ${rows.map(r=>{const food=r.invs.find(i=>i.billClass==='FOOD')||r.invs.find(i=>i.billClass!=='BAR'),bar=r.invs.find(i=>i.billClass==='BAR');return `<tr style="border-top:1px solid var(--border-subtle);"><td style="padding:9px;"><input type="checkbox" class="select-report-row" data-select-view="reports" data-row-key="${esc(String(r.sid))}" ${this.selectedReportRows.reports.has(String(r.sid))?'checked':''}></td><td style="padding:9px;font-weight:800;">${esc(r.invs[0]?.billNumber||'—')}</td><td>${esc(r.issuedAt?new Date(r.issuedAt).toLocaleString():'—')}</td><td>${esc(this.getCashierTableLabel(r.session,r.invs[0]))}</td><td style="text-align:center;">${r.guest||'Not recorded'}</td><td>${food?esc(food.invoiceNumber):'—'}</td><td>${bar?esc(bar.invoiceNumber):'—'}</td><td style="text-align:right;font-weight:800;">${money(r.billValue)}</td><td style="text-align:right;">${money(r.discount)}</td><td>${r.status}</td><td>${esc(r.paymentMethods.join(' + ')||'—')}</td><td style="text-align:right;">${money(r.collected)}</td><td style="text-align:right;">${money(r.outstanding)}</td><td style="text-align:right;">${r.guest?money(r.billValue/r.guest):'—'}</td><td>${esc(r.cashier)}</td><td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(r.sid)}" style="padding:5px 7px;">Bill</button> ${food?'<button class="btn-secondary btn-reprint-invoice" data-session-id="'+esc(r.sid)+'" data-invoice-id="'+esc(food.id)+'" style="padding:5px 7px;">Food</button>':''} ${bar?'<button class="btn-secondary btn-reprint-invoice" data-session-id="'+esc(r.sid)+'" data-invoice-id="'+esc(bar.id)+'" style="padding:5px 7px;">Liquor</button>':''}</td></tr>`;}).join('')||'<tr><td colspan="16" style="padding:22px;text-align:center;color:var(--text-muted);">No bills match this period and payment type.</td></tr>'}
-        </tbody></table></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;">${[['Bills',totalBills],['Bill Value',money(billValue)],['Gross Sales',money(gross)],['Discounts',money(discount)],['Collected in Period',money(collected)],['Collected to Date',money(collectedToDate)],['Waived',money(waivedTotal)],['Outstanding Amount',money(outstandingTotal)],['Outstanding Bills',unpaid],['Complimentary',money(compValue)],['Average Bill',money(avgBill)],['Covers',covers],['Spend / Pax',covers?money(avgSpend):'—']].map(([l,v])=>`<div class="card" style="padding:12px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;text-transform:uppercase;">${l}</div><div style="font-size:1.12rem;font-weight:800;margin-top:4px;">${v}</div></div>`).join('')}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(130px,1fr));gap:9px;">${[['Cash',cash],['UPI',upi],['Card',card]].map(([l,v])=>`<div class="card" style="padding:12px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;">${l} COLLECTIONS · PERIOD</div><div style="font-size:1.12rem;font-weight:800;margin-top:4px;">${money(v)}</div></div>`).join('')}</div>
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div style="padding:12px 14px;font-weight:800;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+          <span>Bill Register (${rows.length})</span>
+          <span style="font-size:.7rem;font-weight:600;color:var(--text-muted);">Scroll horizontally to view all columns</span>
+        </div>
+        <div class="cashier-bill-register-scroll" style="width:100%;overflow-x:auto;overflow-y:hidden;border-top:1px solid var(--border-subtle);-webkit-overflow-scrolling:touch;">
+          <table class="cashier-bill-register-table" style="width:100%;min-width:2700px;table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:.76rem;">
+            <colgroup><col style="width:42px;"><col style="width:145px;"><col style="width:165px;"><col style="width:145px;"><col style="width:165px;"><col style="width:145px;"><col style="width:165px;"><col style="width:76px;"><col style="width:72px;"><col style="width:160px;"><col style="width:112px;"><col style="width:92px;"><col style="width:142px;"><col style="width:125px;"><col style="width:130px;"><col style="width:95px;"><col style="width:180px;"><col style="width:120px;"><col style="width:115px;"><col style="width:125px;"><col style="width:150px;"></colgroup>
+            <thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th><input type="checkbox" class="select-all-rows" data-select-view="reports" aria-label="Select all bills"></th><th>Bill Number</th><th>Bill Finalized At</th><th>Food Invoice</th><th>Food Invoice Issued At</th><th>Liquor Invoice</th><th>Liquor Invoice Issued At</th><th>Table</th><th>Pax</th><th>Invoice Integrity</th><th style="text-align:right;">Bill Value</th><th style="text-align:right;">Discount</th><th>Settlement</th><th>Payment Method</th><th style="text-align:right;">Collected to Date</th><th style="text-align:right;">Waived</th><th>Waiver Reason</th><th style="text-align:right;">Outstanding</th><th style="text-align:right;">Avg / Pax</th><th>Cashier</th><th>Actions</th></tr></thead><tbody>
+        ${rows.map(r=>{const food=r.foodInvoice,bar=r.barInvoice,integrityStyle=r.invoiceIntegrity.complete?'color:var(--status-success);font-weight:800;':r.invoiceIntegrity.known?'color:var(--status-danger);font-weight:800;':'color:var(--text-muted);';return `<tr style="border-top:1px solid var(--border-subtle);"><td style="padding:9px;"><input type="checkbox" class="select-report-row" data-select-view="reports" data-row-key="${esc(String(r.sid))}" ${this.selectedReportRows.reports.has(String(r.sid))?'checked':''}></td><td style="padding:9px;font-weight:800;">${esc(r.invs[0]?.billNumber||'—')}</td><td>${esc(r.billFinalizedAt?new Date(r.billFinalizedAt).toLocaleString():'—')}</td><td>${food?esc(food.invoiceNumber):'—'}</td><td>${esc(r.foodIssuedAt?new Date(r.foodIssuedAt).toLocaleString():'—')}</td><td>${bar?esc(bar.invoiceNumber):'—'}</td><td>${esc(r.barIssuedAt?new Date(r.barIssuedAt).toLocaleString():'—')}</td><td>${esc(this.getCashierTableLabel(r.session,r.invs[0]))}</td><td style="text-align:center;">${r.guest||'Not recorded'}</td><td style="${integrityStyle}" title="${esc(r.invoiceIntegrity.label)}">${esc(r.invoiceIntegrity.label)}</td><td style="text-align:right;font-weight:800;">${money(r.billValue)}</td><td style="text-align:right;">${money(r.discount)}</td><td>${r.settlementStatus}</td><td>${esc(r.paymentMethods.join(' + ')||'—')}</td><td style="text-align:right;">${money(r.collected)}</td><td style="text-align:right;">${money(r.waived)}</td><td title="${esc(r.waivers.map(w=>w.reason).join(' | '))}">${esc(r.waivers.map(w=>w.reason).join('; ')||'—')}</td><td style="text-align:right;">${money(r.outstanding)}</td><td style="text-align:right;">${r.guest?money(r.billValue/r.guest):'—'}</td><td>${esc(r.cashier)}</td><td><button class="btn-secondary btn-view-customer-copy" data-session-id="${esc(r.sid)}" style="padding:5px 7px;">Bill</button> ${food?'<button class="btn-secondary btn-reprint-invoice" data-session-id="'+esc(r.sid)+'" data-invoice-id="'+esc(food.id)+'" style="padding:5px 7px;">Food</button>':''} ${bar?'<button class="btn-secondary btn-reprint-invoice" data-session-id="'+esc(r.sid)+'" data-invoice-id="'+esc(bar.id)+'" style="padding:5px 7px;">Liquor</button>':''}</td></tr>`;}).join('')||'<tr><td colspan="21" style="padding:22px;text-align:center;color:var(--text-muted);">No bills match this period and payment type.</td></tr>'}
+        </tbody></table>
+        </div>
+        <style>
+          .cashier-bill-register-table th,.cashier-bill-register-table td{box-sizing:border-box;padding:10px 11px;border-bottom:1px solid var(--border-subtle);vertical-align:middle;line-height:1.35;overflow-wrap:anywhere;word-break:normal;}
+          .cashier-bill-register-table th{font-size:.69rem;font-weight:800;white-space:normal;letter-spacing:.01em;line-height:1.25;}
+          .cashier-bill-register-table td{font-size:.75rem;}
+          .cashier-bill-register-table tbody tr:last-child td{border-bottom:0;}
+          .cashier-bill-register-table tbody tr:hover{background:var(--bg-surface-2);}
+          .cashier-bill-register-table td:nth-child(1),.cashier-bill-register-table th:nth-child(1){text-align:center;padding-left:8px;padding-right:8px;}
+          .cashier-bill-register-table td:nth-child(11),.cashier-bill-register-table td:nth-child(12),.cashier-bill-register-table td:nth-child(15),.cashier-bill-register-table td:nth-child(16),.cashier-bill-register-table td:nth-child(18),.cashier-bill-register-table td:nth-child(19){font-variant-numeric:tabular-nums;white-space:nowrap;}
+          .cashier-bill-register-table td:nth-child(21){white-space:nowrap;}
+          .cashier-bill-register-scroll{scrollbar-gutter:stable;}
+          .cashier-bill-register-scroll::-webkit-scrollbar{height:10px;}
+        </style>
+      </div>
       <div class="card" style="padding:13px;"><strong>Complimentary Register</strong>${compRows.length?compRows.map(r=>`<div style="display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid var(--border-subtle);font-size:.82rem;"><span>${esc(r.invs[0]?.billNumber||r.sid)} · ${esc(r.latest.complimentaryReason||r.latest.complimentary_reason||'')}</span><strong>${money(r.billValue)}</strong></div>`).join(''):'<div style="font-size:.82rem;color:var(--text-muted);margin-top:7px;">No complimentary bills in this period.</div>'}</div>
-      <div style="font-size:.72rem;color:var(--text-muted);">Covers count unique table sessions once. Missing guest counts are excluded from average spend per guest. Outstanding is calculated against all recorded payments to date, not just payments received in the selected report period.</div>
+      <div style="font-size:.72rem;color:var(--text-muted);">Bill Value and bill counts use invoice issue date (a bill is included if any fiscal document was issued in the period). Bill Finalized At comes from the latest finalized bill revision; Food and Liquor Invoice Issued At are the individual fiscal document issue timestamps. Collected in Period and payment-method totals use payment received date. Collected to Date, Waived, Settlement and Outstanding use all recorded settlement activity to date. Covers count unique table sessions once; missing guest counts are excluded from average spend per guest.</div>
     </div>`;
   }
 
@@ -1064,6 +1546,13 @@ export class CashierWorkspaceView {
         if (mount) mount.appendChild(modal.render());
       });
     });
+
+    this.container.querySelectorAll('.btn-open-invoice-correction').forEach(btn => btn.addEventListener('click', () => {
+      this.openInvoiceCorrectionModal(btn.dataset.sessionId);
+    }));
+    this.container.querySelectorAll('.btn-print-invoice-correction').forEach(btn => btn.addEventListener('click', () => {
+      this.printInvoiceCorrectionDocuments(btn.dataset.sessionId);
+    }));
 
     // Search query listener for Invoice Register
     const reportSearch=this.container.querySelector('#input-cashier-report-search');
@@ -1431,9 +1920,15 @@ export class CashierWorkspaceView {
 
     // Amount due: mixed settlements carry combinedGrandTotal on the invoice
     // records (each record's own grandTotal is only its section subtotal).
-    let amount = (invoice && invoice.combinedGrandTotal)
+    const billTotal = Number((invoice && invoice.combinedGrandTotal)
       ? invoice.combinedGrandTotal
-      : (invoice ? invoice.grandTotal : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0)));
+      : (invoice ? invoice.grandTotal : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0))));
+    const tenantForSettlement = tenantModel.getPrimaryTenant() || {};
+    const tenantIdForSettlement = tenantForSettlement.tenantId || 'tenant_h0qc7wf';
+    const previouslyCollected = paymentModel.getPaymentsForSession(sessionId, tenantIdForSettlement)
+      .reduce((sum, row) => sum + Number(row.amount || 0), 0);
+    const previouslyWaived = commercialWaiverModel.getTotalForSession(sessionId, tenantIdForSettlement);
+    let amount = Math.max(0, Math.round((billTotal - previouslyCollected - previouslyWaived) * 100) / 100);
 
     // Keep invoice issuance until confirmation so the cashier can waive the
     // optional charge before an immutable fiscal document is created.
@@ -1470,6 +1965,11 @@ export class CashierWorkspaceView {
           <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; font-weight:800; cursor:pointer;"><input id="toggle-split-payment" type="checkbox" style="width:18px; height:18px; accent-color:var(--accent-primary);" /> Enable</label>
         </div>
         <div id="single-payment-panel">
+          <div style="margin-bottom:12px;">
+            <label style="font-size:0.85rem;font-weight:700;display:block;margin-bottom:5px;">Amount actually received (₹)</label>
+            <input id="input-payment-amount" class="input-field w-full" type="number" min="0.01" max="${amount.toFixed(2)}" step="0.01" value="${amount.toFixed(2)}" style="padding:10px;font-size:1rem;" />
+            <div style="font-size:.72rem;color:var(--text-muted);margin-top:4px;">Partial payments are allowed. Any unpaid balance remains outstanding unless separately waived below.</div>
+          </div>
           <div style="margin-bottom:16px;">
             <label style="font-size:0.85rem; font-weight:700; display:block; margin-bottom:8px;">Select Payment Method:</label>
             <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
@@ -1493,6 +1993,18 @@ export class CashierWorkspaceView {
         </div>
 
         ${invoiceNo ? `
+          <div style="margin:14px 0;padding:12px;border:1px solid var(--status-warning);border-radius:8px;background:var(--bg-surface-2);">
+            <label style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:.88rem;">
+              <input id="toggle-commercial-waiver" type="checkbox" style="width:18px;height:18px;" />
+              Waive the remaining balance after this payment
+            </label>
+            <div style="font-size:.73rem;color:var(--text-muted);margin:5px 0;">Commercial settlement only. Original Food / Liquor invoices and GST / VAT remain unchanged.</div>
+            <div id="commercial-waiver-fields" style="display:none;margin-top:9px;">
+              <label style="display:block;font-size:.8rem;margin-bottom:5px;">Mandatory waiver reason</label>
+              <textarea id="commercial-waiver-reason" class="input-field" rows="2" placeholder="Explain why the remaining amount is being waived" style="width:100%;padding:9px;"></textarea>
+              <div id="commercial-waiver-amount" style="font-size:.78rem;font-weight:800;margin-top:5px;">Waiver amount: ₹0.00</div>
+            </div>
+          </div>
           <div style="margin:14px 0;padding:12px;border:1px solid var(--border-subtle);border-radius:8px;background:var(--bg-surface-2);">
             <div style="font-weight:800;margin-bottom:6px;">Complimentary / No payment collected</div>
             <label style="display:block;font-size:.8rem;margin-bottom:5px;">Reason (required)</label>
@@ -1511,6 +2023,37 @@ export class CashierWorkspaceView {
 
     let selectedMethod = 'UPI';
     let splitMode = false;
+    const singleAmountInput = modalEl.querySelector('#input-payment-amount');
+    const waiverToggle = modalEl.querySelector('#toggle-commercial-waiver');
+    const waiverFields = modalEl.querySelector('#commercial-waiver-fields');
+    const waiverReasonInput = modalEl.querySelector('#commercial-waiver-reason');
+    const paymentAmount = () => splitMode
+      ? Math.round(splitEntries.reduce((sum, entry) => sum + (Number.isFinite(entry.amount) ? entry.amount : 0), 0) * 100) / 100
+      : Math.round((Number(singleAmountInput && singleAmountInput.value) || 0) * 100) / 100;
+    const updateWaiverSummary = () => {
+      const waiverAmount = Math.max(0, Math.round((amount - paymentAmount()) * 100) / 100);
+      const label = modalEl.querySelector('#commercial-waiver-amount');
+      if (label) label.textContent = 'Waiver amount: ' + moneyText(waiverAmount);
+      if (waiverToggle && waiverToggle.checked && waiverAmount <= 0) {
+        confirmPaymentBtn.disabled = true;
+        confirmPaymentBtn.style.opacity = '0.55';
+      } else if (confirmPaymentBtn) {
+        const currentPayment = paymentAmount();
+        const validPayment = currentPayment > 0 && currentPayment <= amount + 0.01;
+        confirmPaymentBtn.disabled = !validPayment;
+        confirmPaymentBtn.style.opacity = validPayment ? '1' : '0.55';
+      }
+    };
+    if (waiverToggle) waiverToggle.addEventListener('change', () => {
+      waiverFields.style.display = waiverToggle.checked ? 'block' : 'none';
+      updateWaiverSummary();
+    });
+    if (singleAmountInput) singleAmountInput.addEventListener('input', () => {
+      const value = paymentAmount();
+      confirmPaymentBtn.disabled = !(value > 0 && value <= amount + 0.01);
+      confirmPaymentBtn.textContent = '✅ Confirm Payment (' + moneyText(value) + ')';
+      updateWaiverSummary();
+    });
     let splitEntries = [{ paymentMethod: 'UPI', amount: Number(amount.toFixed(2)), referenceNo: '' }];
     const methodBtns = modalEl.querySelectorAll('.btn-pay-method');
     methodBtns.forEach(btn => {
@@ -1559,10 +2102,11 @@ export class CashierWorkspaceView {
       const remainingEl = modalEl.querySelector('#split-payment-remaining');
       remainingEl.textContent = moneyText(Math.abs(remaining) < 0.005 ? 0 : remaining);
       remainingEl.style.color = Math.abs(remaining) < 0.005 ? 'var(--status-success)' : (remaining < 0 ? 'var(--status-danger)' : 'var(--status-warning)');
-      const valid = splitEntries.length > 0 && splitEntries.every(e => ['UPI', 'CASH', 'CARD'].includes(e.paymentMethod) && Number.isFinite(e.amount) && e.amount > 0) && Math.abs(remaining) <= 0.01;
+      const valid = splitEntries.length > 0 && splitEntries.every(e => ['UPI', 'CASH', 'CARD'].includes(e.paymentMethod) && Number.isFinite(e.amount) && e.amount > 0) && allocated <= amount + 0.01;
       confirmPaymentBtn.disabled = !valid;
       confirmPaymentBtn.style.opacity = valid ? '1' : '0.55';
-      confirmPaymentBtn.textContent = valid ? `✅ Confirm Split Settlement (${moneyText(allocated)})` : `Allocation must match bill total (${moneyText(amount)})`;
+      confirmPaymentBtn.textContent = valid ? `✅ Confirm Split Payment (${moneyText(allocated)})` : `Allocation cannot exceed bill total (${moneyText(amount)})`;
+      updateWaiverSummary();
     };
     modalEl.querySelector('#btn-add-split-payment').addEventListener('click', () => {
       const allocated = splitEntries.reduce((sum, entry) => sum + (Number.isFinite(entry.amount) ? entry.amount : 0), 0);
@@ -1577,9 +2121,11 @@ export class CashierWorkspaceView {
         splitEntries = [{ paymentMethod: selectedMethod, amount: Number(amount.toFixed(2)), referenceNo: '' }];
         renderSplitRows(); updateSplitSummary();
       } else {
-        confirmPaymentBtn.disabled = false;
-        confirmPaymentBtn.style.opacity = '1';
-        confirmPaymentBtn.textContent = `✅ Confirm Payment Settlement (₹${amount.toFixed(2)})`;
+        const value = paymentAmount();
+        confirmPaymentBtn.disabled = !(value > 0 && value <= amount + 0.01);
+        confirmPaymentBtn.style.opacity = confirmPaymentBtn.disabled ? '0.55' : '1';
+        confirmPaymentBtn.textContent = `✅ Confirm Payment (${moneyText(value)})`;
+        updateWaiverSummary();
       }
     });
 
@@ -1642,22 +2188,66 @@ export class CashierWorkspaceView {
 
         let paymentRecords;
         try {
+          const collectedNow = paymentAmount();
+          if (!Number.isFinite(collectedNow) || collectedNow <= 0 || collectedNow > amount + 0.01) {
+            throw new Error('Enter a valid payment amount that does not exceed the amount due.');
+          }
+          const waiveRemaining = Boolean(waiverToggle && waiverToggle.checked);
+          const waiverAmount = Math.max(0, Math.round((amount - collectedNow) * 100) / 100);
+          const waiverReason = String(waiverReasonInput && waiverReasonInput.value || '').trim();
+          if (waiveRemaining && waiverAmount <= 0) throw new Error('There is no remaining balance to waive.');
+          if (waiveRemaining && !waiverReason) throw new Error('A reason is required to waive the remaining balance.');
+          if (waiveRemaining) {
+            const tenant = tenantModel.getPrimaryTenant() || {};
+            commercialWaiverModel.validateWaiver({
+              sessionId, amount: waiverAmount, reason: waiverReason,
+              cashierId, cashierName, tenantId: tenant.tenantId,
+              additionalCollection: collectedNow
+            });
+          }
           paymentRecords = splitMode
             ? paymentModel.recordPaymentBatch({ sessionId, invoiceNumber: invoiceNo, expectedAmount: amount, entries: splitEntries, receivedBy: cashierId, receivedByName: cashierName })
-            : [paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName })];
+            : [paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount: collectedNow, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName })];
+          if (waiveRemaining) {
+            const tenant = tenantModel.getPrimaryTenant() || {};
+            commercialWaiverModel.recordWaiver({
+              sessionId, amount: waiverAmount, reason: waiverReason,
+              invoiceNumbers: [invoiceNo, barInvoiceNo].filter(Boolean),
+              billNumber: latestRev && latestRev.billNumber,
+              cashierId, cashierName, tenantId: tenant.tenantId,
+              operationId: 'WVR-' + sessionId + '-' + Date.now()
+            });
+            billRevisionModel.markRevisionPaid(sessionId, tenant.tenantId);
+            sessionAuditModel.logEvent({
+              sessionId, tableNumber: tableNo, eventType: 'COMMERCIAL_WAIVER_RECORDED',
+              actorId: cashierId, actorName: cashierName, actorRole: 'CASHIER',
+              description: 'Remaining bill balance waived as a commercial settlement',
+              metadata: { amount: waiverAmount, reason: waiverReason, collected: collectedNow, invoiceNumbers: [invoiceNo, barInvoiceNo].filter(Boolean) },
+              tenantId: tenant.tenantId
+            });
+          }
         } catch (error) {
           alert(error.message || 'Unable to record payment. Please verify the payment amounts.');
           return;
         }
 
-        // Preserve the existing one-time bill settlement lifecycle for both modes.
-        sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
-        sessionModel.updateSession(sessionId, { billStatus: 'PAID', paymentStatus: 'SETTLED' });
-        tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
-        platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
+        const totalCollected = paymentModel.getPaymentsForSession(sessionId).reduce((sum, row) => sum + Number(row.amount || 0), 0);
+        const totalWaived = commercialWaiverModel.getTotalForSession(sessionId);
+        const remainingBalance = Math.max(0, Math.round((billTotal - totalCollected - totalWaived) * 100) / 100);
+        const financiallySettled = remainingBalance <= 0.01;
+        if (financiallySettled) {
+          sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
+          tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
+          platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
+        }
+        sessionModel.updateSession(sessionId, {
+          billStatus: financiallySettled ? 'PAID' : 'PARTIALLY_PAID',
+          paymentStatus: totalWaived > 0 && financiallySettled ? 'SETTLED_WITH_WAIVER' : (financiallySettled ? 'SETTLED' : 'PARTIALLY_PAID'),
+          amountCollected: totalCollected, waivedAmount: totalWaived, outstandingAmount: remainingBalance
+        });
 
         const paymentSummary = paymentRecords.map(p => `${p.paymentMethod} ₹${p.amount.toFixed(2)}`).join(' + ');
-        alert(`✅ Payment of ₹${amount.toFixed(2)} SETTLED for ${tableLabel} via ${paymentSummary}. Invoice: ${invoiceNo}${barInvoiceNo ? ' + ' + barInvoiceNo : ''}. Table status set to PAID / CLEARING.`);
+        alert(`Payment received: ₹${paymentAmount().toFixed(2)} for ${tableLabel}. ${waiverToggle && waiverToggle.checked ? 'Waived: ' + moneyText(Math.max(0, amount - paymentAmount())) + '. ' : ''}Outstanding: ${moneyText(remainingBalance)}. Invoice: ${invoiceNo}${barInvoiceNo ? ' + ' + barInvoiceNo : ''}.`);
         modalEl.remove();
         this.updateContent(sessionUser);
       });
