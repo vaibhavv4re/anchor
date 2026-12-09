@@ -10,6 +10,28 @@ create extension if not exists pgcrypto;
 alter table public.payments
   add column if not exists invoice_numbers text[] not null default '{}';
 
+-- Append-only many-to-many bridge. Historical payment rows remain immutable;
+-- invoice recovery adds a link row instead of rewriting the original payment.
+create table if not exists public.payment_invoice_links (
+  tenant_id text not null,
+  payment_id text not null,
+  session_id text not null,
+  invoice_number text not null,
+  created_at timestamptz not null default now(),
+  primary key (tenant_id, payment_id, invoice_number)
+);
+create index if not exists payment_invoice_links_tenant_session_idx
+  on public.payment_invoice_links (tenant_id, session_id);
+alter table public.payment_invoice_links enable row level security;
+alter table public.payment_invoice_links force row level security;
+drop policy if exists tenant_isolation_payment_invoice_links on public.payment_invoice_links;
+create policy tenant_isolation_payment_invoice_links
+  on public.payment_invoice_links
+  for all to authenticated
+  using (tenant_id = public.jwt_tenant_id())
+  with check (tenant_id = public.jwt_tenant_id());
+revoke all on public.payment_invoice_links from anon, authenticated;
+
 -- Server-owned sequence per tenant/FY/fiscal series. POS numbers remain bare;
 -- BAR uses the reserved R suffix so independently allocated series cannot
 -- produce the same visible invoice number.
@@ -2171,6 +2193,15 @@ begin
       'INVOICE_ISSUED ' || v_number, v_payload ->> 'settlementId', now());
   end if;
 
+  -- Link every already-recorded tender for this session to both
+  -- fiscal documents without mutating the original payment ledger rows.
+  insert into public.payment_invoice_links (tenant_id, payment_id, session_id, invoice_number)
+  select pm.tenant_id, pm.id, pm.session_id, invoice_ref.invoice_number
+  from public.payments pm
+  cross join unnest(array[v_food.invoice_number, v_bar.invoice_number]) as invoice_ref(invoice_number)
+  where pm.tenant_id = v_tenant and pm.session_id = p_session_id
+  on conflict (tenant_id, payment_id, invoice_number) do nothing;
+
   return jsonb_build_object(
     'success', true,
     'foodInvoice', jsonb_build_object(
@@ -2240,6 +2271,11 @@ begin
     p_payload || jsonb_build_object('id', v_id, 'paymentId', v_id,
       'correlationId', p_correlation_id, 'invoiceNumbers', to_jsonb(v_invoice_numbers))
   );
+
+  insert into public.payment_invoice_links (tenant_id, payment_id, session_id, invoice_number)
+  select v_tenant, v_id, p_session_id, invoice_ref.invoice_number
+  from unnest(v_invoice_numbers) as invoice_ref(invoice_number)
+  on conflict (tenant_id, payment_id, invoice_number) do nothing;
 
   insert into public.audit_logs (id, tenant_id, time, user_name, action, correlation_id, created_at)
   values ('aud_' || replace(gen_random_uuid()::text, '-', ''), v_tenant,
