@@ -2006,6 +2006,11 @@ export class CashierWorkspaceView {
       if (waiverToggle && waiverToggle.checked && waiverAmount <= 0) {
         confirmPaymentBtn.disabled = true;
         confirmPaymentBtn.style.opacity = '0.55';
+      } else if (confirmPaymentBtn) {
+        const currentPayment = paymentAmount();
+        const validPayment = currentPayment > 0 && currentPayment <= amount + 0.01;
+        confirmPaymentBtn.disabled = !validPayment;
+        confirmPaymentBtn.style.opacity = validPayment ? '1' : '0.55';
       }
     };
     if (waiverToggle) waiverToggle.addEventListener('change', () => {
@@ -2161,6 +2166,14 @@ export class CashierWorkspaceView {
           const waiverReason = String(waiverReasonInput && waiverReasonInput.value || '').trim();
           if (waiveRemaining && waiverAmount <= 0) throw new Error('There is no remaining balance to waive.');
           if (waiveRemaining && !waiverReason) throw new Error('A reason is required to waive the remaining balance.');
+          if (waiveRemaining) {
+            const tenant = tenantModel.getPrimaryTenant() || {};
+            commercialWaiverModel.validateWaiver({
+              sessionId, amount: waiverAmount, reason: waiverReason,
+              cashierId, cashierName, tenantId: tenant.tenantId,
+              additionalCollection: collectedNow
+            });
+          }
           paymentRecords = splitMode
             ? paymentModel.recordPaymentBatch({ sessionId, invoiceNumber: invoiceNo, expectedAmount: amount, entries: splitEntries, receivedBy: cashierId, receivedByName: cashierName })
             : [paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount: collectedNow, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName })];
