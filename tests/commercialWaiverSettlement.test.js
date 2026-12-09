@@ -4,6 +4,7 @@ import { offlineStore } from '../businessos/platform/offline_store/offlineStore.
 import { commercialWaiverModel } from '../businessos/platform/billing/commercialWaiverModel.js';
 import { billRevisionModel } from '../businessos/platform/billing/billRevisionModel.js';
 import { hasInvoiceIssuedInPeriod } from '../businessos/platform/billing/billReportingUtils.js';
+import { formatRecordForTable } from '../businessos/platform/cloud/supabaseClient.js';
 
 const tenantId = 'tenant-waiver-test';
 const sessionId = 'session-waiver-test';
@@ -94,4 +95,31 @@ test('includes a mixed bill when any linked fiscal invoice falls in the selected
   assert.equal(hasInvoiceIssuedInPeriod(mixedBillDocs, inPeriod), true);
   assert.equal(hasInvoiceIssuedInPeriod([{ issuedAt: '2026-12-08T22:11:22+05:30' }], inPeriod), false);
   assert.equal(hasInvoiceIssuedInPeriod([], inPeriod), false);
+});
+
+
+test('projects commercial waiver records to the production Supabase schema', () => {
+  const record = {
+    id: 'WVR-test-1', tenantId, sessionId, billNumber: 'BILL-TEST',
+    invoiceNumbers: ['INV-FOOD', 'INV-BAR'], amount: 362.09,
+    reason: 'Customer service recovery', cashierId: 'cashier-1',
+    cashierName: 'Test Cashier', status: 'RECORDED',
+    operationId: 'waiver-operation-1', createdAt: '2026-12-09T10:00:00.000Z'
+  };
+  const projected = formatRecordForTable('commercial_waivers', {
+    tenantId, payload: record
+  });
+
+  assert.equal(projected.id, record.id);
+  assert.equal(projected.tenant_id, tenantId);
+  assert.equal(projected.session_id, sessionId);
+  assert.equal(projected.bill_number, 'BILL-TEST');
+  assert.deepEqual(projected.invoice_numbers, ['INV-FOOD', 'INV-BAR']);
+  assert.equal(projected.amount, 362.09);
+  assert.equal(projected.reason, record.reason);
+  assert.equal(projected.cashier_id, 'cashier-1');
+  assert.equal(projected.cashier_name, 'Test Cashier');
+  assert.equal(projected.waiver_status, 'RECORDED');
+  assert.equal(projected.data.operationId, 'waiver-operation-1');
+  assert.equal(projected.created_at, record.createdAt);
 });
