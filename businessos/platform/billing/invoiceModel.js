@@ -396,8 +396,16 @@ class InvoiceModel {
     if (!existingBar) additions.push(barInvoice);
     if (additions.length) offlineStore.setCollection('invoices', allLocalInvoices.concat(additions));
 
-    // Mark the source revision only after the complete local pair is present.
-    billRevisionModel.markRevisionIssued(sessionId, foodInvoice.invoiceNumber, targetTenantId);
+    const dg = this._getDataGateway();
+    const atomicCloudIssue = runtimeConfig.isServerWritesEnabled()
+      && dg && dg.isOnline === true && typeof dg.rpc === 'function';
+
+    // For the atomic server path, the database updates the revision in the same
+    // transaction as both invoices. Local/offline mode retains its local status
+    // update; explicit historical recovery defers it until the RPC succeeds.
+    if (!_deferCloudSync && !atomicCloudIssue) {
+      billRevisionModel.markRevisionIssued(sessionId, foodInvoice.invoiceNumber, targetTenantId);
+    }
 
     // Annotate the FOOD anchor with split metadata so single-record callers
     // (payment modal, register, print preview) can show both numbers and the
@@ -407,7 +415,6 @@ class InvoiceModel {
     barInvoice.split = true;
     barInvoice.foodInvoiceNumber = foodInvoice.invoiceNumber;
 
-    const dg = this._getDataGateway();
     if (additions.length && !_deferCloudSync) {
       this._syncSplitInvoicesToCloud(dg, additions, foodInvoice, barInvoice, targetTenantId, settlementId);
     }
@@ -664,6 +671,7 @@ class InvoiceModel {
     const now = new Date().toISOString();
     this._reconcileIssuedInvoice(pair.foodInvoice, data.foodInvoice, targetTenantId, pair.settlementId, now);
     this._reconcileIssuedInvoice(pair.barInvoice, data.barInvoice, targetTenantId, pair.settlementId, now);
+    billRevisionModel.markRevisionIssued(sessionId, data.foodInvoice.invoiceNumber, targetTenantId);
     return {
       success: true,
       sessionId,
@@ -697,6 +705,7 @@ class InvoiceModel {
         }
         this._reconcileIssuedInvoice(foodInvoice, data.foodInvoice, tenantId, settlementId, foodInvoice.issuedAt);
         this._reconcileIssuedInvoice(barInvoice, data.barInvoice, tenantId, settlementId, barInvoice.issuedAt);
+        billRevisionModel.markRevisionIssued(foodInvoice.sessionId, data.foodInvoice.invoiceNumber, tenantId);
       }).catch(error => {
         // Do not fall back to two independent REST inserts: the server may have
         // committed before a transport failure. A later idempotent retry is safe.
