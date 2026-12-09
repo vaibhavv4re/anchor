@@ -15,6 +15,7 @@
  */
 import { taxConfigurationModel } from '../businessos/platform/accounting/taxConfigurationModel.js';
 import { invoiceModel } from '../businessos/platform/billing/invoiceModel.js';
+import { paymentModel } from '../businessos/platform/billing/paymentModel.js';
 import { offlineStore } from '../businessos/platform/offline_store/offlineStore.js';
 
 const TENANT = 'tenant_h0qc7wf';
@@ -104,6 +105,48 @@ const rowsBefore = invoiceModel.getAllInvoices(TENANT).length;
 const anchor2 = invoiceModel.issueInvoice({ sessionId: sessMixed, cashierId: 'emp-cash', cashierName: 'Cashier' });
 check('re-issue returns same anchor number, no new rows',
   anchor2.invoiceNumber === foodRec.invoiceNumber && invoiceModel.getAllInvoices(TENANT).length === rowsBefore);
+
+// =============== 2b. Recovery after only FOOD was persisted ===============
+const sessPartial = 'sess_partial_food_only';
+const partialTax = taxConfigurationModel.computeBillTax({ items: mixedItems, discountRecords: [], isIntraState: true, tenantId: TENANT });
+seedRevision(sessPartial, 'rev_partial_1', partialTax, mixedItems);
+const partialFoodSection = partialTax.fiscalSections.find(s => s.section === 'FOOD');
+const partialBarSection = partialTax.fiscalSections.find(s => s.section === 'BAR');
+const preexistingFood = {
+  id: 'inv_preexisting_food', tenantId: TENANT, tenant_id: TENANT,
+  sessionId: sessPartial, session_id: sessPartial, billNumber: 'B-recovery',
+  billClass: 'FOOD', invoiceNumber: 'INV/26-27/9000', invoice_number: 'INV/26-27/9000',
+  settlementId: 'SETTLE-recovery', grandTotal: partialFoodSection.sectionTotal,
+  status: 'ISSUED', items: partialFoodSection.items
+};
+offlineStore.appendItem('invoices', preexistingFood);
+const recovered = invoiceModel.issueInvoice({ sessionId: sessPartial, cashierId: 'emp-cash', cashierName: 'Cashier' });
+const recoveredRows = invoiceModel.getAllInvoicesForSession(sessPartial);
+const recoveredFood = recoveredRows.find(i => i.billClass === 'FOOD');
+const recoveredBar = recoveredRows.find(i => i.billClass === 'BAR');
+check('partial recovery preserves existing FOOD invoice without duplication',
+  recoveredRows.filter(i => i.billClass === 'FOOD').length === 1 && recoveredFood.id === preexistingFood.id);
+check('partial recovery creates the missing BAR invoice',
+  recoveredRows.filter(i => i.billClass === 'BAR').length === 1 && !!recoveredBar);
+check('partial recovery preserves shared settlement and combined amount',
+  recoveredFood.settlementId === recoveredBar.settlementId
+    && approx(recoveredFood.grandTotal + recoveredBar.grandTotal, partialTax.grandTotal));
+const recoveredCount = recoveredRows.length;
+invoiceModel.issueInvoice({ sessionId: sessPartial, cashierId: 'emp-cash', cashierName: 'Cashier' });
+check('retry after recovery creates no additional invoice rows',
+  invoiceModel.getAllInvoicesForSession(sessPartial).length === recoveredCount);
+
+// =============== 2c. One payment links both fiscal invoices ===============
+const payment = paymentModel.recordPayment({
+  sessionId: sessMixed, invoiceNumber: foodRec.invoiceNumber,
+  amount: combined, paymentMethod: 'UPI', referenceNo: 'TEST-UPI',
+  receivedBy: 'emp-cash', receivedByName: 'Cashier', tenantId: TENANT,
+  settlementId: foodRec.settlementId
+});
+check('one payment explicitly links FOOD and BAR invoice numbers',
+  payment.invoiceNumbers.includes(foodRec.invoiceNumber)
+    && payment.invoiceNumbers.includes(barRec.invoiceNumber)
+    && payment.invoiceNumbers.length === 2);
 
 // =============== 3. Food-only bill = single consolidated invoice ===============
 const sessFood = 'sess_auto_food';
