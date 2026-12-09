@@ -1297,6 +1297,7 @@ export class CashierWorkspaceView {
     const invoices=this.filterViewRecords(allInvoices,'reports','issuedAt');
     const allPayments=paymentModel.getAllPayments(tenantId);
     const payments=this.filterViewRecords(allPayments,'reports','receivedAt');
+    const allWaivers=commercialWaiverModel.getAll(tenantId);
     const sessions=sessionModel.getAllSessions(tenantId)||[];
     const sessionMap=new Map(sessions.map(s=>[s.id||s.sessionId,s]));
     const revisions=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
@@ -1317,10 +1318,12 @@ export class CashierWorkspaceView {
       const revisionValue=Number(latest.grandTotal), combinedValue=Number(invs.find(i=>Number.isFinite(Number(i.combinedGrandTotal)))?.combinedGrandTotal), billValue=Number.isFinite(revisionValue)&&revisionValue>0?revisionValue:(Number.isFinite(combinedValue)&&combinedValue>0?combinedValue:invs.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0));
       const collected=periodPayments.reduce((n,p)=>n+Number(p.amount||0),0);
       const allCollected=allSessionPayments.reduce((n,p)=>n+Number(p.amount||0),0);
-      const outstanding=comp?0:Math.max(0,billValue-allCollected);
-      const status=comp?'COMPLIMENTARY':allCollected>=billValue-.01?'PAID':allCollected>0?'PARTIAL':'UNPAID';
+      const waivers=allWaivers.filter(w=>(w.sessionId||w.session_id)===g.sid);
+      const waived=waivers.reduce((n,w)=>n+Number(w.amount||0),0);
+      const outstanding=comp?0:Math.max(0,Math.round((billValue-allCollected-waived)*100)/100);
+      const status=comp?'COMPLIMENTARY':outstanding<=.01?(waived>0?'SETTLED WITH WAIVER':'PAID'):allCollected>0?'PARTIAL':'UNPAID';
       const guest=Number(g.session.guestCount??g.session.guest_count)||0;
-      return {...g,invs,latest,comp,billValue,collected:allCollected,outstanding,status,guest,periodPayments,selectedPayments,
+      return {...g,invs,latest,comp,billValue,collected:allCollected,waivers,waived,outstanding,status,settlementStatus:status,guest,periodPayments,selectedPayments,
         invoiceIntegrity:fiscalStatus,foodInvoice:fiscalStatus.foodInvoice,barInvoice:fiscalStatus.barInvoice,
         discount:invs.reduce((n,i)=>n+Number(i.discountsTotal||0),0),
         paymentMethods:Array.from(new Set(allSessionPayments.map(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()))),
