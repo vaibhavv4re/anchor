@@ -632,13 +632,13 @@ class InvoiceModel {
     }
     const existing = this.getAllInvoicesForSession(sessionId, targetTenantId)
       .filter(invoice => invoice.billClass === 'FOOD' || invoice.billClass === 'BAR');
-    if (existing.length !== 1) {
-      throw new Error(existing.length === 2
-        ? 'RECOVERY_NOT_REQUIRED_BOTH_FISCAL_INVOICES_EXIST'
-        : 'RECOVERY_REQUIRES_EXACTLY_ONE_EXISTING_FISCAL_INVOICE');
+    const existingClasses = new Set(existing.map(invoice => invoice.billClass));
+    if (existing.length < 1 || existing.length > 2 || existingClasses.size !== existing.length) {
+      throw new Error('RECOVERY_REQUIRES_ONE_VALID_FISCAL_INVOICE_OR_A_COMPLETE_PAIR');
     }
-    if ((existing[0].revisionId && existing[0].revisionId !== revision.id)
-      || (existing[0].billNumber && revision.billNumber && existing[0].billNumber !== revision.billNumber)) {
+    if (existing.some(invoice =>
+      (invoice.revisionId && invoice.revisionId !== revision.id)
+      || (invoice.billNumber && revision.billNumber && invoice.billNumber !== revision.billNumber))) {
       throw new Error('RECOVERY_REVISION_MISMATCH');
     }
 
@@ -800,9 +800,12 @@ class InvoiceModel {
    * (preview) row is removed to keep the local store consistent with the cloud.
    */
   _reconcileIssuedInvoice(invoiceRecord, data, targetTenantId, cid, now) {
-    const list = (offlineStore.getCollection('invoices') || []).filter(
-      i => i.id !== invoiceRecord.id && (i.invoiceNumber || i.invoice_number) !== data.invoiceNumber
-    );
+    const list = (offlineStore.getCollection('invoices') || []).filter(i => {
+      const sameTenant = (i.tenantId || i.tenant_id) === targetTenantId;
+      const sameLocalRecord = i.id === invoiceRecord.id;
+      const sameIssuedNumber = sameTenant && (i.invoiceNumber || i.invoice_number) === data.invoiceNumber;
+      return !sameLocalRecord && !sameIssuedNumber;
+    });
     const finalRecord = {
       ...invoiceRecord,
       id: data.id || invoiceRecord.id,
