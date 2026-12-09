@@ -49,9 +49,9 @@ class CommercialWaiverModel {
     return money(this.getForSession(sessionId, tenantId).reduce((sum, row) => sum + Number(row.amount || 0), 0));
   }
 
-  recordWaiver({
-    sessionId, amount, reason, invoiceNumbers = [], billNumber = null,
-    cashierId, cashierName, tenantId = null, operationId = null
+  validateWaiver({
+    sessionId, amount, reason, cashierId, cashierName,
+    tenantId = null, additionalCollection = 0
   } = {}) {
     const tenant = this._tenantId(tenantId);
     const value = money(amount);
@@ -60,12 +60,6 @@ class CommercialWaiverModel {
     if (!Number.isFinite(value) || value <= 0) throw new Error('WAIVER_AMOUNT_MUST_BE_POSITIVE');
     if (!cleanReason) throw new Error('WAIVER_REASON_REQUIRED');
     if (!cashierId || !cashierName) throw new Error('WAIVER_CASHIER_REQUIRED');
-
-    const rows = this.getAll(tenant);
-    if (operationId) {
-      const existing = rows.find(row => row.operationId === operationId);
-      if (existing) return existing;
-    }
 
     const payments = (offlineStore.getCollection('payments') || []).filter(row =>
       (row.sessionId === sessionId || row.session_id === sessionId)
@@ -83,11 +77,26 @@ class CommercialWaiverModel {
       throw new Error('WAIVER_REQUIRES_ISSUED_INVOICE');
     }
     const billTotal = money(latest.grandTotal || latest.grand_total);
-    const collected = money(payments.reduce((sum, row) => sum + Number(row.amount || 0), 0));
+    const collected = money(payments.reduce((sum, row) => sum + Number(row.amount || 0), 0) + money(additionalCollection));
     const waived = this.getTotalForSession(sessionId, tenant);
     const remaining = money(billTotal - collected - waived);
     if (value > remaining + 0.01) throw new Error('WAIVER_EXCEEDS_OUTSTANDING_BALANCE');
     if (remaining <= 0.01) throw new Error('BILL_ALREADY_SETTLED');
+    return { tenantId: tenant, amount: value, remainingAfterCollection: remaining, revision: latest };
+  }
+
+  recordWaiver({
+    sessionId, amount, reason, invoiceNumbers = [], billNumber = null,
+    cashierId, cashierName, tenantId = null, operationId = null
+  } = {}) {
+    const tenant = this._tenantId(tenantId);
+    const value = money(amount);
+    this.validateWaiver({ sessionId, amount: value, reason, cashierId, cashierName, tenantId: tenant }); 
+    const rows = this.getAll(tenant);
+    if (operationId) {
+      const existing = rows.find(row => row.operationId === operationId);
+      if (existing) return existing;
+    }
 
     const now = new Date().toISOString();
     const id = 'WVR-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
