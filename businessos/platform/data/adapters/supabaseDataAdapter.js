@@ -237,6 +237,38 @@ export class SupabaseDataAdapter {
         return item;
       });
 
+      // Payments keep their original primary invoice_number for compatibility.
+      // Enrich the read model from the append-only bridge so historical and
+      // future split settlements expose every linked fiscal document.
+      if (collection === 'payments' && this.client && typeof this.client.fetchTableData === 'function') {
+        try {
+          const linkRes = await this.client.fetchTableData('payment_invoice_links');
+          if (linkRes && linkRes.success && Array.isArray(linkRes.data)) {
+            const linksByPayment = new Map();
+            linkRes.data.forEach(link => {
+              const paymentId = link.payment_id || link.paymentId;
+              const invoiceNumber = link.invoice_number || link.invoiceNumber;
+              if (!paymentId || !invoiceNumber) return;
+              const values = linksByPayment.get(paymentId) || [];
+              values.push(invoiceNumber);
+              linksByPayment.set(paymentId, values);
+            });
+            list = list.map(payment => {
+              const linked = linksByPayment.get(payment.id) || [];
+              const invoiceNumbers = Array.from(new Set([
+                ...(Array.isArray(payment.invoiceNumbers) ? payment.invoiceNumbers : []),
+                ...(Array.isArray(payment.invoice_numbers) ? payment.invoice_numbers : []),
+                ...(payment.invoiceNumber ? [payment.invoiceNumber] : []),
+                ...linked
+              ]));
+              return { ...payment, invoiceNumbers };
+            });
+          }
+        } catch (linkError) {
+          console.warn('[SupabaseDataAdapter] Payment invoice-link enrichment failed:', linkError.message);
+        }
+      }
+
       if (tenantId) {
         list = list.filter(item => {
           const t = item.tenantId || item.tenant_id;
