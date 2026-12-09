@@ -139,12 +139,12 @@ class InvoiceModel {
    * @param {string|null} tenantId 
    * @returns {Object} { financialYear, invoiceSeries, invoiceSequence, invoiceNumber }
    */
-  generateNextInvoiceSequence(series = 'POS', tenantId = null) {
+  generateNextInvoiceSequence(series = 'POS', tenantId = null, sequenceDate = new Date()) {
     const targetTenantId = this._getTenantId(tenantId);
     const invoices = this.getAllInvoices(targetTenantId);
     const revisions = offlineStore.getCollection('bill_revisions') || [];
     
-    const fy = this.getCurrentFinancialYear();
+    const fy = this.getCurrentFinancialYear(sequenceDate instanceof Date ? sequenceDate : new Date(sequenceDate));
     const fyShort = fy.replace('20', '').replace('-20', '-'); // e.g. "26-27"
 
     // Per-series suffix. Retail (Wine Store) numbers its fiscal documents in an
@@ -341,7 +341,8 @@ class InvoiceModel {
       taxConfigurationSnapshot: taxConfigurationModel.getTaxConfiguration(targetTenantId)
     };
 
-    const foodSeq = existingFood ? null : this.generateNextInvoiceSequence('POS', targetTenantId);
+    const sequenceDate = rev.createdAt ? new Date(rev.createdAt) : new Date();
+    const foodSeq = existingFood ? null : this.generateNextInvoiceSequence('POS', targetTenantId, sequenceDate);
     const foodInvoice = existingFood || {
       ...baseMeta,
       id: 'inv_' + Math.random().toString(36).substring(2, 9),
@@ -361,7 +362,7 @@ class InvoiceModel {
       issuedAt: new Date().toISOString(), createdAt: new Date().toISOString(), status: 'ISSUED', correlationId: settlementId
     };
 
-    const barSeq = existingBar ? null : this.generateNextInvoiceSequence('BAR', targetTenantId);
+    const barSeq = existingBar ? null : this.generateNextInvoiceSequence('BAR', targetTenantId, sequenceDate);
     const barInvoice = existingBar || {
       ...baseMeta,
       id: 'inv_' + Math.random().toString(36).substring(2, 9),
