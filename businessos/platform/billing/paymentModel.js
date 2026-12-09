@@ -153,6 +153,14 @@ class PaymentModel {
       issuedInvoiceNo = invRecord.invoiceNumber;
     }
 
+    const sessionInvoiceRecords = invoiceModel.getAllInvoicesForSession(sessionId, targetTenantId);
+    const invoiceNumbers = Array.from(new Set([
+      ...sessionInvoiceRecords.map(invoice => invoice.invoiceNumber || invoice.invoice_number),
+      issuedInvoiceNo
+    ].filter(Boolean)));
+    const effectiveSettlementId = settlementId
+      || (sessionInvoiceRecords.find(invoice => invoice.settlementId || invoice.correlationId) || {}).settlementId
+      || cid;
     const latestRevision = billRevisionModel.getLatestRevisionForSession(sessionId, targetTenantId);
     const paymentsCount = this.getAllPayments(targetTenantId).length;
     const now = new Date();
@@ -172,6 +180,11 @@ class PaymentModel {
       billRevision: revisionNumber || (latestRevision ? latestRevision.revisionNumber : 1),
       invoiceNumber: issuedInvoiceNo,
       invoice_number: issuedInvoiceNo,
+      // A mixed Food/Bar settlement has multiple fiscal documents but one
+      // collection. Keep the legacy primary invoice fields while explicitly
+      // linking every document to this immutable payment row.
+      invoiceNumbers,
+      invoice_numbers: invoiceNumbers,
       amount: parseFloat(amount || (latestRevision ? latestRevision.grandTotal : 0)) || 0,
       paymentMethod: (paymentMethod || 'CASH').toUpperCase(),
       payment_method: (paymentMethod || 'CASH').toUpperCase(),
@@ -183,7 +196,7 @@ class PaymentModel {
       receivedAt: now.toISOString(),
       createdAt: now.toISOString(),
       correlationId: cid,
-      settlementId: settlementId || cid
+      settlementId: effectiveSettlementId
     };
 
     // 1. Write to local offline store
@@ -223,6 +236,7 @@ class PaymentModel {
       paymentId,
       sessionId,
       invoiceNumber: issuedInvoiceNo,
+      invoiceNumbers,
       amount: paymentRecord.amount,
       paymentMethod: paymentRecord.paymentMethod,
       settlementId: paymentRecord.settlementId,
