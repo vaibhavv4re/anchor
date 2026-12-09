@@ -114,7 +114,7 @@ const partialFoodSection = partialTax.fiscalSections.find(s => s.section === 'FO
 const partialBarSection = partialTax.fiscalSections.find(s => s.section === 'BAR');
 const preexistingFood = {
   id: 'inv_preexisting_food', tenantId: TENANT, tenant_id: TENANT,
-  sessionId: sessPartial, session_id: sessPartial, billNumber: 'B-recovery',
+  sessionId: sessPartial, session_id: sessPartial, billNumber: 'B-rev_partial_1',
   billClass: 'FOOD', invoiceNumber: 'INV/26-27/9000', invoice_number: 'INV/26-27/9000',
   settlementId: 'SETTLE-recovery', grandTotal: partialFoodSection.sectionTotal,
   status: 'ISSUED', items: partialFoodSection.items
