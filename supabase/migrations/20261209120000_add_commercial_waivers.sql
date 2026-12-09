@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS public.commercial_waivers (
 CREATE INDEX IF NOT EXISTS commercial_waivers_tenant_session_created_idx
   ON public.commercial_waivers (tenant_id, session_id, created_at DESC);
 
+CREATE UNIQUE INDEX IF NOT EXISTS commercial_waivers_tenant_operation_idx
+  ON public.commercial_waivers (tenant_id, (data ->> 'operationId'))
+  WHERE nullif(data ->> 'operationId', '') IS NOT NULL;
+
 ALTER TABLE public.commercial_waivers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.commercial_waivers FORCE ROW LEVEL SECURITY;
 
