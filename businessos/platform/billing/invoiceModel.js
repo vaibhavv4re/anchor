@@ -283,17 +283,46 @@ class InvoiceModel {
         .filter(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE')
         .reduce((sum, charge) => sum + (Number(charge.amount) || 0), 0);
     const splitTotals = calculateSplitInvoiceTotals(foodSec, barSec, serviceChargeAmount);
-    const combinedGrandTotal = splitTotals.combinedGrandTotal;
-    const foodCharges = [...(foodSec.charges || [])];
-    const billServiceCharge = (Array.isArray(rev.charges) ? rev.charges : [])
-      .find(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE');
-    if (splitTotals.foodServiceChargeAmount > 0 && !foodCharges.some(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE')) {
-      foodCharges.push({ type: 'SERVICE_CHARGE', rate: Number(rev.serviceChargePercent) || 0, amount: splitTotals.foodServiceChargeAmount });
+    const combinedGrandTotal = roundInvoiceMoney(rev.grandTotal ?? splitTotals.combinedGrandTotal);
+    let foodGrandTotal = splitTotals.foodGrandTotal;
+    let barGrandTotal = splitTotals.barGrandTotal;
+    let foodServiceChargeAmount = splitTotals.foodServiceChargeAmount;
+    let barServiceChargeAmount = splitTotals.barServiceChargeAmount;
+
+    // Recovery must preserve the already-issued document byte-for-byte and
+    // assign the remaining payable to the missing fiscal document. This matters
+    // when the original attempt failed between FOOD and BAR persistence.
+    if (existingFood && !existingBar) {
+      const issuedFoodTotal = Number(existingFood.grandTotal ?? existingFood.sectionTotal);
+      if (!Number.isFinite(issuedFoodTotal)) throw new Error('EXISTING_FOOD_INVOICE_TOTAL_MISSING');
+      barGrandTotal = roundInvoiceMoney(combinedGrandTotal - issuedFoodTotal);
+      barServiceChargeAmount = roundInvoiceMoney(barGrandTotal - (Number(barSec.sectionTotal) - (Number(barSec.serviceChargeAmount) || 0)));
+    } else if (existingBar && !existingFood) {
+      const issuedBarTotal = Number(existingBar.grandTotal ?? existingBar.sectionTotal);
+      if (!Number.isFinite(issuedBarTotal)) throw new Error('EXISTING_BAR_INVOICE_TOTAL_MISSING');
+      foodGrandTotal = roundInvoiceMoney(combinedGrandTotal - issuedBarTotal);
+      foodServiceChargeAmount = roundInvoiceMoney(foodGrandTotal - (Number(foodSec.sectionTotal) - (Number(foodSec.serviceChargeAmount) || 0)));
+    } else if (Math.abs(splitTotals.combinedGrandTotal - combinedGrandTotal) > 0.01) {
+      throw new Error('SPLIT_INVOICE_TOTAL_MISMATCH: fiscal sections do not reconcile to the finalized bill revision');
     }
-    const barCharges = [...(barSec.charges || [])];
-    if (splitTotals.barServiceChargeAmount > 0 && !barCharges.some(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE')) {
-      barCharges.push({ type: 'SERVICE_CHARGE', rate: Number(rev.serviceChargePercent) || 0, amount: splitTotals.barServiceChargeAmount });
+
+    if (foodGrandTotal < -0.01 || barGrandTotal < -0.01
+      || foodServiceChargeAmount < -0.01 || barServiceChargeAmount < -0.01) {
+      throw new Error('SPLIT_INVOICE_RECOVERY_NEGATIVE_REMAINDER');
     }
+
+    const withServiceCharge = (sourceCharges, amount) => {
+      const charges = (Array.isArray(sourceCharges) ? sourceCharges : [])
+        .filter(charge => String(charge.type || '').toUpperCase() !== 'SERVICE_CHARGE');
+      if (amount > 0) charges.push({
+        type: 'SERVICE_CHARGE',
+        rate: Number(rev.serviceChargePercent) || 0,
+        amount: roundInvoiceMoney(amount)
+      });
+      return charges;
+    };
+    const foodCharges = withServiceCharge(foodSec.charges, foodServiceChargeAmount);
+    const barCharges = withServiceCharge(barSec.charges, barServiceChargeAmount);
 
     const baseMeta = {
       tenantId: targetTenantId, tenant_id: targetTenantId,
@@ -318,7 +347,7 @@ class InvoiceModel {
       discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], foodSec.discounts || 0, rev.discountsTotal || 0),
       taxableAmount: foodSec.taxableAmount, taxLines: foodSec.taxLines || [], charges: foodCharges,
       cgstAmount: foodSec.cgstAmount, sgstAmount: foodSec.sgstAmount, igstAmount: foodSec.igstAmount, vatAmount: 0,
-      serviceChargeAmount: splitTotals.foodServiceChargeAmount, sectionTotal: splitTotals.foodGrandTotal, grandTotal: splitTotals.foodGrandTotal,
+      serviceChargeAmount: foodServiceChargeAmount, sectionTotal: foodGrandTotal, grandTotal: foodGrandTotal,
       restaurantName: primaryTenant.name || 'Anchor Bistro & Cafe',
       gstin: primaryTenant.gstin || '29AAAAA0000A1Z5', fssaiLicense: primaryTenant.fssaiLicense || '',
       address: primaryTenant.address || '', phone: primaryTenant.phone || '',
@@ -338,7 +367,7 @@ class InvoiceModel {
       discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], barSec.discounts || 0, rev.discountsTotal || 0),
       taxableAmount: barSec.taxableAmount, taxLines: barSec.taxLines || [], charges: barCharges,
       cgstAmount: 0, sgstAmount: 0, igstAmount: 0, vatAmount: barSec.vatAmount,
-      serviceChargeAmount: splitTotals.barServiceChargeAmount, sectionTotal: splitTotals.barGrandTotal, grandTotal: splitTotals.barGrandTotal,
+      serviceChargeAmount: barServiceChargeAmount, sectionTotal: barGrandTotal, grandTotal: barGrandTotal,
       restaurantName: (barCfg.separateExciseLicence && barCfg.licenceName) ? barCfg.licenceName : (primaryTenant.name || 'Anchor Bistro & Cafe'),
       gstin: (barCfg.separateExciseLicence && barCfg.gstin) ? barCfg.gstin : (primaryTenant.gstin || '29AAAAA0000A1Z5'),
       exciseLicenceNumber: barCfg.separateExciseLicence ? (barCfg.licenceNumber || '') : '',
