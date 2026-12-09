@@ -3,6 +3,7 @@
 -- Keep WRITES_MODE disabled until this migration is applied and verified on staging.
 
 create extension if not exists pgcrypto;
+create schema if not exists private;
 
 -- Preserve the legacy primary invoice_number field while adding explicit
 -- multi-document references to each future payment row.
@@ -73,7 +74,7 @@ do update set
   next_value = greatest(public.invoice_sequence.next_value, excluded.next_value),
   updated_at = now();
 
-create or replace function public.next_invoice_number(
+create or replace function private.next_invoice_number(
   p_tenant_id text,
   p_financial_year text,
   p_series text default 'POS'
@@ -180,7 +181,7 @@ begin
 
   v_fy := coalesce(nullif(p_financial_year, ''), nullif(p_payload ->> 'financialYear', ''));
   if v_fy is null then raise exception 'FINANCIAL_YEAR_REQUIRED'; end if;
-  v_alloc := public.next_invoice_number(v_tenant, v_fy, v_series);
+  v_alloc := private.next_invoice_number(v_tenant, v_fy, v_series);
   v_seq := (v_alloc ->> 'invoiceSequence')::bigint;
   v_number := v_alloc ->> 'invoiceNumber';
   v_id := 'inv_' || replace(gen_random_uuid()::text, '-', '');
@@ -266,7 +267,7 @@ begin
   order by i.created_at nulls last limit 1;
 
   if v_food.id is null then
-    v_alloc := public.next_invoice_number(v_tenant, p_financial_year, 'POS');
+    v_alloc := private.next_invoice_number(v_tenant, p_financial_year, 'POS');
     v_seq := (v_alloc ->> 'invoiceSequence')::bigint;
     v_number := v_alloc ->> 'invoiceNumber';
     v_id := 'inv_' || replace(gen_random_uuid()::text, '-', '');
@@ -290,7 +291,7 @@ begin
   end if;
 
   if v_bar.id is null then
-    v_alloc := public.next_invoice_number(v_tenant, p_financial_year, 'BAR');
+    v_alloc := private.next_invoice_number(v_tenant, p_financial_year, 'BAR');
     v_seq := (v_alloc ->> 'invoiceSequence')::bigint;
     v_number := v_alloc ->> 'invoiceNumber';
     v_id := 'inv_' || replace(gen_random_uuid()::text, '-', '');
@@ -424,11 +425,10 @@ begin
 end;
 $$;
 
-revoke all on function public.next_invoice_number(text, text, text) from public, anon;
+revoke all on function private.next_invoice_number(text, text, text) from public, anon, authenticated;
 revoke all on function public.rpc_issue_invoice(text, text, text, text, jsonb) from public, anon;
 revoke all on function public.rpc_issue_split_invoices(text, text, text, jsonb, jsonb) from public, anon;
 revoke all on function public.rpc_record_payment(text, text, text, numeric, text, text, jsonb) from public, anon;
-grant execute on function public.next_invoice_number(text, text, text) to authenticated;
 grant execute on function public.rpc_issue_invoice(text, text, text, text, jsonb) to authenticated;
 grant execute on function public.rpc_issue_split_invoices(text, text, text, jsonb, jsonb) to authenticated;
 grant execute on function public.rpc_record_payment(text, text, text, numeric, text, text, jsonb) to authenticated;
