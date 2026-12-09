@@ -193,6 +193,8 @@ export class SupabaseDataAdapter {
           if (item.session_id && !item.sessionId) item.sessionId = item.session_id;
           if (item.bill_number && !item.billNumber) item.billNumber = item.bill_number;
           if (item.invoice_number && !item.invoiceNumber) item.invoiceNumber = item.invoice_number;
+          if (Array.isArray(item.invoice_numbers) && !Array.isArray(item.invoiceNumbers)) item.invoiceNumbers = item.invoice_numbers;
+          if (!Array.isArray(item.invoiceNumbers) && item.data && Array.isArray(item.data.invoiceNumbers)) item.invoiceNumbers = item.data.invoiceNumbers;
           if (item.payment_method && !item.paymentMethod) item.paymentMethod = item.payment_method;
           if (!item.paymentId) item.paymentId = item.id;
         }
