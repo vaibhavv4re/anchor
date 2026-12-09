@@ -75,6 +75,9 @@ jobs:
       - name: Table identity and split invoice print regression tests
         run: npm run test:table-and-split-invoice
 
+      - name: Mixed invoice auto-split and partial recovery acceptance tests
+        run: npm run test:invoice-auto-split
+
       - name: Catch pricing regression tests
         run: npm run test:catch-pricing
 
