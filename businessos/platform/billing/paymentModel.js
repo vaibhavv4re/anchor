@@ -158,9 +158,8 @@ class PaymentModel {
       ...sessionInvoiceRecords.map(invoice => invoice.invoiceNumber || invoice.invoice_number),
       issuedInvoiceNo
     ].filter(Boolean)));
-    const effectiveSettlementId = settlementId
-      || (sessionInvoiceRecords.find(invoice => invoice.settlementId || invoice.correlationId) || {}).settlementId
-      || cid;
+    const sessionSettlement = sessionInvoiceRecords.find(invoice => invoice.settlementId || invoice.correlationId) || {};
+    const effectiveSettlementId = settlementId || sessionSettlement.settlementId || sessionSettlement.correlationId || cid;
     const latestRevision = billRevisionModel.getLatestRevisionForSession(sessionId, targetTenantId);
     const paymentsCount = this.getAllPayments(targetTenantId).length;
     const now = new Date();
