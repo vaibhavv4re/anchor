@@ -23,6 +23,7 @@
     "test:archive-visibility": "node --experimental-default-type=module --test tests/archiveVisibility.test.js",
     "test:tenant-profile": "node --experimental-default-type=module --test tests/tenantProfilePersistence.test.js",
     "test:table-and-split-invoice": "node --experimental-default-type=module --test tests/tableAndSplitInvoiceRegression.test.js",
+    "test:invoice-auto-split": "node --experimental-default-type=module scratch/test-invoice-auto-split.js",
     "test:customer-copy-fiscal": "node --experimental-default-type=module --test tests/provisionalCustomerCopyFiscalBreakdown.test.js",
     "test:recalled-bill-editing": "node --experimental-default-type=module --test tests/recalledBillWaiterEditing.test.js",
     "test:cashier-empty-session": "node --experimental-default-type=module --test tests/cashierEmergencyAndEmptySession.test.js",
