@@ -16,6 +16,7 @@ import { billRevisionModel } from '../../../../../businessos/platform/billing/bi
 import { invoiceModel } from '../../../../../businessos/platform/billing/invoiceModel.js';
 import { paymentModel } from '../../../../../businessos/platform/billing/paymentModel.js';
 import { invoiceCorrectionModel } from '../../../../../businessos/platform/billing/invoiceCorrectionModel.js';
+import { commercialWaiverModel } from '../../../../../businessos/platform/billing/commercialWaiverModel.js';
 import { invoiceCorrectionDocumentModel } from '../../../../../businessos/platform/billing/invoiceCorrectionDocumentModel.js';
 import { printHtmlDocument } from '../../../shared/printing/standardPrint.js';
 import { sessionAuditModel } from '../../../../../businessos/platform/session/sessionAuditModel.js';
@@ -1920,6 +1921,11 @@ export class CashierWorkspaceView {
           <label style="display:flex; align-items:center; gap:8px; font-size:0.82rem; font-weight:800; cursor:pointer;"><input id="toggle-split-payment" type="checkbox" style="width:18px; height:18px; accent-color:var(--accent-primary);" /> Enable</label>
         </div>
         <div id="single-payment-panel">
+          <div style="margin-bottom:12px;">
+            <label style="font-size:0.85rem;font-weight:700;display:block;margin-bottom:5px;">Amount actually received (₹)</label>
+            <input id="input-payment-amount" class="input-field w-full" type="number" min="0.01" max="${amount.toFixed(2)}" step="0.01" value="${amount.toFixed(2)}" style="padding:10px;font-size:1rem;" />
+            <div style="font-size:.72rem;color:var(--text-muted);margin-top:4px;">Partial payments are allowed. Any unpaid balance remains outstanding unless separately waived below.</div>
+          </div>
           <div style="margin-bottom:16px;">
             <label style="font-size:0.85rem; font-weight:700; display:block; margin-bottom:8px;">Select Payment Method:</label>
             <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
@@ -1943,6 +1949,18 @@ export class CashierWorkspaceView {
         </div>
 
         ${invoiceNo ? `
+          <div style="margin:14px 0;padding:12px;border:1px solid var(--status-warning);border-radius:8px;background:var(--bg-surface-2);">
+            <label style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:.88rem;">
+              <input id="toggle-commercial-waiver" type="checkbox" style="width:18px;height:18px;" />
+              Waive the remaining balance after this payment
+            </label>
+            <div style="font-size:.73rem;color:var(--text-muted);margin:5px 0;">Commercial settlement only. Original Food / Liquor invoices and GST / VAT remain unchanged.</div>
+            <div id="commercial-waiver-fields" style="display:none;margin-top:9px;">
+              <label style="display:block;font-size:.8rem;margin-bottom:5px;">Mandatory waiver reason</label>
+              <textarea id="commercial-waiver-reason" class="input-field" rows="2" placeholder="Explain why the remaining amount is being waived" style="width:100%;padding:9px;"></textarea>
+              <div id="commercial-waiver-amount" style="font-size:.78rem;font-weight:800;margin-top:5px;">Waiver amount: ₹0.00</div>
+            </div>
+          </div>
           <div style="margin:14px 0;padding:12px;border:1px solid var(--border-subtle);border-radius:8px;background:var(--bg-surface-2);">
             <div style="font-weight:800;margin-bottom:6px;">Complimentary / No payment collected</div>
             <label style="display:block;font-size:.8rem;margin-bottom:5px;">Reason (required)</label>
@@ -1961,6 +1979,32 @@ export class CashierWorkspaceView {
 
     let selectedMethod = 'UPI';
     let splitMode = false;
+    const singleAmountInput = modalEl.querySelector('#input-payment-amount');
+    const waiverToggle = modalEl.querySelector('#toggle-commercial-waiver');
+    const waiverFields = modalEl.querySelector('#commercial-waiver-fields');
+    const waiverReasonInput = modalEl.querySelector('#commercial-waiver-reason');
+    const paymentAmount = () => splitMode
+      ? Math.round(splitEntries.reduce((sum, entry) => sum + (Number.isFinite(entry.amount) ? entry.amount : 0), 0) * 100) / 100
+      : Math.round((Number(singleAmountInput && singleAmountInput.value) || 0) * 100) / 100;
+    const updateWaiverSummary = () => {
+      const waiverAmount = Math.max(0, Math.round((amount - paymentAmount()) * 100) / 100);
+      const label = modalEl.querySelector('#commercial-waiver-amount');
+      if (label) label.textContent = 'Waiver amount: ' + moneyText(waiverAmount);
+      if (waiverToggle && waiverToggle.checked && waiverAmount <= 0) {
+        confirmPaymentBtn.disabled = true;
+        confirmPaymentBtn.style.opacity = '0.55';
+      }
+    };
+    if (waiverToggle) waiverToggle.addEventListener('change', () => {
+      waiverFields.style.display = waiverToggle.checked ? 'block' : 'none';
+      updateWaiverSummary();
+    });
+    if (singleAmountInput) singleAmountInput.addEventListener('input', () => {
+      const value = paymentAmount();
+      confirmPaymentBtn.disabled = !(value > 0 && value <= amount + 0.01);
+      confirmPaymentBtn.textContent = '✅ Confirm Payment (' + moneyText(value) + ')';
+      updateWaiverSummary();
+    });
     let splitEntries = [{ paymentMethod: 'UPI', amount: Number(amount.toFixed(2)), referenceNo: '' }];
     const methodBtns = modalEl.querySelectorAll('.btn-pay-method');
     methodBtns.forEach(btn => {
@@ -2009,10 +2053,11 @@ export class CashierWorkspaceView {
       const remainingEl = modalEl.querySelector('#split-payment-remaining');
       remainingEl.textContent = moneyText(Math.abs(remaining) < 0.005 ? 0 : remaining);
       remainingEl.style.color = Math.abs(remaining) < 0.005 ? 'var(--status-success)' : (remaining < 0 ? 'var(--status-danger)' : 'var(--status-warning)');
-      const valid = splitEntries.length > 0 && splitEntries.every(e => ['UPI', 'CASH', 'CARD'].includes(e.paymentMethod) && Number.isFinite(e.amount) && e.amount > 0) && Math.abs(remaining) <= 0.01;
+      const valid = splitEntries.length > 0 && splitEntries.every(e => ['UPI', 'CASH', 'CARD'].includes(e.paymentMethod) && Number.isFinite(e.amount) && e.amount > 0) && allocated <= amount + 0.01;
       confirmPaymentBtn.disabled = !valid;
       confirmPaymentBtn.style.opacity = valid ? '1' : '0.55';
-      confirmPaymentBtn.textContent = valid ? `✅ Confirm Split Settlement (${moneyText(allocated)})` : `Allocation must match bill total (${moneyText(amount)})`;
+      confirmPaymentBtn.textContent = valid ? `✅ Confirm Split Payment (${moneyText(allocated)})` : `Allocation cannot exceed bill total (${moneyText(amount)})`;
+      updateWaiverSummary();
     };
     modalEl.querySelector('#btn-add-split-payment').addEventListener('click', () => {
       const allocated = splitEntries.reduce((sum, entry) => sum + (Number.isFinite(entry.amount) ? entry.amount : 0), 0);
@@ -2027,9 +2072,11 @@ export class CashierWorkspaceView {
         splitEntries = [{ paymentMethod: selectedMethod, amount: Number(amount.toFixed(2)), referenceNo: '' }];
         renderSplitRows(); updateSplitSummary();
       } else {
-        confirmPaymentBtn.disabled = false;
-        confirmPaymentBtn.style.opacity = '1';
-        confirmPaymentBtn.textContent = `✅ Confirm Payment Settlement (₹${amount.toFixed(2)})`;
+        const value = paymentAmount();
+        confirmPaymentBtn.disabled = !(value > 0 && value <= amount + 0.01);
+        confirmPaymentBtn.style.opacity = confirmPaymentBtn.disabled ? '0.55' : '1';
+        confirmPaymentBtn.textContent = `✅ Confirm Payment (${moneyText(value)})`;
+        updateWaiverSummary();
       }
     });
 
@@ -2092,22 +2139,58 @@ export class CashierWorkspaceView {
 
         let paymentRecords;
         try {
+          const collectedNow = paymentAmount();
+          if (!Number.isFinite(collectedNow) || collectedNow <= 0 || collectedNow > amount + 0.01) {
+            throw new Error('Enter a valid payment amount that does not exceed the amount due.');
+          }
+          const waiveRemaining = Boolean(waiverToggle && waiverToggle.checked);
+          const waiverAmount = Math.max(0, Math.round((amount - collectedNow) * 100) / 100);
+          const waiverReason = String(waiverReasonInput && waiverReasonInput.value || '').trim();
+          if (waiveRemaining && waiverAmount <= 0) throw new Error('There is no remaining balance to waive.');
+          if (waiveRemaining && !waiverReason) throw new Error('A reason is required to waive the remaining balance.');
           paymentRecords = splitMode
             ? paymentModel.recordPaymentBatch({ sessionId, invoiceNumber: invoiceNo, expectedAmount: amount, entries: splitEntries, receivedBy: cashierId, receivedByName: cashierName })
-            : [paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName })];
+            : [paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount: collectedNow, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName })];
+          if (waiveRemaining) {
+            const tenant = tenantModel.getPrimaryTenant() || {};
+            commercialWaiverModel.recordWaiver({
+              sessionId, amount: waiverAmount, reason: waiverReason,
+              invoiceNumbers: [invoiceNo, barInvoiceNo].filter(Boolean),
+              billNumber: latestRev && latestRev.billNumber,
+              cashierId, cashierName, tenantId: tenant.tenantId,
+              operationId: 'WVR-' + sessionId + '-' + Date.now()
+            });
+            billRevisionModel.markRevisionPaid(sessionId, tenant.tenantId);
+            sessionAuditModel.logEvent({
+              sessionId, tableNumber: tableNo, eventType: 'COMMERCIAL_WAIVER_RECORDED',
+              actorId: cashierId, actorName: cashierName, actorRole: 'CASHIER',
+              description: 'Remaining bill balance waived as a commercial settlement',
+              metadata: { amount: waiverAmount, reason: waiverReason, collected: collectedNow, invoiceNumbers: [invoiceNo, barInvoiceNo].filter(Boolean) },
+              tenantId: tenant.tenantId
+            });
+          }
         } catch (error) {
           alert(error.message || 'Unable to record payment. Please verify the payment amounts.');
           return;
         }
 
-        // Preserve the existing one-time bill settlement lifecycle for both modes.
-        sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
-        sessionModel.updateSession(sessionId, { billStatus: 'PAID', paymentStatus: 'SETTLED' });
-        tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
-        platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
+        const totalCollected = paymentModel.getPaymentsForSession(sessionId).reduce((sum, row) => sum + Number(row.amount || 0), 0);
+        const totalWaived = commercialWaiverModel.getTotalForSession(sessionId);
+        const remainingBalance = Math.max(0, Math.round((amount - totalCollected - totalWaived) * 100) / 100);
+        const financiallySettled = remainingBalance <= 0.01;
+        if (financiallySettled) {
+          sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
+          tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
+          platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
+        }
+        sessionModel.updateSession(sessionId, {
+          billStatus: financiallySettled ? 'PAID' : 'PARTIALLY_PAID',
+          paymentStatus: totalWaived > 0 && financiallySettled ? 'SETTLED_WITH_WAIVER' : (financiallySettled ? 'SETTLED' : 'PARTIALLY_PAID'),
+          amountCollected: totalCollected, waivedAmount: totalWaived, outstandingAmount: remainingBalance
+        });
 
         const paymentSummary = paymentRecords.map(p => `${p.paymentMethod} ₹${p.amount.toFixed(2)}`).join(' + ');
-        alert(`✅ Payment of ₹${amount.toFixed(2)} SETTLED for ${tableLabel} via ${paymentSummary}. Invoice: ${invoiceNo}${barInvoiceNo ? ' + ' + barInvoiceNo : ''}. Table status set to PAID / CLEARING.`);
+        alert(`Payment received: ₹${paymentAmount().toFixed(2)} for ${tableLabel}. ${waiverToggle && waiverToggle.checked ? 'Waived: ' + moneyText(Math.max(0, amount - paymentAmount())) + '. ' : ''}Outstanding: ${moneyText(remainingBalance)}. Invoice: ${invoiceNo}${barInvoiceNo ? ' + ' + barInvoiceNo : ''}.`);
         modalEl.remove();
         this.updateContent(sessionUser);
       });
