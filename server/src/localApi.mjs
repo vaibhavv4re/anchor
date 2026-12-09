@@ -122,7 +122,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
           `SELECT t.id,t.table_code,t.table_number,a.pricing_mode
            FROM anchor_local_tables t
            LEFT JOIN anchor_local_dining_areas a ON a.id=t.area_id AND a.tenant_id=t.tenant_id
-           WHERE t.id=$1 AND t.tenant_id=$2 AND t.status='ACTIVE' FOR UPDATE`,[body.tableId,actor.tenant_id]);
+           WHERE t.id=$1 AND t.tenant_id=$2 AND t.status='ACTIVE' FOR UPDATE OF t`,[body.tableId,actor.tenant_id]);
         if(!table.rowCount)throw httpError(404,"TABLE_NOT_FOUND");
         const active=await client.query("SELECT id FROM anchor_local_table_sessions WHERE table_id=$1 AND tenant_id=$2 AND status='OCCUPIED' FOR UPDATE",[body.tableId,actor.tenant_id]);
         if(active.rowCount)throw httpError(409,"TABLE_ALREADY_OCCUPIED");
@@ -265,7 +265,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
           `SELECT t.id,t.table_code,t.table_number,a.pricing_mode
            FROM anchor_local_tables t
            LEFT JOIN anchor_local_dining_areas a ON a.id=t.area_id AND a.tenant_id=t.tenant_id
-           WHERE t.id=$1 AND t.tenant_id=$2 AND t.status='ACTIVE' FOR UPDATE`,[body.targetTableId,actor.tenant_id]);
+           WHERE t.id=$1 AND t.tenant_id=$2 AND t.status='ACTIVE' FOR UPDATE OF t`,[body.targetTableId,actor.tenant_id]);
         if(!target.rowCount)throw httpError(404,"TARGET_TABLE_NOT_FOUND");
         const occ=await client.query("SELECT id FROM anchor_local_table_sessions WHERE table_id=$1 AND tenant_id=$2 AND status='OCCUPIED' FOR UPDATE",[body.targetTableId,actor.tenant_id]);
         if(occ.rowCount)throw httpError(409,"TARGET_TABLE_ALREADY_OCCUPIED");
@@ -381,6 +381,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
     }
     return send(response,404,{error:"NOT_FOUND"});
   }
+  return { route };
 }
 function httpError(status,message){const error=new Error(message);error.status=status;return error;}
 async function readJson(request){

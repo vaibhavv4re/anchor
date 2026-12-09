@@ -129,3 +129,42 @@ Database migrations should be forward-compatible where practical. Do not automat
 - Number of concurrent users/devices and expected order volume.
 - Power backup/UPS availability.
 - Required backup destination and retention.
+
+## 11. PostgreSQL bundling and zero-configuration Windows installation
+
+Anchor LAN must be distributed as a self-contained offline Windows installer so restaurant owners never install PostgreSQL, create database users, run SQL or install Docker manually.
+
+### 11.1 Redistribution & Packaging Choices
+
+- **PostgreSQL Redistribution License:** The permissive PostgreSQL License permits bundling official Windows x64 binaries (`pgsql/bin/`, `pgsql/lib/`, `pgsql/share/`) inside commercial/proprietary installers with no royalties or copyleft obligations, provided `THIRD_PARTY_NOTICES.txt` includes the PostgreSQL copyright notice.
+- **Bundled Runtime:** Official EDB PostgreSQL Windows x64 ZIP archive + Microsoft VC++ x64 Redistributable (`vc_redist.x64.exe /install /quiet /norestart`) + Node.js 20+ runtime.
+- **Installer Technology:** **Inno Setup 6** (single offline `.exe` installer with Pascal `[Code]` lifecycle orchestration and silent `/VERYSILENT` upgrade support; WiX Toolset v4 remains an option if MSI/GPO is needed later).
+
+### 11.2 Directory Separation (Immutable App vs Persistent Data)
+
+- **Application & Binaries (replaced on upgrade):** `C:\Program Files\Anchor LAN\` (`app\`, `node\`, `pgsql\`, `tools\winsw.exe`)
+- **Database, Config, Logs & Backups (preserved across upgrades):** `C:\ProgramData\AnchorLAN\`
+  - `pgdata\` — PostgreSQL cluster data directory (never inside the app directory; never deleted on upgrade)
+  - `config\server.env` — auto-generated CSPRNG DB credentials and `DATABASE_URL` bound to `127.0.0.1:5432`
+  - `backups\` — automated `pg_dump -Fc` daily + pre-upgrade snapshots with SHA-256 checksums
+  - `logs\` — rotated service and PostgreSQL logs
+
+### 11.3 Windows Services & Loopback Isolation
+
+- **`AnchorLAN-Postgres`:** Registered via `pg_ctl.exe register -N "AnchorLAN-Postgres" -D "C:\ProgramData\AnchorLAN\pgdata" -S auto`. `postgresql.conf` pins `listen_addresses = '127.0.0.1'` and `pg_hba.conf` enforces `scram-sha-256` on loopback only. PostgreSQL is never exposed to LAN clients.
+- **`AnchorLAN-Server`:** Managed via **WinSW** (MIT) or **NSSM** with `DependOnService = AnchorLAN-Postgres` and Windows service failure recovery (`sc failure AnchorLAN-Server reset= 86400 actions= restart/5000/restart/15000/restart/60000`).
+
+### 11.4 Automated 12-Step Install & Upgrade Lifecycle
+
+1. Detect existing `C:\ProgramData\AnchorLAN\pgdata\PG_VERSION` and registered services.
+2. If upgrading: stop `AnchorLAN-Server` and run a pre-upgrade `pg_dump -Fc` backup to `C:\ProgramData\AnchorLAN\backups\`.
+3. Extract/update immutable Node.js, Anchor app, and PostgreSQL binaries under `C:\Program Files\Anchor LAN\`.
+4. On first install only: run `initdb -D pgdata -U postgres --auth=scram-sha-256 --encoding=UTF8 --locale=C`, lock `listen_addresses = '127.0.0.1'`, start temporary PostgreSQL, create restricted non-superuser role `anchor_app` + database `anchor_lan`, and write `C:\ProgramData\AnchorLAN\config\server.env`.
+5. Register `AnchorLAN-Postgres` and `AnchorLAN-Server` services with automatic startup and restart recovery.
+6. Start services; `AnchorLAN-Server` runs additive migrations (`database.migrate()`) on startup and verifies `/health/ready`.
+
+### 11.5 Backup, Restore & Controlled PostgreSQL Major Upgrades
+
+- **Backup & Diagnostics:** Daily `pg_dump -Fc` with retention pruning (14-day default) + SHA-256 verification and DB health/migration diagnostics endpoint.
+- **Restore:** Stop `AnchorLAN-Server` → `pg_restore --clean --if-exists` → start `AnchorLAN-Server` → verify `/health/ready`.
+- **Major PG Version Upgrade:** Bundle `pgsql-next\`, take `pg_dumpall`, stop both services, `initdb` `pgdata-next\`, run `pg_upgrade --check` then `pg_upgrade`, swap service binary/data pointer only after `/health/ready` passes, and retain `pgdata-prev\` for rollback.
