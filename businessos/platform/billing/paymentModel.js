@@ -94,8 +94,8 @@ class PaymentModel {
     if (normalized.some(entry => !allowedMethods.includes(entry.paymentMethod) || !Number.isFinite(entry.amount) || entry.amount <= 0)) {
       throw new Error('Each payment must have a valid method and an amount greater than zero.');
     }
-    if (!Number.isFinite(expected) || expected <= 0 || Math.abs(total - expected) > 0.01) {
-      throw new Error(`Payment allocation must equal the bill total of ₹${expected.toFixed(2)}.`);
+    if (!Number.isFinite(expected) || expected <= 0 || total > expected + 0.01 || total <= 0) {
+      throw new Error(`Payment allocation must be greater than zero and cannot exceed the outstanding amount of ₹${expected.toFixed(2)}.`);
     }
 
     const groupId = settlementId || `SET-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

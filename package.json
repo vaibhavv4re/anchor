@@ -27,6 +27,8 @@
     "test:customer-copy-fiscal": "node --experimental-default-type=module --test tests/provisionalCustomerCopyFiscalBreakdown.test.js",
     "test:recalled-bill-editing": "node --experimental-default-type=module --test tests/recalledBillWaiterEditing.test.js",
     "test:cashier-empty-session": "node --experimental-default-type=module --test tests/cashierEmergencyAndEmptySession.test.js",
+    "test:cashier-invoice-integrity": "node --experimental-default-type=module --test tests/cashierInvoiceIntegrity.test.js",
+    "test:commercial-waiver": "node --experimental-default-type=module --test tests/commercialWaiverSettlement.test.js",
     "test:waiter-item-transfer": "node --experimental-default-type=module --test tests/waiterItemTransfer.test.js",
     "test:invoice-correction": "node --experimental-default-type=module --test tests/invoiceCorrectionModel.test.js tests/invoiceCorrectionDocumentModel.test.js"
   }
