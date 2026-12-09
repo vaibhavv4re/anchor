@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { offlineStore } from '../businessos/platform/offline_store/offlineStore.js';
 import { sessionModel } from '../businessos/platform/session/sessionModel.js';
 import { sessionStateMachine, SessionMilestones } from '../businessos/platform/session/sessionStateMachine.js';
+import { tableStateMachine, PhysicalTableStates } from '../businessos/platform/table_state/tableStateMachine.js';
 import { billRevisionModel } from '../businessos/platform/billing/billRevisionModel.js';
 import { sessionProjectionService } from '../businessos/platform/session/sessionProjectionService.js';
 
@@ -153,4 +154,46 @@ test('cashier builder uses full-screen menu browser with explicit variants and f
   assert.match(source, /value="BEVERAGE"/);
   assert.match(source, /value="ALCOHOL"/);
   assert.match(source, /width:100vw;height:100vh/);
+});
+
+
+test('paid session closes into cleaning and becomes available after staff marks it clean', () => {
+  resetOperationalCollections();
+  const session = sessionModel.createSession({ tableNumber: 102, tenantId, assignedWaiterId: 'waiter-test' });
+  billRevisionModel.createRevision({
+    sessionId: session.id,
+    tenantId,
+    tableNumber: 102,
+    tableCode: session.tableCode,
+    items: [{ itemId: 'paid-item', name: 'Paid dish', category: 'FOOD', price: 100, quantity: 1 }],
+    subtotal: 100
+  });
+
+  const billGenerated = sessionStateMachine.transitionMilestone(session.id, SessionMilestones.BILL_GENERATED, 'CASHIER');
+  assert.equal(billGenerated.success, true);
+  const paymentReceived = sessionStateMachine.transitionMilestone(session.id, SessionMilestones.PAYMENT_RECEIVED, 'CASHIER');
+  assert.equal(paymentReceived.success, true);
+
+  const closed = sessionStateMachine.transitionMilestone(session.id, SessionMilestones.CLOSED, 'WAITER');
+  assert.equal(closed.success, true);
+  assert.equal(sessionModel.getSession(session.id, tenantId).status, SessionMilestones.CLOSED);
+  assert.equal(sessionModel.getActiveSessionForTable(102, tenantId), null);
+  assert.equal(tableStateMachine.getTableRuntimeState(102, tenantId).currentState, PhysicalTableStates.CLEANING);
+
+  const cleaned = tableStateMachine.transitionTableState(102, PhysicalTableStates.AVAILABLE, { actorId: 'WAITER' });
+  assert.equal(cleaned.success, true);
+  assert.equal(tableStateMachine.getTableRuntimeState(102, tenantId).currentState, PhysicalTableStates.AVAILABLE);
+});
+
+test('failed session closure does not permit the floor action to force a cleaning state', () => {
+  resetOperationalCollections();
+  const session = sessionModel.createSession({ tableNumber: 103, tenantId, assignedWaiterId: 'waiter-test' });
+  offlineStore.setCollection('order_drafts', {
+    [session.id]: { items: [{ itemId: 'draft-protected', name: 'Unsent dish', quantity: 1 }] }
+  });
+
+  const closeResult = sessionStateMachine.transitionMilestone(session.id, SessionMilestones.CLOSED, 'WAITER');
+  assert.equal(closeResult.success, false);
+  assert.equal(sessionModel.getSession(session.id, tenantId).status, 'GUESTS_SEATED');
+  assert.equal(tableStateMachine.getTableRuntimeState(103, tenantId).currentState, PhysicalTableStates.OCCUPIED);
 });
