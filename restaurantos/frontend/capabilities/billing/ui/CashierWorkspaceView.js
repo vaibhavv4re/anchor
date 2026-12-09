@@ -896,6 +896,14 @@ export class CashierWorkspaceView {
     allInvoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!allBySession.has(sid))allBySession.set(sid,[]);allBySession.get(sid).push(inv);});
     const fiscalStatusBySession=new Map();
     allBySession.forEach((docs,sid)=>fiscalStatusBySession.set(sid,this.getBillFiscalInvoiceStatus(revisionMap.get(sid),docs)));
+    const waiversBySession=new Map();
+    commercialWaiverModel.getAll(tenantId).forEach(waiver=>{
+      const sid=waiver.sessionId||waiver.session_id;
+      if(!sid)return;
+      if(!waiversBySession.has(sid))waiversBySession.set(sid,[]);
+      waiversBySession.get(sid).push(waiver);
+    });
+    const shownWaiverSessions=new Set();
     const invoiceClass=inv=>{
       const explicit=String(inv.billClass||'').toUpperCase();
       if(explicit==='FOOD'||explicit==='BAR')return explicit;
@@ -920,16 +928,23 @@ export class CashierWorkspaceView {
         (unclassifiedInvoices.length?metric('UNCLASSIFIED',unclassifiedInvoices.length,'Fiscal source needs review'):'')+
       '</div>'+
       '<div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1100px;">'+
-      '<thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="invoices" aria-label="Select all invoices"></th><th style="padding:11px;">Invoice Number</th><th>Type</th><th>FY</th><th>Table</th><th>Bill</th><th style="text-align:right;">Taxable Value</th><th style="text-align:right;">Grand Total</th><th>Cashier</th><th>Invoice Issued At</th><th>Actions</th></tr></thead><tbody>'+
+      '<thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="invoices" aria-label="Select all invoices"></th><th style="padding:11px;">Invoice Number</th><th>Type</th><th>FY</th><th>Table</th><th>Bill</th><th>Bill-level waiver</th><th style="text-align:right;">Taxable Value</th><th style="text-align:right;">Grand Total</th><th>Cashier</th><th>Invoice Issued At</th><th>Actions</th></tr></thead><tbody>'+
       (invoices.map(i=>{
         const cls=invoiceClass(i),key=String(i.id||i.invoiceNumber||i.invoice_number||'');
+        const sessionKey=i.sessionId||i.session_id;
+        const billWaivers=waiversBySession.get(sessionKey)||[];
+        const waiverAlreadyShown=shownWaiverSessions.has(sessionKey);
+        shownWaiverSessions.add(sessionKey);
+        const waiverCell=billWaivers.length
+          ? (waiverAlreadyShown?'<span style="color:var(--text-muted);font-size:.72rem;">Included above</span>':'<div style="font-weight:800;">'+money(billWaivers.reduce((sum,w)=>sum+Number(w.amount||0),0))+'</div><div style="max-width:190px;white-space:normal;color:var(--text-secondary);font-size:.72rem;">'+esc(billWaivers.map(w=>w.reason).filter(Boolean).join(' · '))+'</div>')
+          : '—';
         const correctionButtons=invoiceCorrectionDocumentModel.getForSession(i.sessionId||i.session_id,tenantId).length?'<button class="btn-secondary btn-print-invoice-correction" data-session-id="'+esc(i.sessionId||i.session_id)+'" style="padding:5px 7px;">Correction note</button>':'';
         return '<tr style="border-top:1px solid var(--border-subtle);transition:background .15s;"><td style="padding:10px;"><input type="checkbox" class="select-report-row" data-select-view="invoices" data-row-key="'+esc(key)+'" '+(this.selectedReportRows.invoices.has(key)?'checked':'')+'></td>'+
-          '<td style="padding:10px;font-weight:800;color:var(--accent-primary);">'+esc(i.invoiceNumber||i.invoice_number)+'</td><td>'+(cls==='BAR'?'Liquor':cls==='FOOD'?'Food':'Unclassified')+'</td><td>'+esc(i.financialYear||'—')+'</td><td>'+esc(this.getCashierTableLabel(i))+'</td><td>'+esc(i.billNumber||'—')+'</td>'+
+          '<td style="padding:10px;font-weight:800;color:var(--accent-primary);">'+esc(i.invoiceNumber||i.invoice_number)+'</td><td>'+(cls==='BAR'?'Liquor':cls==='FOOD'?'Food':'Unclassified')+'</td><td>'+esc(i.financialYear||'—')+'</td><td>'+esc(this.getCashierTableLabel(i))+'</td><td>'+esc(i.billNumber||'—')+'</td><td style="min-width:190px;">'+waiverCell+'</td>'+
           '<td style="text-align:right;">'+money(i.taxableAmount)+'</td><td style="text-align:right;font-weight:800;">'+money(i.grandTotal)+'</td><td>'+esc(i.cashierName||'—')+'</td>'+
           '<td>'+esc((i.issuedAt||i.issued_at||i.createdAt||i.created_at)?new Date(i.issuedAt||i.issued_at||i.createdAt||i.created_at).toLocaleString():'—')+'</td>'+
           '<td><button class="btn-secondary btn-view-customer-copy" data-session-id="'+esc(i.sessionId||i.session_id)+'" style="padding:5px 7px;">Bill</button> <button class="btn-secondary btn-reprint-invoice" data-session-id="'+esc(i.sessionId||i.session_id)+'" data-invoice-id="'+esc(i.id)+'" style="padding:5px 7px;">Invoice</button> <button class="btn-secondary btn-open-invoice-correction" data-session-id="'+esc(i.sessionId||i.session_id)+'" style="padding:5px 7px;color:var(--status-warning);">Correct</button> '+correctionButtons+'</td></tr>';
-      }).join('')||'<tr><td colspan="11" style="padding:22px;text-align:center;color:var(--text-muted);">No invoices for this period.</td></tr>')+
+      }).join('')||'<tr><td colspan="12" style="padding:22px;text-align:center;color:var(--text-muted);">No invoices for this period.</td></tr>')+
       '</tbody></table></div></div>';
   }
 
