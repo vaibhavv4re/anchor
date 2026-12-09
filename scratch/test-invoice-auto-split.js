@@ -148,6 +148,62 @@ check('one payment explicitly links FOOD and BAR invoice numbers',
     && payment.invoiceNumbers.includes(barRec.invoiceNumber)
     && payment.invoiceNumbers.length === 2);
 
+// =============== 2d. Explicit cloud recovery for a historical partial bill ===============
+const sessCloudRecovery = 'sess_cloud_recovery';
+const cloudRecoveryTax = taxConfigurationModel.computeBillTax({ items: mixedItems, discountRecords: [], isIntraState: true, tenantId: TENANT });
+seedRevision(sessCloudRecovery, 'rev_cloud_recovery_1', cloudRecoveryTax, mixedItems);
+const cloudFoodSection = cloudRecoveryTax.fiscalSections.find(s => s.section === 'FOOD');
+offlineStore.appendItem('invoices', {
+  id: 'inv_cloud_recovery_food', tenantId: TENANT, tenant_id: TENANT,
+  sessionId: sessCloudRecovery, session_id: sessCloudRecovery,
+  billNumber: 'B-rev_cloud_recovery_1', revisionId: 'rev_cloud_recovery_1',
+  billClass: 'FOOD', invoiceNumber: 'INV/26-27/9100', invoice_number: 'INV/26-27/9100',
+  settlementId: 'SETTLE-cloud-recovery', grandTotal: cloudFoodSection.sectionTotal,
+  status: 'ISSUED', items: cloudFoodSection.items
+});
+const gateway = window.__APP__.platform.dataGateway;
+const previousGetCollection = gateway.getCollection;
+const previousRpc = gateway.rpc;
+const previousEnv = window.__APP_ENV__;
+const recoveryRpcCalls = [];
+gateway.isOnline = true;
+gateway.getCollection = async () => [];
+gateway.rpc = async (name, args) => {
+  recoveryRpcCalls.push({ name, args });
+  if (name !== 'rpc_issue_split_invoices') return { success: false, error: 'UNEXPECTED_TEST_RPC' };
+  return {
+    success: true,
+    data: {
+      foodInvoice: {
+        id: 'server_cloud_food', invoiceNumber: args.p_food_payload.invoiceNumber,
+        invoiceSequence: args.p_food_payload.invoiceSequence,
+        financialYear: args.p_food_payload.financialYear, invoiceSeries: 'POS'
+      },
+      barInvoice: {
+        id: 'server_cloud_bar', invoiceNumber: args.p_bar_payload.invoiceNumber,
+        invoiceSequence: args.p_bar_payload.invoiceSequence,
+        financialYear: args.p_bar_payload.financialYear, invoiceSeries: 'BAR'
+      }
+    }
+  };
+};
+window.__APP_ENV__ = { WRITES_MODE: 'server' };
+const cloudRecovery = await invoiceModel.recoverMissingSplitInvoiceFromCloud({
+  sessionId: sessCloudRecovery, tenantId: TENANT, cashierId: 'emp-cash', cashierName: 'Cashier'
+});
+const cloudRecoveredRows = invoiceModel.getAllInvoicesForSession(sessCloudRecovery);
+check('historical recovery calls the atomic split-invoice RPC once',
+  recoveryRpcCalls.length === 1 && recoveryRpcCalls[0].name === 'rpc_issue_split_invoices');
+check('historical recovery produces both fiscal documents with server IDs',
+  cloudRecovery.success && cloudRecoveredRows.some(i => i.id === 'server_cloud_food')
+    && cloudRecoveredRows.some(i => i.id === 'server_cloud_bar'));
+check('historical recovery reconciles to the original finalized revision total',
+  approx(cloudRecoveredRows.reduce((sum, i) => sum + Number(i.grandTotal || 0), 0), cloudRecoveryTax.grandTotal));
+delete window.__APP_ENV__;
+if (previousEnv !== undefined) window.__APP_ENV__ = previousEnv;
+if (previousGetCollection === undefined) delete gateway.getCollection; else gateway.getCollection = previousGetCollection;
+if (previousRpc === undefined) delete gateway.rpc; else gateway.rpc = previousRpc;
+
 // =============== 3. Food-only bill = single consolidated invoice ===============
 const sessFood = 'sess_auto_food';
 const foodTax = taxConfigurationModel.computeBillTax({ items: mixedItems.slice(0, 2), discountRecords: [], isIntraState: true, tenantId: TENANT });
