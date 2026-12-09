@@ -266,7 +266,14 @@ class InvoiceModel {
 
     const primaryTenant = tenantModel.getPrimaryTenant() || {};
     const barCfg = taxConfigurationModel.getBarBillingConfig(targetTenantId);
-    const settlementId = rev.correlationId || ('SETTLE-' + Math.floor(10000 + Math.random() * 90000));
+    if ((existingFood && existingFood.revisionId && existingFood.revisionId !== rev.id)
+      || (existingBar && existingBar.revisionId && existingBar.revisionId !== rev.id)) {
+      throw new Error('SPLIT_INVOICE_REVISION_MISMATCH: refusing to combine fiscal documents from different bill revisions');
+    }
+    const settlementId = (existingFood && (existingFood.settlementId || existingFood.correlationId))
+      || (existingBar && (existingBar.settlementId || existingBar.correlationId))
+      || rev.correlationId
+      || ('SETTLE-' + Math.floor(10000 + Math.random() * 90000));
     const serviceChargeAmount = Number(rev.serviceChargeAmount || 0)
       || (Array.isArray(rev.charges) ? rev.charges : [])
         .filter(charge => String(charge.type || '').toUpperCase() === 'SERVICE_CHARGE')
@@ -339,11 +346,11 @@ class InvoiceModel {
 
     // Persist only the missing fiscal document. A retry after a partial issue
     // must never create a second FOOD or BAR invoice.
-    const localInvoices = this.getAllInvoices(targetTenantId);
+    const allLocalInvoices = offlineStore.getCollection('invoices') || [];
     const additions = [];
     if (!existingFood) additions.push(foodInvoice);
     if (!existingBar) additions.push(barInvoice);
-    if (additions.length) offlineStore.setCollection('invoices', localInvoices.concat(additions));
+    if (additions.length) offlineStore.setCollection('invoices', allLocalInvoices.concat(additions));
 
     // Mark the source revision only after the complete local pair is present.
     billRevisionModel.markRevisionIssued(sessionId, foodInvoice.invoiceNumber, targetTenantId);
@@ -408,9 +415,9 @@ class InvoiceModel {
     let cid = correlationId || null;
     const opId = operationId || cid || ('CID-' + Math.floor(10000 + Math.random() * 90000));
     const dg = this._getDataGateway();
-    if (dg && typeof dg.isOperationProcessed === 'function' && dg.isOperationProcessed(opId)) {
-      if (existingInvoice) return existingInvoice;
-    }
+    // Do not short-circuit on a previously processed operation when a mixed
+    // bill has only one fiscal invoice locally: that is exactly the partial
+    // failure case this recovery path must complete.
     if (dg && typeof dg.markOperationProcessed === 'function') {
       dg.markOperationProcessed(opId);
     }
