@@ -5,9 +5,10 @@ import { readFile } from "node:fs/promises";
 import { loadConfig } from "./config.mjs";
 import { createDatabase } from "./database.mjs";
 import { createLocalApi } from "./localApi.mjs";
+import { createRealtimeHub } from "./realtime.mjs";
 
-export function createHttpServer({ database, startedAt = Date.now() }) {
-  const api = createLocalApi(database);
+export function createHttpServer({ database, realtime = createRealtimeHub(), startedAt = Date.now() }) {
+  const api = createLocalApi(database, { realtime });
   return http.createServer(async (request, response) => {
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("X-Frame-Options", "DENY");
