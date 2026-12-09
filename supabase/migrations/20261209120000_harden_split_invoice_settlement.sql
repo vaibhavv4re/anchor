@@ -266,6 +266,25 @@ begin
     and upper(coalesce(i.data ->> 'billClass', '')) = 'BAR'
   order by i.created_at nulls last limit 1;
 
+  if v_food.id is not null and (
+    (nullif(v_food.data ->> 'revisionId', '') is not null
+      and v_food.data ->> 'revisionId' is distinct from p_food_payload ->> 'revisionId')
+    or (nullif(v_food.bill_number, '') is not null
+      and nullif(p_food_payload ->> 'billNumber', '') is not null
+      and v_food.bill_number is distinct from p_food_payload ->> 'billNumber')
+  ) then
+    raise exception 'SPLIT_FOOD_REVISION_MISMATCH';
+  end if;
+  if v_bar.id is not null and (
+    (nullif(v_bar.data ->> 'revisionId', '') is not null
+      and v_bar.data ->> 'revisionId' is distinct from p_bar_payload ->> 'revisionId')
+    or (nullif(v_bar.bill_number, '') is not null
+      and nullif(p_bar_payload ->> 'billNumber', '') is not null
+      and v_bar.bill_number is distinct from p_bar_payload ->> 'billNumber')
+  ) then
+    raise exception 'SPLIT_BAR_REVISION_MISMATCH';
+  end if;
+
   if v_food.id is null then
     v_alloc := private.next_invoice_number(v_tenant, p_financial_year, 'POS');
     v_seq := (v_alloc ->> 'invoiceSequence')::bigint;
