@@ -158,7 +158,7 @@ export class CashierWorkspaceView {
       revisions.forEach(rev=>{const sid=rev.sessionId||rev.session_id;if(!sid)return;const old=revisionMap.get(sid);if(!old||Number(rev.revisionNumber||rev.revision_number||0)>=Number(old.revisionNumber||old.revision_number||0))revisionMap.set(sid,rev);});
       const classFor=inv=>{const explicit=String(inv.billClass||'').toUpperCase();if(explicit==='FOOD'||explicit==='BAR')return explicit;const status=this.getBillFiscalInvoiceStatus(revisionMap.get(inv.sessionId||inv.session_id),groups.get(inv.sessionId||inv.session_id)||[inv]);return status.expectedClasses.length===1?status.expectedClasses[0]:null;};
       return { fields:['Invoice Number','Type','Financial Year','Bill Number','Table','Taxable Value','Grand Total','Cashier','Invoice Issued At'], keys:records.map(i=>String(i.id||i.invoiceNumber||i.invoice_number||'')),
-        rows:records.map(i=>[i.invoiceNumber||i.invoice_number||'',classFor(i)==='BAR'?'Liquor':classFor(i)==='FOOD'?'Food':'Unclassified',i.financialYear||'',i.billNumber||'',this.getCashierTableLabel(i),Number(i.taxableAmount||0),Number(i.grandTotal||0),i.cashierName||'',i.issuedAt||i.createdAt||i.created_at||'']),
+        rows:records.map(i=>[i.invoiceNumber||i.invoice_number||'',classFor(i)==='BAR'?'Liquor':classFor(i)==='FOOD'?'Food':'Unclassified',i.financialYear||'',i.billNumber||'',this.getCashierTableLabel(i),Number(i.taxableAmount||0),Number(i.grandTotal||0),i.cashierName||'',i.issuedAt||i.issued_at||i.createdAt||i.created_at||'']),
         filename:'invoice-register' };
     }
     if (view === 'payments') {
@@ -920,7 +920,7 @@ export class CashierWorkspaceView {
         (unclassifiedInvoices.length?metric('UNCLASSIFIED',unclassifiedInvoices.length,'Fiscal source needs review'):'')+
       '</div>'+
       '<div class="card" style="padding:0;overflow:auto;border:1px solid var(--border-subtle);"><table style="width:100%;border-collapse:collapse;font-size:.82rem;min-width:1100px;">'+
-      '<thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="invoices" aria-label="Select all invoices"></th><th style="padding:11px;">Invoice Number</th><th>Type</th><th>FY</th><th>Table</th><th>Bill</th><th style="text-align:right;">Taxable Value</th><th style="text-align:right;">Grand Total</th><th>Cashier</th><th>Issued</th><th>Actions</th></tr></thead><tbody>'+
+      '<thead><tr style="background:var(--bg-surface-2);text-align:left;color:var(--text-secondary);"><th style="padding:11px;"><input type="checkbox" class="select-all-rows" data-select-view="invoices" aria-label="Select all invoices"></th><th style="padding:11px;">Invoice Number</th><th>Type</th><th>FY</th><th>Table</th><th>Bill</th><th style="text-align:right;">Taxable Value</th><th style="text-align:right;">Grand Total</th><th>Cashier</th><th>Invoice Issued At</th><th>Actions</th></tr></thead><tbody>'+
       (invoices.map(i=>{
         const cls=invoiceClass(i),key=String(i.id||i.invoiceNumber||i.invoice_number||'');
         const correctionButtons=invoiceCorrectionDocumentModel.getForSession(i.sessionId||i.session_id,tenantId).length?'<button class="btn-secondary btn-print-invoice-correction" data-session-id="'+esc(i.sessionId||i.session_id)+'" style="padding:5px 7px;">Correction note</button>':'';
