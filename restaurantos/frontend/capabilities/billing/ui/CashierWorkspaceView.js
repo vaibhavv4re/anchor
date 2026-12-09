@@ -161,32 +161,38 @@ export class CashierWorkspaceView {
         rows:records.map(p=>[p.paymentId||p.id||'',p.receivedAt||p.createdAt||'',p.billNumber||'',p.invoiceNumber||p.invoice_number||'',this.getCashierTableLabel(p),p.paymentMethod||p.payment_method||'',p.referenceNo||p.reference_no||'',Number(p.amount||0),p.receivedByName||'']),
         filename:'payments-ledger' };
     }
-    const invoices = dateFiltered(invoiceModel.getAllInvoices(tenantId),'issuedAt');
+    const allInvoices = invoiceModel.getAllInvoices(tenantId);
+    const invoices = dateFiltered(allInvoices,'issuedAt');
     const allPayments = paymentModel.getAllPayments(tenantId);
     const sessions = sessionModel.getAllSessions(tenantId);
     const sessionMap = new Map(sessions.map(s=>[s.id||s.sessionId,s]));
+    const revisions = (offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
+    const allBySession = new Map();
+    allInvoices.forEach(i=>{const sid=i.sessionId||i.session_id;if(!sid)return;if(!allBySession.has(sid))allBySession.set(sid,[]);allBySession.get(sid).push(i);});
     const groups = new Map();
     invoices.forEach(i=>{
       const sid=i.sessionId||i.session_id;
       if(!sid)return;
-      if(!groups.has(sid))groups.set(sid,{sid,invoices:[],session:sessionMap.get(sid)||{}});
-      groups.get(sid).invoices.push(i);
+      if(!groups.has(sid))groups.set(sid,{sid,invoices:allBySession.get(sid)||[],session:sessionMap.get(sid)||{}});
     });
     const rows = Array.from(groups.values()).map(g=>{
       const invs=g.invoices, ps=allPayments.filter(p=>(p.sessionId||p.session_id)===g.sid);
-      const latest=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.sessionId||r.session_id)===g.sid).slice(-1)[0]||{};
+      const revRows=revisions.filter(r=>(r.sessionId||r.session_id)===g.sid).sort((a,b)=>Number(a.revisionNumber||a.revision_number||0)-Number(b.revisionNumber||b.revision_number||0));
+      const latest=revRows[revRows.length-1]||{};
+      const fiscal=this.getBillFiscalInvoiceStatus(latest,invs);
       const comp=String(latest.settlementType||latest.settlement_type||'').toUpperCase()==='COMPLIMENTARY';
-      const billValue=Number(invs[0]?.combinedGrandTotal)||invs.reduce((n,i)=>n+Number(i.grandTotal||0),0);
+      const revisionValue=Number(latest.grandTotal);
+      const combinedValue=Number(invs.find(i=>Number.isFinite(Number(i.combinedGrandTotal)))?.combinedGrandTotal);
+      const billValue=Number.isFinite(revisionValue)&&revisionValue>0?revisionValue:(Number.isFinite(combinedValue)&&combinedValue>0?combinedValue:invs.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0));
       const selected=ps.filter(p=>method==='ALL'||String(p.paymentMethod||p.payment_method||'').toUpperCase()===method);
       const collected=ps.reduce((n,p)=>n+Number(p.amount||0),0);
       const guest=Number(g.session.guestCount??g.session.guest_count)||0;
       const billNo=invs[0]?.billNumber||latest.billNumber||'';
-      return {g,invs,ps,latest,comp,billValue,collected,guest,billNo,selected};
+      return {g,invs,ps,latest,comp,billValue,collected,guest,billNo,selected,fiscal};
     }).filter(r=>(method==='ALL'||r.selected.length>0)&&matchText([r.billNo,r.sid,r.g.session.tableNumber,r.invs.map(i=>i.invoiceNumber).join(' '),r.invs[0]?.cashierName]));
-    return { fields:['Bill Number','Date & Time','Table','Pax','Food Invoice','Liquor Invoice','Bill Value','Discount','Settlement Status','Payment Methods','Collected','Outstanding','Avg Spend / Pax','Cashier'], keys:rows.map(r=>String(r.g.sid)),
+    return { fields:['Bill Number','Date & Time','Table','Pax','Food Invoice','Liquor Invoice','Invoice Integrity','Bill Value','Discount','Settlement Status','Payment Methods','Collected','Outstanding','Avg Spend / Pax','Cashier'], keys:rows.map(r=>String(r.g.sid)),
       rows:rows.map(r=>[r.billNo,r.invs[0]?.issuedAt||'',this.getCashierTableLabel(r.g.session,r.invs[0]),r.guest||'Not recorded',
-        r.invs.find(i=>i.billClass==='FOOD')?.invoiceNumber||r.invs.find(i=>i.billClass!=='BAR')?.invoiceNumber||'',
-        r.invs.find(i=>i.billClass==='BAR')?.invoiceNumber||'',r.billValue,
+        r.fiscal.foodInvoice?.invoiceNumber||'',r.fiscal.barInvoice?.invoiceNumber||'',r.fiscal.label,r.billValue,
         r.invs.reduce((n,i)=>n+Number(i.discountsTotal||0),0),
         r.comp?'COMPLIMENTARY':r.collected>=r.billValue-.01?'PAID':r.collected>0?'PARTIAL':'UNPAID',
         Array.from(new Set(r.ps.map(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()))).join(' + ')||'—',
@@ -1262,7 +1268,7 @@ export class CashierWorkspaceView {
           metric('FOOD + BAR BILLS',summary.mixed.count,summary.mixed.value)+
           metric('BAR-ONLY BILLS',summary.bar.count,summary.bar.value)+
           metric('NEEDS REVIEW',summary.review.count,summary.review.value)+
-          metric('TOTAL BILLED', '', summary.total.value)+
+          metric('TOTAL BILLED', summary.total.count + ' bills', summary.total.value)+
         '</div></div>'+
       '<div style="font-size:.72rem;color:var(--text-muted);">Bill summary uses invoice issue date and finalized fiscal sections. Collection totals and rows below use payment received date; payment method and search filters do not change the bill summary.</div>'+
       '<div style="display:flex;gap:10px;flex-wrap:wrap;">'+totals.map(([m,v])=>'<div class="card" style="padding:12px 16px;min-width:145px;background:var(--bg-surface-2);"><div style="font-size:.7rem;color:var(--text-muted);font-weight:800;">'+m+' COLLECTIONS</div><div style="font-size:1.2rem;font-weight:800;margin-top:4px;">'+money(v)+'</div></div>').join('')+'</div>'+
