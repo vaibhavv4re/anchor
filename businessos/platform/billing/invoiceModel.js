@@ -415,9 +415,10 @@ class InvoiceModel {
     const foodInvoice = invoices.find(i => i.billClass === 'FOOD') || null;
     const barInvoice = invoices.find(i => i.billClass === 'BAR') || null;
     const anchor = foodInvoice || barInvoice || invoices[0] || {};
+    const summedTotal = invoices.reduce((sum, invoice) => sum + (Number(invoice.grandTotal ?? invoice.grand_total) || 0), 0);
     return {
       settlementId: anchor.settlementId || anchor.correlationId || null,
-      combinedGrandTotal: anchor.combinedGrandTotal || anchor.grandTotal || 0,
+      combinedGrandTotal: Number(anchor.combinedGrandTotal) || summedTotal || Number(anchor.grandTotal) || 0,
       foodInvoice, barInvoice, invoices
     };
   }
