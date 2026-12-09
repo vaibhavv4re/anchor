@@ -232,14 +232,21 @@ export class FloorViewerView {
         } else if (actionType === 'CLOSE_SESSION') {
           const activeProj = sessionProjectionService.getActiveProjectionForTable(projection.tableNumber);
           const sid = activeProj ? activeProj.sessionId : (projection.currentSessionId || null);
-          if (sid) {
-            sessionStateMachine.transitionMilestone(sid, SessionMilestones.CLOSED);
+          if (!sid) {
+            alert(`Unable to close Table ${projection.tableNumber}: no active session was found.`);
+            return;
           }
-          tableStateMachine.transitionTableState(projection.tableNumber, PhysicalTableStates.CLEANING);
-          platformEventBus.publish('table:state:changed', {
-            tableNumber: projection.tableNumber,
-            newState: PhysicalTableStates.CLEANING
-          });
+          const closeResult = sessionStateMachine.transitionMilestone(sid, SessionMilestones.CLOSED, 'WAITER');
+          if (!closeResult?.success) {
+            // Never move the physical table to CLEANING when session closure
+            // was rejected; doing so would leave an active session hidden behind
+            // a manual physical-state override.
+            alert(`Table ${projection.tableNumber} was not closed: ${closeResult?.error || 'Unknown session closure error'}`);
+            this.updateGridContent();
+            return;
+          }
+          // The session state machine owns the CLEANING transition and publishes
+          // the shared table lifecycle events. Do not issue a duplicate transition.
           alert(`✨ Session closed for Table ${projection.tableNumber}! Table moved to CLEANING.`);
           this.updateGridContent();
         } else if (actionType === 'MARK_CLEAN' || actionType === 'RESTORE_SERVICE') {
