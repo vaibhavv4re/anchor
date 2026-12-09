@@ -16,7 +16,7 @@ import { platformEventBus, PlatformEventTypes } from '../events/platformEvents.j
 import { runtimeConfig } from '../cloud/runtimeConfig.js';
 import { getSupabaseClient, destroySupabaseClient } from './supabaseClientFactory.js';
 
-const REALTIME_TABLES = ['orders', 'table_sessions', 'bill_revisions', 'invoices', 'payments', 'stock_balances', 'cancellation_requests', 'prepared_item_holds', 'shift_registers', 'production_batches', 'attendance', 'system_config', 'roles'];
+const REALTIME_TABLES = ['orders', 'table_sessions', 'bill_revisions', 'invoices', 'payments', 'commercial_waivers', 'stock_balances', 'cancellation_requests', 'prepared_item_holds', 'shift_registers', 'production_batches', 'attendance', 'system_config', 'roles'];
 const CHANNEL_JOIN_TIMEOUT_MS = 5000;
 const POLL_INTERVAL_MS = 10000; // 10s fallback; realtime primary is <1s
 
@@ -65,7 +65,7 @@ export class SupabaseRealtime {
           await dg.hydrateCollections([
             'inventory', 'suppliers', 'purchase_orders', 'goods_receipt_notes',
             'inventory_categories', 'inventory_uoms', 'orders', 'table_sessions',
-            'bill_revisions', 'invoices', 'payments',
+            'bill_revisions', 'invoices', 'payments', 'commercial_waivers',
             'cancellation_requests', 'prepared_item_holds', 'disposition_policies',
             'shift_registers', 'production_batches', 'attendance'
           ], 'tenant_h0qc7wf');
@@ -756,6 +756,46 @@ export class SupabaseRealtime {
     }
   }
 
+  /**
+   * Keep the append-only commercial waiver ledger in the local projection so
+   * cashier reports refresh across devices without changing the offline write path.
+   */
+  _syncCloudCommercialWaivers(cloudWaivers, tenantId) {
+    const local = offlineStore.getCollection('commercial_waivers') || [];
+    const map = new Map(local.map(row => [row.id || row.waiverId || row.waiver_id, row]));
+    let changed = false;
+    (Array.isArray(cloudWaivers) ? cloudWaivers : []).forEach(raw => {
+      if (!raw) return;
+      const row = raw.data ? { ...raw.data, ...raw } : { ...raw };
+      row.id = row.id || row.waiverId || row.waiver_id;
+      row.waiverId = row.waiverId || row.waiver_id || row.id;
+      row.tenantId = row.tenantId || row.tenant_id || tenantId;
+      row.tenant_id = row.tenant_id || row.tenantId;
+      row.sessionId = row.sessionId || row.session_id;
+      row.billNumber = row.billNumber || row.bill_number;
+      row.invoiceNumbers = row.invoiceNumbers || row.invoice_numbers || [];
+      row.cashierId = row.cashierId || row.cashier_id;
+      row.cashierName = row.cashierName || row.cashier_name;
+      row.status = row.status || row.waiver_status || 'RECORDED';
+      row.createdAt = row.createdAt || row.created_at;
+      const key = row.id;
+      if (!key) return;
+      const previous = map.get(key);
+      if (!previous || JSON.stringify(previous) !== JSON.stringify(row)) {
+        map.set(key, { ...(previous || {}), ...row });
+        changed = true;
+      }
+    });
+    if (changed) {
+      const rows = Array.from(map.values());
+      offlineStore.setCollection('commercial_waivers', rows);
+      if (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway?.localAdapter?.setCollection) {
+        window.__APP__.platform.dataGateway.localAdapter.setCollection('commercial_waivers', rows);
+      }
+      this.eventBus.publish('commercial_waiver:updated', { tenantId, source: 'realtime_sync' });
+    }
+  }
+
   handleIncomingPayload(table, eventType, newRecord, oldRecord = null, isFromBroadcast = false) {
     const normalized = this.normalizeEvent(table, eventType, newRecord, oldRecord);
     this.dispatchEvent(normalized);
@@ -771,6 +811,8 @@ export class SupabaseRealtime {
       this._syncCloudInvoices([newRecord], tId);
     } else if (table === 'payments' && newRecord) {
       this._syncCloudPayments([newRecord], tId);
+    } else if (table === 'commercial_waivers' && newRecord) {
+      this._syncCloudCommercialWaivers([newRecord], tId);
     } else if (table === 'stock_balances' && newRecord) {
       this._syncCloudStockBalances([newRecord], tId);
     } else if (table === 'cancellation_requests' && newRecord) {
