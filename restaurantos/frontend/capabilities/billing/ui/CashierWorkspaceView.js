@@ -1275,24 +1275,28 @@ export class CashierWorkspaceView {
 
   renderCashierReports() {
     const tenant=tenantModel.getPrimaryTenant()||{},tenantId=tenant.tenantId||'tenant_h0qc7wf';
-    const invoices=this.filterViewRecords(invoiceModel.getAllInvoices(tenantId),'reports','issuedAt');
+    const allInvoices=invoiceModel.getAllInvoices(tenantId);
+    const invoices=this.filterViewRecords(allInvoices,'reports','issuedAt');
     const allPayments=paymentModel.getAllPayments(tenantId);
     const payments=this.filterViewRecords(allPayments,'reports','receivedAt');
     const sessions=sessionModel.getAllSessions(tenantId)||[];
     const sessionMap=new Map(sessions.map(s=>[s.id||s.sessionId,s]));
     const revisions=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
+    const allBySession=new Map();
+    allInvoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!allBySession.has(sid))allBySession.set(sid,[]);allBySession.get(sid).push(inv);});
     const groups=new Map();
-    invoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!groups.has(sid))groups.set(sid,{sid,invoices:[],session:sessionMap.get(sid)||{}});groups.get(sid).invoices.push(inv);});
+    invoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!groups.has(sid))groups.set(sid,{sid,invoices:allBySession.get(sid)||[],session:sessionMap.get(sid)||{}});});
     const q=String(this.viewSearchQueries.reports||'').toLowerCase(),method=this.paymentMethodFilters.reports||'ALL';
     const money=n=>'₹'+Number(n||0).toFixed(2),esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     let rows=Array.from(groups.values()).map(g=>{
-      const revs=revisions.filter(r=>(r.sessionId||r.session_id)===g.sid),latest=revs[revs.length-1]||{};
+      const revs=revisions.filter(r=>(r.sessionId||r.session_id)===g.sid).sort((a,b)=>Number(a.revisionNumber||a.revision_number||0)-Number(b.revisionNumber||b.revision_number||0)),latest=revs[revs.length-1]||{};
+      const invs=g.invoices;
       const comp=String(latest.settlementType||latest.settlement_type||'').toUpperCase()==='COMPLIMENTARY';
       const fiscalStatus=this.getBillFiscalInvoiceStatus(latest,invs);
       const allSessionPayments=allPayments.filter(p=>(p.sessionId||p.session_id)===g.sid);
       const periodPayments=payments.filter(p=>(p.sessionId||p.session_id)===g.sid);
       const selectedPayments=periodPayments.filter(p=>method==='ALL'||String(p.paymentMethod||p.payment_method||'').toUpperCase()===method);
-      const invs=g.invoices, revisionValue=Number(latest.grandTotal), combinedValue=Number(invs.find(i=>Number.isFinite(Number(i.combinedGrandTotal)))?.combinedGrandTotal), billValue=Number.isFinite(revisionValue)&&revisionValue>0?revisionValue:(Number.isFinite(combinedValue)&&combinedValue>0?combinedValue:invs.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0));
+      const revisionValue=Number(latest.grandTotal), combinedValue=Number(invs.find(i=>Number.isFinite(Number(i.combinedGrandTotal)))?.combinedGrandTotal), billValue=Number.isFinite(revisionValue)&&revisionValue>0?revisionValue:(Number.isFinite(combinedValue)&&combinedValue>0?combinedValue:invs.reduce((n,i)=>n+Number(i.grandTotal||i.grand_total||0),0));
       const collected=periodPayments.reduce((n,p)=>n+Number(p.amount||0),0);
       const allCollected=allSessionPayments.reduce((n,p)=>n+Number(p.amount||0),0);
       const outstanding=comp?0:Math.max(0,billValue-allCollected);
