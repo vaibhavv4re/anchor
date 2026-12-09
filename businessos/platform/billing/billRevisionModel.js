@@ -468,11 +468,19 @@ class BillRevisionModel {
       (p.sessionId === sessionId || p.session_id === sessionId) &&
       (p.status === 'SETTLED' || p.paymentStatus === 'SETTLED')
     );
-    const totalSettled = sessionPayments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
-    const payableAmount = parseFloat(latest.grandTotal || latest.grand_total || 0);
-
+    const totalSettled = Math.round(sessionPayments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0) * 100) / 100;
+    const allWaivers = offlineStore.getCollection('commercial_waivers') || [];
+    const sessionWaivers = allWaivers.filter(w =>
+      (w.sessionId === sessionId || w.session_id === sessionId)
+      && (w.tenantId || w.tenant_id) === targetTenantId
+      && String(w.status || 'RECORDED').toUpperCase() === 'RECORDED'
+    );
+    const totalWaived = Math.round(sessionWaivers.reduce((sum, w) => sum + (parseFloat(w.amount) || 0), 0) * 100) / 100;
+    const payableAmount = Math.round(parseFloat(latest.grandTotal || latest.grand_total || 0) * 100) / 100;
     const isFullyPaid = (totalSettled + 0.01) >= payableAmount;
-    const paymentStatus = isFullyPaid ? 'PAID' : (totalSettled > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
+    const isSettledWithWaiver = !isFullyPaid && (totalSettled + totalWaived + 0.01) >= payableAmount && totalWaived > 0;
+    const isFinanciallySettled = isFullyPaid || isSettledWithWaiver;
+    const paymentStatus = isFullyPaid ? 'PAID' : (isSettledWithWaiver ? 'SETTLED_WITH_WAIVER' : (totalSettled > 0 ? 'PARTIALLY_PAID' : 'UNPAID'));
 
     const all = offlineStore.getCollection('bill_revisions') || [];
     const idx = all.findIndex(r => r.id === latest.id || r.revisionId === latest.id);
@@ -481,9 +489,13 @@ class BillRevisionModel {
       all[idx].payment_status = paymentStatus;
       all[idx].settledAmount = totalSettled;
       all[idx].settled_amount = totalSettled;
-      if (isFullyPaid) {
-        all[idx].status = 'PAID';
-      }
+      all[idx].amountCollected = totalSettled;
+      all[idx].amount_collected = totalSettled;
+      all[idx].waivedAmount = totalWaived;
+      all[idx].waived_amount = totalWaived;
+      all[idx].outstandingAmount = Math.max(0, Math.round((payableAmount - totalSettled - totalWaived) * 100) / 100);
+      all[idx].settlementType = isSettledWithWaiver ? 'PARTIAL_PAYMENT_PLUS_WAIVER' : (isFullyPaid ? 'PAYMENT' : 'UNSETTLED');
+      all[idx].status = isFinanciallySettled ? 'PAID' : (totalSettled > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
       all[idx].updatedAt = new Date().toISOString();
       offlineStore.setCollection('bill_revisions', all);
 
@@ -494,13 +506,17 @@ class BillRevisionModel {
       }
 
       // If fully paid, transition session in lockstep
-      if (isFullyPaid) {
+      if (isFinanciallySettled) {
         const sessions = offlineStore.getCollection('table_sessions', targetTenantId) || offlineStore.getCollection('table_sessions') || [];
         const sIdx = sessions.findIndex(s => s.id === sessionId || s.sessionId === sessionId);
         if (sIdx >= 0) {
           sessions[sIdx].billStatus = 'PAID';
           sessions[sIdx].bill_status = 'PAID';
           sessions[sIdx].status = 'PAYMENT_RECEIVED';
+          sessions[sIdx].paymentStatus = isSettledWithWaiver ? 'SETTLED_WITH_WAIVER' : 'SETTLED';
+          sessions[sIdx].settlementType = all[idx].settlementType;
+          sessions[sIdx].amountCollected = totalSettled;
+          sessions[sIdx].waivedAmount = totalWaived;
           sessions[sIdx].updatedAt = new Date().toISOString();
           offlineStore.setCollection('table_sessions', sessions);
           if (dg) {
