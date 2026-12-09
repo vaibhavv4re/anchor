@@ -27,3 +27,25 @@ test("readiness endpoint reports PostgreSQL health", async (t) => {
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { status: "ready", checks: { postgres: true }, mode: "local-only" });
 });
+
+test("full Anchor app entry /app and dynamic LAN runtime-env.js are served without Supabase secrets", async (t) => {
+  const database = { ping: async () => true };
+  const server = createHttpServer({ database });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const address = server.address();
+
+  const appRes = await fetch(`http://127.0.0.1:${address.port}/app`);
+  assert.equal(appRes.status, 200);
+  const html = await appRes.text();
+  assert.match(html, /Anchor RestaurantOS/);
+
+  const envRes = await fetch(`http://127.0.0.1:${address.port}/restaurantos/frontend/config/runtime-env.js`);
+  assert.equal(envRes.status, 200);
+  const envJs = await envRes.text();
+  assert.match(envJs, /"LAN_MODE":"true"/);
+  assert.doesNotMatch(envJs, /supabase/i);
+
+  const traversalRes = await fetch(`http://127.0.0.1:${address.port}/restaurantos/../../package.json`);
+  assert.equal(traversalRes.status, 404);
+});

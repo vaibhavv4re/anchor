@@ -56,6 +56,14 @@ export class AuthEngine {
   }
 
   async authenticate(pin, deviceId = getDeviceId()) {
+    if (runtimeConfig.isLanModeEnabled()) {
+      const lanRes = await this._authenticateViaLan(pin, deviceId);
+      if (!lanRes || lanRes.infraUnavailable) {
+        return { success: false, error: 'Local LAN server unavailable. Check server connection and try again.' };
+      }
+      return lanRes;
+    }
+
     // Production posture (AUTH_MODE=server): the pin-login Edge Function is the
     // ONLY authority. If it is unreachable we FAIL CLOSED rather than mint a
     // session locally - an offline attacker can never forge an admin/CA role.
@@ -192,6 +200,63 @@ export class AuthEngine {
       session,
       workspace
     };
+  }
+
+  async _authenticateViaLan(pin, deviceId) {
+    const sPin = String(pin || '').trim();
+    try {
+      const resp = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: sPin, deviceId })
+      });
+      if (!resp.ok) {
+        if (resp.status === 404 || resp.status === 405 || resp.status >= 500) {
+          return { success: false, infraUnavailable: true, error: 'Local LAN auth service unavailable' };
+        }
+        return { success: false, error: resp.status === 429 ? 'Too many attempts, please wait' : 'Invalid PIN or credentials' };
+      }
+      const data = await resp.json();
+      const staff = data.staff || {};
+      if (!data.token || !staff.id || !staff.roleId || !staff.workspace) {
+        return { success: false, error: 'Invalid LAN authentication response' };
+      }
+      const expiresAt = new Date(Date.now() + ((Number(data.expiresInSeconds) || 43200) * 1000)).toISOString();
+      runtimeConfig.setAccessToken(data.token);
+      this._persistAccessToken(data.token, expiresAt);
+
+      const tenantId = staff.tenantId || 'tenant_h0qc7wf';
+      let role = null;
+      if (this.rbacEngine && typeof this.rbacEngine.getRoleById === 'function') role = this.rbacEngine.getRoleById(staff.roleId);
+      const resolvedRoleName = role ? (role.name || role.roleName) : this._defaultRoleName(staff.roleId);
+
+      const session = {
+        sessionId: 'sess-' + Math.random().toString(36).substring(2, 9),
+        identityId: staff.id,
+        employeeId: staff.id,
+        employeeName: staff.name || 'Staff',
+        tenantId,
+        roleId: staff.roleId,
+        roleName: resolvedRoleName,
+        workspace: staff.workspace,
+        deviceId,
+        authenticatedAt: new Date().toISOString(),
+        tokenExpiresAt: expiresAt,
+        status: 'ACTIVE'
+      };
+
+      this.activeSession = session;
+      this._persistSession(session);
+      this._mirrorRosSession(session);
+      this._startActivityKeepAlive();
+      this._resetLockTimeout();
+      this._publishAuthenticated(session);
+
+      return { success: true, session, workspace: staff.workspace };
+    } catch (e) {
+      console.error('[AuthEngine] LAN auth request failed:', e);
+      return { success: false, infraUnavailable: true, error: 'Local LAN server unreachable' };
+    }
   }
 
   async _authenticateViaServer(pin, deviceId) {

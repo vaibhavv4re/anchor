@@ -7,6 +7,18 @@ import { createDatabase } from "./database.mjs";
 import { createLocalApi } from "./localApi.mjs";
 import { createRealtimeHub } from "./realtime.mjs";
 
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const ALLOWED_STATIC_EXTS = new Map([
+  [".html", "text/html; charset=utf-8"],
+  [".js", "text/javascript; charset=utf-8"],
+  [".mjs", "text/javascript; charset=utf-8"],
+  [".css", "text/css; charset=utf-8"],
+  [".json", "application/json; charset=utf-8"],
+  [".webmanifest", "application/manifest+json; charset=utf-8"],
+  [".svg", "image/svg+xml"],
+  [".png", "image/png"]
+]);
+
 export function createHttpServer({ database, realtime = createRealtimeHub(), startedAt = Date.now() }) {
   const api = createLocalApi(database, { realtime });
   return http.createServer(async (request, response) => {
@@ -14,7 +26,7 @@ export function createHttpServer({ database, realtime = createRealtimeHub(), sta
     response.setHeader("X-Frame-Options", "DENY");
     response.setHeader("Referrer-Policy", "no-referrer");
     response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-    response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'");
+    response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'");
     response.setHeader("Cache-Control", "no-store");
     const url = new URL(request.url || "/", "http://localhost");
     if (request.method === "GET" && url.pathname === "/health/live") {
@@ -38,6 +50,26 @@ export function createHttpServer({ database, realtime = createRealtimeHub(), sta
       } catch (error) {
         console.error("[anchor-lan] static asset read failed:", error.message);
         return sendJson(response, 500, { error: "STATIC_ASSET_ERROR" });
+      }
+    }
+    if (request.method === "GET" && url.pathname === "/restaurantos/frontend/config/runtime-env.js") {
+      const body = `window.__APP_ENV__ = window.__APP_ENV__ || {};\nObject.assign(window.__APP_ENV__, ${JSON.stringify({ AUTH_MODE: "server", LAN_MODE: "true" })});\n`;
+      response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
+      return response.end(body);
+    }
+    if (request.method === "GET" && (url.pathname === "/app" || url.pathname === "/app/" || url.pathname === "/index.html" || url.pathname === "/app.webmanifest" || url.pathname === "/sw.js" || url.pathname.startsWith("/restaurantos/") || url.pathname.startsWith("/businessos/"))) {
+      const rel = (url.pathname === "/app" || url.pathname === "/app/") ? "index.html" : url.pathname.replace(/^\/+/, "");
+      const resolved = path.resolve(REPO_ROOT, rel);
+      const ext = path.extname(resolved).toLowerCase();
+      const contentType = ALLOWED_STATIC_EXTS.get(ext);
+      if (resolved.startsWith(REPO_ROOT + path.sep) && contentType) {
+        try {
+          const body = await readFile(resolved);
+          response.writeHead(200, { "Content-Type": contentType, "Cache-Control": "no-cache" });
+          return response.end(body);
+        } catch {
+          return sendJson(response, 404, { error: "NOT_FOUND" });
+        }
       }
     }
     if (url.pathname.startsWith("/api/")) {

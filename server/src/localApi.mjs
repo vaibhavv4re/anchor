@@ -78,7 +78,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
          VALUES ($1,$2,'AUTH_LOGIN','staff_session',$3)`,
         [match.tenant_id,match.id,sessionId]);
       return send(response,200,{token:issued.token,expiresInSeconds:SESSION_HOURS*3600,
-        staff:{id:match.id,name:match.name,roleId:match.role_id,workspace:match.workspace}});
+        staff:{id:match.id,tenantId:match.tenant_id,name:match.name,roleId:match.role_id,workspace:match.workspace}});
     }
 
     const actor=await authenticate(request,url);
