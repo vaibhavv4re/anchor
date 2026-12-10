@@ -410,7 +410,23 @@ class PaymentModel {
       // flush. We therefore only append the SYNCED audit row once we can confirm
       // no QUEUED job was left behind for this payment (i.e. the row landed).
       Promise.resolve(dg.create('payments', paymentRecord))
-        .then(() => {
+        .then(async () => {
+          // The RPC path writes payment_invoice_links transactionally. The REST
+          // fallback must persist the same relationships after the payment row;
+          // DataGateway queues these in order when the device is offline.
+          const linkedInvoiceNumbers = Array.from(new Set((paymentRecord.invoiceNumbers || paymentRecord.invoice_numbers || []).filter(Boolean).map(String)));
+          for (const linkedInvoiceNumber of linkedInvoiceNumbers) {
+            await dg.create('payment_invoice_links', {
+              tenantId: targetTenantId,
+              tenant_id: targetTenantId,
+              paymentId: paymentRecord.id,
+              payment_id: paymentRecord.id,
+              sessionId: paymentRecord.sessionId,
+              session_id: paymentRecord.sessionId,
+              invoiceNumber: linkedInvoiceNumber,
+              invoice_number: linkedInvoiceNumber
+            });
+          }
           if (this._hasPendingSyncedCandidate('payments', cid, paymentRecord)) {
             // DataGateway is retrying via its QUEUED job — do NOT pre-mark SYNCED.
             return;
