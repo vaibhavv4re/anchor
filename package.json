@@ -30,6 +30,7 @@
     "test:cashier-invoice-integrity": "node --experimental-default-type=module --test tests/cashierInvoiceIntegrity.test.js",
     "test:commercial-waiver": "node --experimental-default-type=module --test tests/commercialWaiverSettlement.test.js tests/commercialWaiverRealtime.test.js",
     "test:waiter-item-transfer": "node --experimental-default-type=module --test tests/waiterItemTransfer.test.js",
-    "test:invoice-correction": "node --experimental-default-type=module --test tests/invoiceCorrectionModel.test.js tests/invoiceCorrectionDocumentModel.test.js"
+    "test:invoice-correction": "node --experimental-default-type=module --test tests/invoiceCorrectionModel.test.js tests/invoiceCorrectionDocumentModel.test.js",
+    "test:billing-reconciliation": "node --experimental-default-type=module --test tests/paymentInvoiceLinksAndReportCollections.test.js"
   }
 }
