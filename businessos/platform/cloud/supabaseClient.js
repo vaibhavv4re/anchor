@@ -784,6 +784,15 @@ export function formatRecordForTable(entityName, job) {
     };
   }
 
+  if (entityName === 'payment_invoice_links') {
+    return {
+      tenant_id: job.tenantId || p.tenantId || p.tenant_id || 'tenant_h0qc7wf',
+      payment_id: p.paymentId || p.payment_id || '',
+      session_id: p.sessionId || p.session_id || '',
+      invoice_number: p.invoiceNumber || p.invoice_number || ''
+    };
+  }
+
   if (entityName === 'payments') {
     return {
       id: p.id || p.paymentId || ('PAY-2026-' + Math.floor(1000 + Math.random() * 9000)),
@@ -791,6 +800,7 @@ export function formatRecordForTable(entityName, job) {
       session_id: p.sessionId || p.session_id || '',
       bill_number: p.billNumber || p.bill_number || '',
       invoice_number: p.invoiceNumber || p.invoice_number || '',
+      invoice_numbers: Array.isArray(p.invoiceNumbers) ? p.invoiceNumbers : (Array.isArray(p.invoice_numbers) ? p.invoice_numbers : []),
       amount: parseFloat(p.amount || p.grandTotal) || 0,
       payment_method: (p.paymentMethod || p.payment_method || 'CASH').toUpperCase(),
       status: p.status || 'SETTLED',
@@ -1404,6 +1414,7 @@ export function formatPatchForTable(entityName, patch) {
     copyIfPresent('sessionId', 'session_id');
     copyIfPresent('billNumber', 'bill_number');
     copyIfPresent('invoiceNumber', 'invoice_number');
+    copyIfPresent('invoiceNumbers', 'invoice_numbers');
     copyIfPresent('amount', 'amount', v => parseFloat(v) || 0);
     copyIfPresent('paymentMethod', 'payment_method');
     copyIfPresent('status', 'status');
