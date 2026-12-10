@@ -72,6 +72,9 @@ jobs:
       - name: Cashier fiscal invoice integrity tests
         run: npm run test:cashier-invoice-integrity
 
+      - name: Payment invoice-link and collection-report regression tests
+        run: npm run test:billing-reconciliation
+
       - name: Commercial waiver settlement regression tests
         run: npm run test:commercial-waiver
 
