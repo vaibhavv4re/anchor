@@ -17,7 +17,7 @@ import { invoiceModel } from '../../../../../businessos/platform/billing/invoice
 import { paymentModel } from '../../../../../businessos/platform/billing/paymentModel.js';
 import { invoiceCorrectionModel } from '../../../../../businessos/platform/billing/invoiceCorrectionModel.js';
 import { commercialWaiverModel } from '../../../../../businessos/platform/billing/commercialWaiverModel.js';
-import { hasInvoiceIssuedInPeriod } from '../../../../../businessos/platform/billing/billReportingUtils.js';
+import { hasInvoiceIssuedInPeriod, includePaymentActivitySessions } from '../../../../../businessos/platform/billing/billReportingUtils.js';
 import { invoiceCorrectionDocumentModel } from '../../../../../businessos/platform/billing/invoiceCorrectionDocumentModel.js';
 import { printHtmlDocument } from '../../../shared/printing/standardPrint.js';
 import { sessionAuditModel } from '../../../../../businessos/platform/session/sessionAuditModel.js';
@@ -1327,6 +1327,9 @@ export class CashierWorkspaceView {
     allInvoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!allBySession.has(sid))allBySession.set(sid,[]);allBySession.get(sid).push(inv);});
     const groups=new Map();
     invoices.forEach(inv=>{const sid=inv.sessionId||inv.session_id;if(!sid)return;if(!groups.has(sid))groups.set(sid,{sid,invoices:allBySession.get(sid)||[],session:sessionMap.get(sid)||{}});});
+    // Collection reporting is keyed to payment received date, not invoice issue date.
+    // Include prior-period bills when a payment for that bill lands in this period.
+    includePaymentActivitySessions(groups,payments,allBySession,sessionMap);
     const q=String(this.viewSearchQueries.reports||'').toLowerCase(),method=this.paymentMethodFilters.reports||'ALL';
     const money=n=>'₹'+Number(n||0).toFixed(2),esc=v=>String(v??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
     let rows=Array.from(groups.values()).map(g=>{
@@ -1366,7 +1369,7 @@ export class CashierWorkspaceView {
     const compRows=rows.filter(r=>r.comp);
     const recalled=sessions.flatMap(s=>sessionAuditModel.getAuditLogsForSession(s.id||s.sessionId,tenantId)).filter(e=>String(e.eventType||e.event_type).toUpperCase().includes('RECALL')&&this.isRecordInDateRange(e.timestamp||e.createdAt,this.getViewDateFilter('reports').preset)).length;
     return `<div style="display:flex;flex-direction:column;width:100%;padding:22px;overflow:auto;gap:18px;">
-      <div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">📊 Cashier Reports</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per customer bill. Bill inclusion uses invoice issue date; period collections use payment received date; settlement is calculated to date.</p></div>
+      <div><h3 style="font-size:1.4rem;margin:0;font-weight:850;letter-spacing:-.02em;">📊 Cashier Reports</h3><p style="color:var(--text-muted);font-size:.82rem;margin:3px 0 0;">One row per customer bill. Bills appear when an invoice is issued or a payment is received in the selected period; collection totals use payment received date and settlement is calculated to date.</p></div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">${this.renderDateFilterBar('reports')}<input id="input-cashier-report-search" class="input-field" placeholder="Search bill, invoice, table or cashier…" value="${esc(this.viewSearchQueries.reports)}" style="width:250px;padding:8px 10px;"></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong style="font-size:.8rem;">Payment Type</strong><select id="report-payment-method-filter" class="input-field" style="padding:7px 10px;width:150px;"><option value="ALL" ${method==='ALL'?'selected':''}>All Methods</option><option value="CASH" ${method==='CASH'?'selected':''}>Cash</option><option value="UPI" ${method==='UPI'?'selected':''}>UPI</option><option value="CARD" ${method==='CARD'?'selected':''}>Card</option></select><span style="font-size:.75rem;color:var(--text-muted);">Payment filter applies to bill rows and report export; totals below reflect the selected bills.</span></div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;">${[['Bills',totalBills],['Bill Value',money(billValue)],['Gross Sales',money(gross)],['Discounts',money(discount)],['Collected in Period',money(collected)],['Collected to Date',money(collectedToDate)],['Waived',money(waivedTotal)],['Outstanding Amount',money(outstandingTotal)],['Outstanding Bills',unpaid],['Complimentary',money(compValue)],['Average Bill',money(avgBill)],['Covers',covers],['Spend / Pax',covers?money(avgSpend):'—']].map(([l,v])=>`<div class="card" style="padding:12px;background:var(--bg-surface-2);"><div style="font-size:.68rem;color:var(--text-muted);font-weight:800;text-transform:uppercase;">${l}</div><div style="font-size:1.12rem;font-weight:800;margin-top:4px;">${v}</div></div>`).join('')}</div>
