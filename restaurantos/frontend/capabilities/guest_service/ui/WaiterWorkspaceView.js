@@ -69,13 +69,17 @@ export class WaiterWorkspaceView {
 
     const refreshAll = () => {
       this.updateHeaderBadges(tenantId);
-      if (this.activeSubView === 'my_tables' && !this.selectedTableSessionId && this.rootMount) {
+      if (!this.selectedTableSessionId && this.rootMount && (this.activeSubView === 'my_tables' || this.activeSubView === 'service')) {
         const mount = this.rootMount.querySelector('#waiter-content-mount');
         if (mount) {
           const session = this.authEngine ? this.authEngine.getCurrentSession() : null;
           const waiterName = session ? (session.employeeName || session.name || 'Waiter') : 'Staff';
           const waiterId = session ? (session.employeeId || session.id || 'emp-waiter') : 'emp-waiter';
-          this.renderMyTablesView(mount, waiterName, waiterId, tenantId, session);
+          if (this.activeSubView === 'my_tables') {
+            this.renderMyTablesView(mount, waiterName, waiterId, tenantId, session);
+          } else if (this.activeSubView === 'service') {
+            this.renderServiceQueueView(mount, waiterName, waiterId, tenantId, session);
+          }
         }
       }
     };

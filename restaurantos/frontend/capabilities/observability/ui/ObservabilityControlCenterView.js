@@ -128,6 +128,10 @@ export class ObservabilityControlCenterView {
   // ---- Data fetch --------------------------------------------------------
 
   async _fetchRecent(session) {
+    if (runtimeConfig.isLanModeEnabled()) {
+      this._setStatus('LAN mode (local-only)');
+      return [];
+    }
     const tenantId = this._tenantId(session);
     const params = new URLSearchParams({
       select: '*',

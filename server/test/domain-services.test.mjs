@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { resolveMenuVariant, resolveEffectiveUnitPrice } from "../src/services/menuPricingService.mjs";
-import { getCurrentFinancialYear, settleSessionAndIssueInvoices } from "../src/services/billingService.mjs";
+import { getCurrentFinancialYear, computeSessionBillPreview, settleSessionAndIssueInvoices } from "../src/services/billingService.mjs";
 import { consumeInventoryForReadyTicket } from "../src/services/inventoryService.mjs";
 
 test("menuPricingService resolves AC, Non-AC, fallback, variants, and market price", () => {
@@ -158,4 +158,42 @@ test("consumeInventoryForReadyTicket deducts BAR POUR SKU and records stock oper
   assert.equal(insertedTxns[0][5], "BAR0101"); // item_code
   assert.equal(insertedTxns[0][8], -0.12);     // -2 * 0.06 LTR
   assert.equal(updatedBals[0][4], -0.12);
+});
+
+test("computeSessionBillPreview merges partial tax configuration rows with defaults", async () => {
+  const mockClient = {
+    async query(sql) {
+      if (sql.includes("FROM anchor_local_orders")) {
+        return {
+          rowCount: 1,
+          rows: [{
+            id: "ord-partial-1",
+            payload: { items: [{ itemCode: "MENU-1", itemName: "Dal Tadka", quantity: 1, unitPrice: 200, category: "LENTILS & RICE" }] }
+          }]
+        };
+      }
+      if (sql.includes("FROM anchor_local_menu_items")) {
+        return { rowCount: 1, rows: [{ item_code: "MENU-1", category: "LENTILS & RICE", tax_profile: "GST_5", routing: "KITCHEN_LINE" }] };
+      }
+      if (sql.includes("FROM anchor_local_tax_configurations")) {
+        return {
+          rowCount: 1,
+          rows: [{
+            data: {
+              id: "taxcfg-tenant_h0qc7wf",
+              tenantId: "tenant_h0qc7wf",
+              itemTaxMappings: { __default: "RESTAURANT_FOOD", categoryDefaults: { "LENTILS & RICE": "RESTAURANT_FOOD" }, itemOverrides: {} }
+            }
+          }]
+        };
+      }
+      return { rowCount: 0, rows: [] };
+    }
+  };
+  const { items, taxResult } = await computeSessionBillPreview(mockClient, {
+    tenantId: "tenant_h0qc7wf",
+    sessionId: "sess-partial-1"
+  });
+  assert.equal(items.length, 1);
+  assert.ok(taxResult.grandTotal > 200);
 });

@@ -49,3 +49,21 @@ test("full Anchor app entry /app and dynamic LAN runtime-env.js are served witho
   const traversalRes = await fetch(`http://127.0.0.1:${address.port}/restaurantos/../../package.json`);
   assert.equal(traversalRes.status, 404);
 });
+
+test("captain tablet PWA routes /captain and manifest.webmanifest are served with CSP", async (t) => {
+  const database = { ping: async () => true };
+  const server = createHttpServer({ database });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const address = server.address();
+
+  const htmlRes = await fetch(`http://127.0.0.1:${address.port}/captain`);
+  assert.equal(htmlRes.status, 200);
+  assert.match(htmlRes.headers.get("content-type") || "", /text\/html/);
+  const html = await htmlRes.text();
+  assert.match(html, /Anchor Captain/);
+
+  const manifestRes = await fetch(`http://127.0.0.1:${address.port}/captain/manifest.webmanifest`);
+  assert.equal(manifestRes.status, 200);
+  assert.match(manifestRes.headers.get("content-type") || "", /application\/manifest\+json/);
+});

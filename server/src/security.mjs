@@ -12,6 +12,13 @@ export async function hashPin(pin) {
 export async function verifyPin(pin, encoded) {
   if (typeof encoded !== "string") return false;
   const parts = encoded.split("$");
+  if (parts.length === 2 && parts[0] === "sha256" && /^[0-9a-f]{64}$/i.test(parts[1])) {
+    try {
+      const expected = Buffer.from(parts[1], "hex");
+      const actual = createHash("sha256").update(String(pin || "")).digest();
+      return expected.length === actual.length && timingSafeEqual(expected, actual);
+    } catch { return false; }
+  }
   if (parts.length !== 3 || parts[0] !== "scrypt") return false;
   try {
     const expected = Buffer.from(parts[2], "hex");

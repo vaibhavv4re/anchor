@@ -1,0 +1,19 @@
+{
+  "name": "Anchor Captain — Tablet POS",
+  "short_name": "Anchor Captain",
+  "description": "10-inch tablet-first Captain & Waiter POS for Anchor LAN",
+  "start_url": "/captain",
+  "scope": "/captain",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "icons": [
+    {
+      "src": "/captain/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

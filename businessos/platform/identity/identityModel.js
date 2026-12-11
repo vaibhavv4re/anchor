@@ -131,13 +131,20 @@ export class IdentityModel {
       throw new Error('No authenticated server session is available. Sign out, sign in with your staff PIN, and retry. If this persists, this app build is not receiving the server login token.');
     }
 
-    const response = await fetch(`${runtimeConfig.getFunctionsUrl()}/staff-pin-reset`, {
+    const endpoint = runtimeConfig.isLanModeEnabled()
+      ? '/api/auth/reset-pin'
+      : `${runtimeConfig.getFunctionsUrl()}/staff-pin-reset`;
+    const headers = {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json'
+    };
+    if (!runtimeConfig.isLanModeEnabled()) {
+      headers.apikey = runtimeConfig.getAnonKey();
+    }
+
+    const response = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        apikey: runtimeConfig.getAnonKey(),
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json'
-      },
+      headers,
       body: JSON.stringify({ identityId, newPin: cleanPin })
     });
 

@@ -1,5 +1,6 @@
 import { SupabaseDataAdapter } from './adapters/supabaseDataAdapter.js';
 import { OfflineDataAdapter } from './adapters/offlineDataAdapter.js';
+import { runtimeConfig } from '../cloud/runtimeConfig.js';
 import { offlineStore } from '../offline_store/offlineStore.js';
 import { connectivityManager } from '../connectivity/connectivityManager.js';
 import { platformEventBus, PlatformEventTypes } from '../events/platformEvents.js';
@@ -22,6 +23,7 @@ export class DataGateway {
     }
     this.offlineJournal = config.offlineJournal || null;
     this.isOnline = config.isOnline !== undefined ? config.isOnline : true;
+    this.lanAuthoritative = config.lanAuthoritative !== undefined ? Boolean(config.lanAuthoritative) : runtimeConfig.isLanModeEnabled();
     this.listeners = new Map();
     this.processedOperations = new Set();
 
@@ -730,7 +732,7 @@ export class DataGateway {
           // anon key can't SELECT bill_revisions), not "every bill was deleted".
           // Wiping here is what made in-flight cashier bills vanish on refresh.
           const localList = this.getCachedCollection(collection, tenantId) || [];
-          if (cloudData.length === 0 && localList.length > 0) {
+          if (!this.lanAuthoritative && cloudData.length === 0 && localList.length > 0) {
             console.warn(`[DataGateway] collection=${collection} cloud returned 0 rows but ${localList.length} local rows exist - preserving local cache (possible RLS/auth/provisioning gap).`);
             if (connectivityManager && typeof connectivityManager.notifySyncComplete === 'function') {
               connectivityManager.notifySyncComplete({ success: true, timestamp: new Date().toISOString(), pendingCount: this.getSyncStatus().pending });
@@ -752,7 +754,7 @@ export class DataGateway {
               pendingCount: this.getSyncStatus().pending
             });
           }
-          console.log(`[DataGateway] collection=${collection} tenant=${tenantId || 'GLOBAL'} mode=ONLINE adapter=SUPABASE rows=${mergedData.length} cacheUsed=false`);
+          console.log(`[DataGateway] collection=${collection} tenant=${tenantId || 'GLOBAL'} mode=ONLINE adapter=${this.lanAuthoritative ? 'LOCAL_PG' : 'SUPABASE'} rows=${mergedData.length} cacheUsed=false`);
           return mergedData;
         }
 
@@ -820,6 +822,32 @@ export class DataGateway {
       if (this.localAdapter) this.localAdapter.create(collection, record);
       return { status: 'local', record };
     }
+    if (this.lanAuthoritative) {
+      if (!this.isOnline || !this.cloudAdapter) {
+        const err = new Error('LAN server unreachable; write rejected to prevent split-brain.');
+        platformEventBus.publish(PlatformEventTypes.NOTIFICATION_EMITTED, { type: 'error', title: 'Local Server Offline', message: err.message });
+        throw err;
+      }
+      try {
+        const cloudRecord = await this.cloudAdapter.create(collection, record);
+        const committed = cloudRecord || record;
+        if (this.localAdapter) {
+          const existingLocal = committed && committed.id && typeof this.localAdapter.getById === 'function'
+            ? this.localAdapter.getById(collection, committed.id, committed.tenantId || committed.tenant_id || null)
+            : null;
+          if (existingLocal && typeof this.localAdapter.update === 'function') {
+            this.localAdapter.update(collection, committed.id, committed);
+          } else {
+            this.localAdapter.create(collection, committed);
+          }
+        }
+        return { status: 'synced', record: committed };
+      } catch (e) {
+        reportNonFatal(e, `dataGateway.lan.create:${collection}`);
+        platformEventBus.publish(PlatformEventTypes.NOTIFICATION_EMITTED, { type: 'error', title: 'Local DB Save Failed', message: `${collection}: ${e.message}` });
+        throw e;
+      }
+    }
     if (this.localAdapter) {
       const existingLocal = record && record.id && typeof this.localAdapter.getById === 'function'
         ? this.localAdapter.getById(collection, record.id, record.tenantId || record.tenant_id || null)
@@ -874,6 +902,24 @@ export class DataGateway {
       return { status: 'local', record: patch };
     }
 
+    if (this.lanAuthoritative) {
+      if (!this.isOnline || !this.cloudAdapter) {
+        const err = new Error('LAN server unreachable; update rejected to prevent split-brain.');
+        platformEventBus.publish(PlatformEventTypes.NOTIFICATION_EMITTED, { type: 'error', title: 'Local Server Offline', message: err.message });
+        throw err;
+      }
+      try {
+        const cloudRecord = await this.cloudAdapter.update(collection, id, patch);
+        const committed = cloudRecord || patch;
+        if (this.localAdapter) this.localAdapter.update(collection, id, committed);
+        return { status: 'synced', record: committed };
+      } catch (e) {
+        reportNonFatal(e, `dataGateway.lan.update:${collection}:${id}`);
+        platformEventBus.publish(PlatformEventTypes.NOTIFICATION_EMITTED, { type: 'error', title: 'Local DB Update Failed', message: `${collection}: ${e.message}` });
+        throw e;
+      }
+    }
+
     if (this.localAdapter) this.localAdapter.update(collection, id, patch);
 
     if (this.isOnline && this.cloudAdapter) {
@@ -897,6 +943,22 @@ export class DataGateway {
     if (collection === 'offline_journal') {
       if (this.localAdapter) this.localAdapter.delete(collection, id);
       return true;
+    }
+    if (this.lanAuthoritative) {
+      if (!this.isOnline || !this.cloudAdapter) {
+        const err = new Error('LAN server unreachable; delete rejected.');
+        platformEventBus.publish(PlatformEventTypes.NOTIFICATION_EMITTED, { type: 'error', title: 'Local Server Offline', message: err.message });
+        throw err;
+      }
+      try {
+        await this.cloudAdapter.delete(collection, id);
+        if (this.localAdapter) this.localAdapter.delete(collection, id);
+        return true;
+      } catch (e) {
+        reportNonFatal(e, `dataGateway.lan.delete:${collection}:${id}`);
+        platformEventBus.publish(PlatformEventTypes.NOTIFICATION_EMITTED, { type: 'error', title: 'Local DB Delete Failed', message: `${collection}: ${e.message}` });
+        throw e;
+      }
     }
     if (this.localAdapter) {
       this.localAdapter.delete(collection, id);

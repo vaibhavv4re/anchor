@@ -367,12 +367,12 @@ export class AdminWorkspaceView {
           </div>
 
           <div class="card" style="background:var(--bg-surface-2); padding:16px; border-left:4px solid var(--status-success); border-radius:8px;">
-            <div style="font-size:0.8rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">CONNECTED SUPABASE CLOUD ENDPOINT</div>
+            <div style="font-size:0.8rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">${(typeof window !== 'undefined' && window.__APP_ENV__ && window.__APP_ENV__.LAN_MODE === 'true') ? 'CONNECTED LOCAL POSTGRESQL LAN SERVER' : 'CONNECTED SUPABASE CLOUD ENDPOINT'}</div>
             <div style="font-size:0.95rem; font-weight:700; font-family:monospace; margin-top:4px; color:var(--status-success);">
-              https://orlcftjkhqypvqzcmfci.supabase.co/rest/v1
+              ${(typeof window !== 'undefined' && window.__APP_ENV__ && window.__APP_ENV__.LAN_MODE === 'true') ? `${window.location.origin}/api` : 'https://orlcftjkhqypvqzcmfci.supabase.co/rest/v1'}
             </div>
             <div style="font-size:0.8rem; color:var(--text-muted); margin-top:4px;">
-              Auth Mode: Anonymous JWT Bearer Token • Dynamic Schema Sync Active
+              ${(typeof window !== 'undefined' && window.__APP_ENV__ && window.__APP_ENV__.LAN_MODE === 'true') ? 'Auth Mode: Local LAN Bearer Session • Authoritative PostgreSQL Active' : 'Auth Mode: Anonymous JWT Bearer Token • Dynamic Schema Sync Active'}
             </div>
           </div>
 

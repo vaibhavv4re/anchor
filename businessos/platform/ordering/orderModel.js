@@ -292,12 +292,16 @@ class OrderModel {
     const orders = this.getOrders(tenantId);
     const localTickets = offlineStore.getCollection('tickets', tenantId) || [];
     const ticketMap = new Map();
+    const seenOrderStations = new Set();
 
     // 1. Extract embedded tickets from orders
     orders.forEach(o => {
       const embedded = Array.isArray(o.tickets) ? o.tickets : (o.data?.tickets || []);
       embedded.forEach(t => {
         if (t && (t.ticketId || t.id)) {
+          const oid = t.orderId || o.orderId || o.id;
+          const st = String(t.destination || t.station || (t.ticketType === 'BOT' ? 'BAR' : 'KITCHEN')).toUpperCase();
+          if (oid) seenOrderStations.add(`${oid}:${st}`);
           ticketMap.set(t.ticketId || t.id, {
             ...t,
             orderNumber: t.orderNumber || o.orderNumber || o.order_number || o.id,
@@ -310,10 +314,13 @@ class OrderModel {
       });
     });
 
-    // 2. Merge local standalone tickets
+    // 2. Merge local standalone tickets (skip if same order+station already embedded)
     localTickets.forEach(t => {
       if (t && (t.ticketId || t.id)) {
         const id = t.ticketId || t.id;
+        const oid = t.orderId || t.order_id;
+        const st = String(t.destination || t.station || (t.ticketType === 'BOT' ? 'BAR' : 'KITCHEN')).toUpperCase();
+        if (oid && seenOrderStations.has(`${oid}:${st}`)) return;
         if (!ticketMap.has(id)) {
           let tableNumber = t.tableNumber;
           let tableCode = t.tableCode;

@@ -1,4 +1,5 @@
 import { AuditLogger } from './audit/auditLogger.js';
+import { runtimeConfig } from './cloud/runtimeConfig.js';
 import { SupabaseClient } from './cloud/supabaseClient.js';
 import { PRODUCT_FAMILIES_REGISTRY } from './inventory/productFamiliesRegistry.js';
 import { getDeviceId, attachStandardMetadata } from './metadata/entityMetadata.js';
@@ -71,11 +72,13 @@ export class PlatformContainer {
       uomEngine
     };
 
+    const lanMode = config.lanMode !== undefined ? Boolean(config.lanMode) : runtimeConfig.isLanModeEnabled();
+
     this.cloud = {
-      supabase: config.supabaseClient || new SupabaseClient(config.supabase || {})
+      supabase: config.supabaseClient || (lanMode ? null : new SupabaseClient(config.supabase || {}))
     };
 
-    this.realtime = config.realtime || new SupabaseRealtime(config.realtimeConfig || {});
+    this.realtime = config.realtime || (lanMode ? null : new SupabaseRealtime(config.realtimeConfig || {}));
     if (this.realtime && typeof this.realtime.setEventBus === 'function') {
       this.realtime.setEventBus(this.eventBus);
     }

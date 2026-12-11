@@ -40,7 +40,19 @@ export function createHttpServer({ database, realtime = createRealtimeHub(), sta
         return sendJson(response,503,{status:"not_ready",checks:{postgres:false},mode:"local-only"});
       }
     }
-    const staticFiles = { "/": ["../public/index.html","text/html; charset=utf-8"], "/lan": ["../public/index.html","text/html; charset=utf-8"], "/lan/": ["../public/index.html","text/html; charset=utf-8"], "/lan/app.js": ["../public/app.js","text/javascript; charset=utf-8"], "/lan/styles.css": ["../public/styles.css","text/css; charset=utf-8"] };
+    const staticFiles = {
+      "/": ["../public/index.html", "text/html; charset=utf-8"],
+      "/lan": ["../public/index.html", "text/html; charset=utf-8"],
+      "/lan/": ["../public/index.html", "text/html; charset=utf-8"],
+      "/lan/app.js": ["../public/app.js", "text/javascript; charset=utf-8"],
+      "/lan/styles.css": ["../public/styles.css", "text/css; charset=utf-8"],
+      "/captain": ["../captain/index.html", "text/html; charset=utf-8"],
+      "/captain/": ["../captain/index.html", "text/html; charset=utf-8"],
+      "/captain/app.js": ["../captain/app.js", "text/javascript; charset=utf-8"],
+      "/captain/styles.css": ["../captain/styles.css", "text/css; charset=utf-8"],
+      "/captain/manifest.webmanifest": ["../captain/manifest.webmanifest", "application/manifest+json; charset=utf-8"],
+      "/captain/icon.svg": ["../captain/icon.svg", "image/svg+xml; charset=utf-8"]
+    };
     if (request.method === "GET" && staticFiles[url.pathname]) {
       try {
         const [relativePath, contentType] = staticFiles[url.pathname];
@@ -57,7 +69,24 @@ export function createHttpServer({ database, realtime = createRealtimeHub(), sta
       response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
       return response.end(body);
     }
-    if (request.method === "GET" && (url.pathname === "/app" || url.pathname === "/app/" || url.pathname === "/index.html" || url.pathname === "/app.webmanifest" || url.pathname === "/sw.js" || url.pathname.startsWith("/restaurantos/") || url.pathname.startsWith("/businessos/"))) {
+    if (request.method === "GET" && url.pathname === "/sw.js") {
+      // In LAN mode, never serve stale JS module caches via Service Worker;
+      // unregister any prior PWA shell worker and clear old caches on reload.
+      const body = [
+        "self.addEventListener('install', () => self.skipWaiting());",
+        "self.addEventListener('activate', (e) => {",
+        "  e.waitUntil(",
+        "    caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))",
+        "      .then(() => self.registration.unregister())",
+        "      .then(() => self.clients.matchAll())",
+        "      .then((clients) => clients.forEach((c) => c.navigate(c.url)))",
+        "  );",
+        "});"
+      ].join("\n");
+      response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
+      return response.end(body);
+    }
+    if (request.method === "GET" && (url.pathname === "/app" || url.pathname === "/app/" || url.pathname === "/index.html" || url.pathname === "/app.webmanifest" || url.pathname.startsWith("/restaurantos/") || url.pathname.startsWith("/businessos/"))) {
       const rel = (url.pathname === "/app" || url.pathname === "/app/") ? "index.html" : url.pathname.replace(/^\/+/, "");
       const resolved = path.resolve(REPO_ROOT, rel);
       const ext = path.extname(resolved).toLowerCase();

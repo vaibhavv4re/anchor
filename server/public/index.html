@@ -14,13 +14,31 @@
 </section>
 <section id="workspace" hidden>
 <div class="toolbar"><div><h1 id="staff-name">Workspace</h1><p id="staff-role"></p></div><button id="logout" class="secondary">Sign out</button></div>
-<nav><button data-tab="floor" class="active">Floor / Captain</button><button data-tab="kitchen">Kitchen</button><button data-tab="bar">Bar</button></nav>
+<nav><button data-tab="floor" class="active">Floor / Captain</button><button data-tab="kitchen">Kitchen</button><button data-tab="bar">Bar</button><button data-tab="printers">Printers</button></nav>
 <section id="floor-tab" class="tab">
 <div class="split"><div><h2>Dining floor</h2><div id="areas" class="chips"></div><div id="tables" class="table-grid"></div></div>
 <div><h2>Order builder</h2><div id="selected-table" class="muted">Select an available table</div><div id="menu" class="menu-list"></div><div id="draft" class="draft"></div><button id="send-order" disabled>Confirm order & send tickets</button><p id="order-message" class="muted"></p></div></div>
 </section>
 <section id="kitchen-tab" class="tab" hidden><h2>Kitchen tickets</h2><div id="kitchen-queue" class="ticket-grid"></div></section>
 <section id="bar-tab" class="tab" hidden><h2>Bar tickets</h2><div id="bar-queue" class="ticket-grid"></div></section>
+<section id="printers-tab" class="tab" hidden>
+<div class="split">
+<div>
+<h2>Configured Printers</h2>
+<form id="printer-form" class="panel">
+<label>Printer Label<input id="prt-name" placeholder="Kitchen 80mm KOT" required></label>
+<label>Station<select id="prt-station"><option value="KITCHEN">KITCHEN (KOT)</option><option value="BAR">BAR (BOT)</option><option value="CASHIER">CASHIER</option></select></label>
+<label>Transport<select id="prt-transport"><option value="WINDOWS_SPOOLER">USB / Windows Printer</option><option value="RAW_TCP_9100">Network IP (TCP 9100)</option></select></label>
+<label>Windows Printer Name or IP:Port<input id="prt-target" placeholder="TVS_KOT or 192.168.1.201:9100" required></label>
+<label>Windows PC Name (Agent ID, optional)<input id="prt-agent" placeholder="KITCHEN-PC"></label>
+<label>Paper Width<select id="prt-width"><option value="80">80mm</option><option value="58">58mm</option></select></label>
+<button type="submit">Save Printer</button>
+</form>
+<div id="printer-list" class="ticket-grid"></div>
+</div>
+<div><h2>Print Queue (Latest 50)</h2><div id="print-jobs" class="ticket-grid"></div></div>
+</div>
+</section>
 </section>
 </main>
 <script type="module" src="/lan/app.js"></script>

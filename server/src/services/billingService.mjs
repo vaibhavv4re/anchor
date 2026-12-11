@@ -17,12 +17,28 @@ export function getCurrentFinancialYear(date = new Date()) {
 }
 
 async function loadTenantTaxConfig(client, tenantId) {
+  const defaults = taxConfigurationModel.getDefaultConfiguration(tenantId);
   const res = await client.query("SELECT data FROM anchor_local_tax_configurations WHERE tenant_id=$1", [tenantId]);
   if (res.rowCount && res.rows[0].data && Object.keys(res.rows[0].data).length > 0) {
     const raw = res.rows[0].data;
-    return raw?.data?.data || raw?.data || raw;
+    const found = raw?.data?.data || raw?.data || raw;
+    const storedMappings = (found.itemTaxMappings && typeof found.itemTaxMappings === "object") ? found.itemTaxMappings : {};
+    return {
+      ...defaults,
+      ...found,
+      gstRegistration: { ...defaults.gstRegistration, ...(found.gstRegistration || {}) },
+      serviceCharge: { ...defaults.serviceCharge, ...(found.serviceCharge || {}) },
+      barBilling: { ...defaults.barBilling, ...(found.barBilling || {}) },
+      taxCategories: (Array.isArray(found.taxCategories) && found.taxCategories.length) ? found.taxCategories : defaults.taxCategories,
+      taxRules: (Array.isArray(found.taxRules) && found.taxRules.length) ? found.taxRules : defaults.taxRules,
+      itemTaxMappings: {
+        categoryDefaults: { ...defaults.itemTaxMappings.categoryDefaults, ...(storedMappings.categoryDefaults || {}) },
+        itemOverrides: { ...(storedMappings.itemOverrides || {}) },
+        __default: storedMappings.__default || defaults.itemTaxMappings.__default
+      }
+    };
   }
-  return taxConfigurationModel.getTaxConfiguration(tenantId);
+  return defaults;
 }
 
 async function loadSessionBillableItems(client, tenantId, sessionId) {
@@ -98,11 +114,15 @@ async function allocateInvoiceNumber(client, tenantId, financialYear, prefix = "
 
 export async function generateBillRevision(client, { tenantId, actorId, sessionId, discountRecords = [], includeServiceCharge = true }) {
   const sessRes = await client.query(
-    "SELECT id, table_code, status FROM anchor_local_table_sessions WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
+    "SELECT id, table_code, status, bill_status FROM anchor_local_table_sessions WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
     [sessionId, tenantId]
   );
   if (!sessRes.rowCount) {
     const e = new Error("SESSION_NOT_FOUND"); e.status = 404; throw e;
+  }
+  const sessRow = sessRes.rows[0];
+  if (["PAYMENT_RECEIVED", "CLOSED"].includes(String(sessRow.status || "").toUpperCase()) || String(sessRow.bill_status || "").toUpperCase() === "PAID") {
+    const e = new Error("SESSION_ALREADY_PAID"); e.status = 409; throw e;
   }
   const { items, taxResult } = await computeSessionBillPreview(client, { tenantId, sessionId, discountRecords, includeServiceCharge });
   if (!items.length) {
@@ -232,7 +252,7 @@ export async function settleSessionAndIssueInvoices(client, {
     [rev.id]
   );
   await client.query(
-    "UPDATE anchor_local_table_sessions SET status='CLOSED', bill_status='PAID', closed_at=NOW(), updated_at=NOW() WHERE id=$1",
+    "UPDATE anchor_local_table_sessions SET status='PAYMENT_RECEIVED', bill_status='PAID', updated_at=NOW() WHERE id=$1",
     [sessionId]
   );
   await client.query(

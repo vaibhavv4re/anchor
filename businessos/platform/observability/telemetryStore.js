@@ -64,6 +64,9 @@ export class TelemetryStore {
   }
 
   _defaultTransport(rows) {
+    if (runtimeConfig.isLanModeEnabled()) {
+      return Promise.resolve();
+    }
     const url = `${runtimeConfig.getRestUrl()}/telemetry_events`;
     const headers = runtimeConfig.getAuthHeaders({
       'Content-Type': 'application/json',

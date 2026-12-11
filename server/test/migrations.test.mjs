@@ -9,7 +9,10 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
     "003_order_idempotency",
     "004_menu_variants_and_tax",
     "005_billing_and_cashier",
-    "006_inventory_recipes_purchasing"
+    "006_inventory_recipes_purchasing",
+    "007_text_domain_ids",
+    "008_printing_and_routing",
+    "009_domain_parity_tables"
   ]);
 
   const m004 = readFileSync(new URL("../src/migrations/004_menu_variants_and_tax.sql", import.meta.url), "utf8");
@@ -67,7 +70,10 @@ test("runMigrationsWithClient applies 001..006 in order and skips already applie
     "003_order_idempotency",
     "004_menu_variants_and_tax",
     "005_billing_and_cashier",
-    "006_inventory_recipes_purchasing"
+    "006_inventory_recipes_purchasing",
+    "007_text_domain_ids",
+    "008_printing_and_routing",
+    "009_domain_parity_tables"
   ]);
 
   // Second run is a no-op

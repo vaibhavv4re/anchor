@@ -68,7 +68,8 @@ export class FloorViewerView {
       platformEventBus.subscribe('order:confirmed', refresh),
       platformEventBus.subscribe('bill:finalized', refresh),
       platformEventBus.subscribe('bill:settled', refresh),
-      platformEventBus.subscribe('bill:reopened', refresh)
+      platformEventBus.subscribe('bill:reopened', refresh),
+      platformEventBus.subscribe('data:changed', refresh)
     ];
   }
 

@@ -52,6 +52,7 @@ export function createApplication(options = {}) {
  * @returns {ApplicationShell} Initialized ApplicationShell instance.
  */
 export function startModularApp(options = {}) {
+  const lanMode = options.lanMode !== undefined ? Boolean(options.lanMode) : runtimeConfig.isLanModeEnabled();
   // F2 fix - restore the authenticated session BEFORE any network call so the
   // very first cloud read/write carries the tenant JWT instead of the anon key
   // (which forced RLS denies). Must be the first platform action.
@@ -66,6 +67,12 @@ export function startModularApp(options = {}) {
     window.__APP__ = appGraph;
     console.log('🚀 [Anchor Modular Runtime] Initialized successfully.');
     console.log('💡 Access global app graph in devtools via: window.__APP__');
+
+    if (lanMode && appGraph.platform?.services?.offlineStore?.setCollection) {
+      for (const staleCol of ['offline_journal', 'table_sessions', 'orders', 'tickets', 'bill_revisions', 'invoices', 'payments', 'table_runtime_states']) {
+        appGraph.platform.services.offlineStore.setCollection(staleCol, []);
+      }
+    }
 
     // Trigger background cloud collection hydration for all tenant domain collections
     const HYDRATE_SET = [
@@ -112,7 +119,12 @@ export function startModularApp(options = {}) {
       ];
 
       const hydrate = (tenantId) => dg.hydrateCollections(HYDRATE_SET, tenantId || 'tenant_h0qc7wf')
-        .then(res => console.log('☁️ [DataGateway] Pre-hydrated domain collections from cloud:', Object.keys(res)))
+        .then(res => {
+          console.log('☁️ [DataGateway] Pre-hydrated domain collections from cloud:', Object.keys(res));
+          if (lanMode && appGraph.platform.eventBus) {
+            appGraph.platform.eventBus.publish('data:changed', { source: 'lan-boot-hydrate' });
+          }
+        })
         .catch(err => console.warn('⚠️ [DataGateway] Hydration fallback notice:', err.message || err));
 
       const hydrateConfig = (tenantId) => dg.hydrateCollections(CONFIG_SET, tenantId || 'tenant_h0qc7wf')
@@ -125,6 +137,9 @@ export function startModularApp(options = {}) {
       // structure, and DEFER the business hydrate to auth:session_started.
       if (restoredToken) {
         hydrate('tenant_h0qc7wf');
+        if (lanMode && appGraph.platform.realtime && typeof appGraph.platform.realtime.connect === 'function') {
+          appGraph.platform.realtime.connect();
+        }
       } else {
         hydrateConfig('tenant_h0qc7wf');
       }
@@ -133,12 +148,78 @@ export function startModularApp(options = {}) {
       // require the session JWT. Re-hydrate with the authenticated tenant on
       // login so every workspace populates correctly.
       if (appGraph.platform.eventBus && typeof appGraph.platform.eventBus.subscribe === 'function') {
-        appGraph.platform.eventBus.subscribe('auth:session_started', (session) => {
+        appGraph.platform.eventBus.subscribe('auth:session_started', (envelope) => {
+          const session = (envelope && envelope.payload) ? envelope.payload : envelope;
           hydrate(session && session.tenantId);
           if (appGraph.platform.realtime && typeof appGraph.platform.realtime.connect === 'function') {
-            appGraph.platform.realtime.connect();
+            appGraph.platform.realtime.connect({ force: true });
           }
         });
+        appGraph.platform.eventBus.subscribe('auth:session_locked', () => {
+          if (appGraph.platform.realtime && typeof appGraph.platform.realtime.disconnect === 'function') {
+            appGraph.platform.realtime.disconnect();
+          }
+        });
+
+        if (lanMode && typeof dg.refreshForWorkspace === 'function') {
+          const LAN_EVENT_COLLECTIONS = {
+            FLOOR_UPDATED: ['dining_areas', 'tables_master', 'table_sessions'],
+            ORDER_CONFIRMED: ['table_sessions', 'orders', 'tickets', 'production_tickets'],
+            ORDER_UPDATED: ['table_sessions', 'orders', 'tickets', 'production_tickets'],
+            TICKET_UPDATED: ['tickets', 'production_tickets', 'orders', 'table_sessions'],
+            BILL_GENERATED: ['table_sessions', 'bill_revisions', 'orders'],
+            SESSION_SETTLED: ['table_sessions', 'bill_revisions', 'invoices', 'payments'],
+            STAFF_UPDATED: ['employees', 'identities', 'roles']
+          };
+          let pendingCols = new Set();
+          let pendingEvents = [];
+          let flushTimer = null;
+
+          const flushLanRealtime = async (tId) => {
+            const cols = Array.from(pendingCols);
+            const evts = pendingEvents.slice();
+            pendingCols.clear();
+            pendingEvents = [];
+            flushTimer = null;
+            if (!cols.length) return;
+            await Promise.all(cols.map(col => dg.getCollection(col, tId).catch(() => null)));
+            appGraph.platform.eventBus.publish('data:changed', {
+              collection: cols[0],
+              collections: cols,
+              source: 'workspace_refresh:lan-realtime'
+            });
+            if (evts.some(e => e.eventType === 'TICKET_UPDATED' || e.eventType === 'ORDER_UPDATED')) {
+              const last = evts[evts.length - 1];
+              appGraph.platform.eventBus.publish('ticket:status_changed', last.payload || last);
+            }
+            if (evts.some(e => e.eventType === 'BILL_GENERATED')) {
+              const last = evts[evts.length - 1];
+              appGraph.platform.eventBus.publish('bill:revision:created', last.payload || last);
+            }
+            if (evts.some(e => e.eventType === 'SESSION_SETTLED')) {
+              const last = evts[evts.length - 1];
+              appGraph.platform.eventBus.publish('bill:settled', last.payload || last);
+            }
+          };
+
+          appGraph.platform.eventBus.subscribe('lan:realtime_event', (envelope) => {
+            const evt = (envelope && envelope.payload) ? envelope.payload : envelope;
+            let cols = LAN_EVENT_COLLECTIONS[evt && evt.eventType];
+            if (!cols && evt && evt.eventType === 'COLLECTION_UPDATED') {
+              const colName = evt.collection || evt.payload?.collection;
+              if (colName) cols = [colName];
+            }
+            if (!cols) return;
+            cols.forEach(c => pendingCols.add(c));
+            pendingEvents.push(evt);
+            const session = appGraph.platform.authEngine && typeof appGraph.platform.authEngine.getCurrentSession === 'function'
+              ? appGraph.platform.authEngine.getCurrentSession()
+              : null;
+            const tId = (session && session.tenantId) || (evt && evt.tenantId) || 'tenant_h0qc7wf';
+            if (flushTimer) clearTimeout(flushTimer);
+            flushTimer = setTimeout(() => { flushLanRealtime(tId).catch(() => {}); }, 80);
+          });
+        }
       }
     }
   }

@@ -21,3 +21,11 @@ test("session bearer token is random and only its digest is persisted",()=>{
   assert.equal(tokenHash(a.token),a.hash);
   assert.notEqual(tokenHash(a.token),a.token);
 });
+
+test("verifyPin supports sha256$<hex> hashes for imported production identities", async ()=>{
+  const { createHash } = await import("node:crypto");
+  const digest = createHash("sha256").update("333333").digest("hex");
+  const stored = `sha256$${digest}`;
+  assert.equal(await verifyPin("333333", stored), true);
+  assert.equal(await verifyPin("999999", stored), false);
+});

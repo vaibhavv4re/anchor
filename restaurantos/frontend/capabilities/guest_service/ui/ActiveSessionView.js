@@ -73,8 +73,13 @@ export class ActiveSessionView {
     const unsubReopened = platformEventBus.subscribe('bill:reopened', refreshFull);
     const unsubTicket = platformEventBus.subscribe('ticket:status_changed', refreshFull);
     const unsubItem = platformEventBus.subscribe('ticket:item_status_changed', refreshFull);
+    const unsubData = platformEventBus.subscribe('data:changed', (evt) => {
+      if (!evt || !evt.collection || ['orders', 'tickets', 'production_tickets', 'table_sessions', 'bill_revisions'].includes(evt.collection)) {
+        refreshFull();
+      }
+    });
 
-    this.unsubscribeEvents.push(unsubProj, unsubState, unsubMilestone, unsubFinalized, unsubReopened, unsubTicket, unsubItem);
+    this.unsubscribeEvents.push(unsubProj, unsubState, unsubMilestone, unsubFinalized, unsubReopened, unsubTicket, unsubItem, unsubData);
   }
 
   updateKitchenAlertBanner() {

@@ -1,0 +1,871 @@
+const TOKEN_KEY = "anchor_captain_token";
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  token: sessionStorage.getItem(TOKEN_KEY) || "",
+  staff: null,
+  pin: "",
+  tab: "floor",
+  areaId: "ALL",
+  diet: "ALL",
+  category: "ALL",
+  search: "",
+  areas: [],
+  tables: [],
+  sessions: [],
+  menu: [],
+  orders: [],
+  tickets: [],
+  selectedTableId: null,
+  selectedSessionId: null,
+  seatTargetTable: null,
+  pendingLineAction: null,
+  draft: [], // [{ key, itemCode, itemName, variantId, variantName, price, quantity }]
+  es: null,
+  refreshTimer: null,
+  wakeLock: null
+};
+
+const money = (n) => `₹${Number(n || 0).toFixed(2)}`;
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+
+function toast(msg, ms = 2400) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.hidden = true; }, ms);
+}
+
+async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  const res = await fetch(path, { ...opts, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401) handleUnauthorized();
+    throw new Error(data.error || `HTTP_${res.status}`);
+  }
+  return data;
+}
+
+function handleUnauthorized() {
+  sessionStorage.removeItem(TOKEN_KEY);
+  state.token = "";
+  state.staff = null;
+  if (state.es) { state.es.close(); state.es = null; }
+  showAuth();
+}
+
+async function requestWakeLock() {
+  try {
+    if ("wakeLock" in navigator && document.visibilityState === "visible" && !state.wakeLock) {
+      state.wakeLock = await navigator.wakeLock.request("screen");
+      state.wakeLock.addEventListener("release", () => { state.wakeLock = null; });
+    }
+  } catch { /* ignore if unsupported or battery saver blocks */ }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && state.staff) requestWakeLock();
+});
+
+/* ---------------- PIN PAD AUTH ---------------- */
+function renderPinPad() {
+  const pad = $("pin-pad");
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "CLR", "0", "GO"];
+  pad.innerHTML = keys.map((k) => {
+    const label = k === "CLR" ? "⌫" : k === "GO" ? "✓" : k;
+    return `<button type="button" class="pin-key" data-key="${k}">${label}</button>`;
+  }).join("");
+  pad.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-key]");
+    if (btn) onPinKey(btn.dataset.key);
+  });
+  renderPinDots();
+}
+
+function renderPinDots() {
+  const dots = $("pin-dots");
+  const len = Math.max(4, state.pin.length);
+  dots.innerHTML = Array.from({ length: len }, (_, i) =>
+    `<span class="pin-dot ${i < state.pin.length ? "filled" : ""}"></span>`
+  ).join("");
+}
+
+function onPinKey(k) {
+  $("login-err").textContent = "";
+  if (k === "CLR") {
+    state.pin = state.pin.slice(0, -1);
+    renderPinDots();
+    return;
+  }
+  if (k === "GO") {
+    submitPin();
+    return;
+  }
+  if (state.pin.length < 8) {
+    state.pin += k;
+    renderPinDots();
+    if (state.pin.length === 4) {
+      // Allow 4-digit auto-submit feel if user taps quickly, or wait for GO; keep explicit GO + 4-digit?
+    }
+  }
+}
+
+async function submitPin() {
+  if (!state.pin) return;
+  try {
+    const res = await api("/api/auth/login", { method: "POST", body: JSON.stringify({ pin: state.pin }) });
+    state.token = res.token;
+    state.staff = res.staff;
+    state.pin = "";
+    sessionStorage.setItem(TOKEN_KEY, state.token);
+    renderPinDots();
+    await enterWorkspace();
+  } catch (err) {
+    state.pin = "";
+    renderPinDots();
+    $("login-err").textContent = err.message === "INVALID_PIN" ? "Invalid PIN. Try again." : err.message;
+  }
+}
+
+document.addEventListener("keydown", (e) => {
+  if ($("cap-login").hidden) return;
+  if (/^[0-9]$/.test(e.key)) onPinKey(e.key);
+  else if (e.key === "Backspace") onPinKey("CLR");
+  else if (e.key === "Enter") onPinKey("GO");
+});
+
+function showAuth() {
+  $("cap-login").hidden = false;
+  $("cap-main").hidden = true;
+  $("cap-tabs").hidden = true;
+  $("cap-user-bar").hidden = true;
+  setConn(false, "Signed out");
+}
+
+function setConn(ok, text) {
+  const el = $("cap-conn");
+  el.textContent = `● ${text}`;
+  el.classList.toggle("off", !ok);
+}
+
+/* ---------------- WORKSPACE & SSE ---------------- */
+async function enterWorkspace() {
+  $("cap-login").hidden = true;
+  $("cap-main").hidden = false;
+  $("cap-tabs").hidden = false;
+  $("cap-user-bar").hidden = false;
+  $("cap-staff-label").textContent = `${state.staff?.name || "Captain"} (${state.staff?.roleId || ""})`;
+  requestWakeLock();
+  await refreshAll();
+  connectSse();
+  switchTab("floor");
+}
+
+async function refreshAll() {
+  const [floor, menuRes, ordRes] = await Promise.all([
+    api("/api/floor"),
+    api("/api/menu"),
+    api("/api/orders")
+  ]);
+  state.areas = floor.areas || [];
+  state.tables = floor.tables || [];
+  state.sessions = floor.sessions || [];
+  state.menu = (menuRes.items || []).filter((i) => i.availability_status !== "ARCHIVED");
+  state.orders = ordRes.orders || [];
+  state.tickets = ordRes.tickets || [];
+
+  if (state.selectedTableId) {
+    const liveSess = activeSessionForTable(state.selectedTableId);
+    state.selectedSessionId = liveSess ? liveSess.id : null;
+  }
+  renderAll();
+}
+
+function scheduleRefresh() {
+  clearTimeout(state.refreshTimer);
+  state.refreshTimer = setTimeout(() => {
+    refreshAll().catch(() => {});
+  }, 150);
+}
+
+function connectSse() {
+  if (state.es) state.es.close();
+  if (!state.token) return;
+  const es = new EventSource(`/api/events/stream?token=${encodeURIComponent(state.token)}`);
+  state.es = es;
+  const onEvt = () => scheduleRefresh();
+  es.addEventListener("connected", () => setConn(true, "Live LAN"));
+  for (const type of ["FLOOR_UPDATED", "ORDER_CONFIRMED", "ORDER_UPDATED", "TICKET_UPDATED", "BILL_GENERATED", "SESSION_SETTLED"]) {
+    es.addEventListener(type, onEvt);
+  }
+  es.onerror = () => setConn(false, "Reconnecting");
+}
+
+function switchTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll(".cap-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === tab);
+  });
+  $("view-floor").hidden = tab !== "floor";
+  $("view-pickup").hidden = tab !== "pickup";
+  $("view-order").hidden = tab !== "order";
+  $("tab-order-btn").hidden = !state.selectedSessionId;
+  renderAll();
+}
+
+/* ---------------- HELPERS ---------------- */
+function activeSessionForTable(tableId) {
+  return state.sessions.find((s) => s.table_id === tableId && s.status !== "CLOSED") || null;
+}
+
+function areaForTable(table) {
+  return state.areas.find((a) => a.id === table?.area_id) || null;
+}
+
+function pricingModeForSelectedTable() {
+  const table = state.tables.find((t) => t.id === state.selectedTableId);
+  const area = areaForTable(table);
+  return String(area?.pricing_mode || "AC").toUpperCase();
+}
+
+function resolveItemPrice(item, variant = null) {
+  const mode = pricingModeForSelectedTable();
+  if (variant) {
+    if (mode === "NON_AC" && variant.priceNonAC != null) return Number(variant.priceNonAC);
+    if (mode === "AC" && variant.priceAC != null) return Number(variant.priceAC);
+    return Number(variant.price ?? item.selling_price ?? 0);
+  }
+  if (mode === "NON_AC" && item.selling_price_non_ac != null) return Number(item.selling_price_non_ac);
+  if (mode === "AC" && item.selling_price_ac != null) return Number(item.selling_price_ac);
+  return Number(item.selling_price ?? 0);
+}
+
+function sessionOrders(sessionId) {
+  return state.orders.filter((o) => o.session_id === sessionId);
+}
+
+function sessionTickets(sessionId) {
+  const ordIds = new Set(sessionOrders(sessionId).map((o) => o.id));
+  return state.tickets.filter((t) => ordIds.has(t.order_id));
+}
+
+function readyTickets() {
+  return state.tickets.filter((t) => t.status === "READY");
+}
+
+function isBarItem(item) {
+  const station = String(item.routing?.station || item.routing?.kds || "").toUpperCase();
+  const cat = String(item.category || "").toUpperCase();
+  return station === "BAR" || item.tax_profile === "BAR" || cat.includes("WHISKY") || cat.includes("BEER") || cat.includes("WINE") || cat.includes("COCKTAIL") || cat.includes("MOCKTAIL") || cat.includes("VODKA") || cat.includes("RUM") || cat.includes("GIN") || cat.includes("BRANDY") || cat.includes("LIQUOR");
+}
+
+function countActiveOrderItems(orders) {
+  return (orders || []).reduce((count, o) => {
+    const items = Array.isArray(o.payload?.items) ? o.payload.items : [];
+    return count + items.filter((it) => it.status !== "CANCELLED" && !it.cancelled).length;
+  }, 0);
+}
+
+function deriveSessionStage(sess, orders, tickets) {
+  if (!sess) return "AVAILABLE";
+  const st = String(sess.status || "").toUpperCase();
+  const bs = String(sess.bill_status || sess.billStatus || "").toUpperCase();
+  if (st === "PAYMENT_RECEIVED" || bs === "PAID") return "PAID_CLEARING";
+  if (st === "BILL_GENERATED" || st === "PAYMENT_PENDING" || bs === "GENERATED") return "WITH_CASHIER";
+  if (st === "WAITER_REVISION_REQUIRED" || bs === "RECALLED") return "RECALLED";
+  if (countActiveOrderItems(orders) === 0) return "SEATED";
+  if (tickets.some((t) => t.status === "READY")) return "READY_PICKUP";
+  return "IN_PROGRESS";
+}
+
+/* ---------------- RENDERERS ---------------- */
+function renderAll() {
+  const ready = readyTickets();
+  const badge = $("pickup-badge");
+  badge.textContent = String(ready.length);
+  badge.hidden = ready.length === 0;
+
+  if (state.tab === "floor") renderFloor();
+  else if (state.tab === "pickup") renderPickup();
+  else if (state.tab === "order") renderOrderPad();
+}
+
+function renderFloor() {
+  const areaBar = $("area-chips");
+  const chips = [{ id: "ALL", area_name: "All Areas" }, ...state.areas];
+  areaBar.innerHTML = chips.map((a) =>
+    `<button type="button" class="chip ${state.areaId === a.id ? "active" : ""}" data-area="${esc(a.id)}">${esc(a.area_name)}${a.pricing_mode ? ` · ${esc(a.pricing_mode)}` : ""}</button>`
+  ).join("");
+
+  const tables = state.tables.filter((t) => state.areaId === "ALL" || t.area_id === state.areaId);
+  const grid = $("floor-grid");
+  if (!tables.length) {
+    grid.innerHTML = `<p class="muted">No tables configured in this area.</p>`;
+    return;
+  }
+
+  grid.innerHTML = tables.map((t) => {
+    const sess = activeSessionForTable(t.id);
+    const area = areaForTable(t);
+    let cls = "avail";
+    let pillCls = "pill-avail";
+    let pillText = "Available";
+    let label = "Tap to seat";
+    let sub = `${t.seats || 4} seats · ${area?.area_name || ""}`;
+    if (sess) {
+      const ords = sessionOrders(sess.id);
+      const tix = sessionTickets(sess.id);
+      const stage = deriveSessionStage(sess, ords, tix);
+      const readyCount = tix.filter((x) => x.status === "READY").length;
+      const total = ords.reduce((s, o) => s + Number(o.subtotal || 0), 0);
+      if (stage === "PAID_CLEARING") {
+        cls = "clearing"; pillCls = "pill-clearing"; pillText = "Paid · Clear";
+        label = `Settled · ${money(total)}`;
+      } else if (stage === "WITH_CASHIER") {
+        cls = "bill"; pillCls = "pill-bill"; pillText = "With Cashier";
+        label = `Awaiting Payment · ${money(total)}`;
+      } else if (stage === "RECALLED") {
+        cls = "recalled"; pillCls = "pill-recalled"; pillText = "Recalled";
+        label = `Edit Bill · ${money(total)}`;
+      } else if (stage === "READY_PICKUP") {
+        cls = "ready"; pillCls = "pill-ready"; pillText = `${readyCount} Ready`;
+        label = `Ready Pickup · ${money(total)}`;
+      } else if (stage === "IN_PROGRESS") {
+        cls = "active"; pillCls = "pill-active"; pillText = "Ordering";
+        label = `Ordered · ${money(total)}`;
+      } else {
+        cls = "active"; pillCls = "pill-active"; pillText = "Seated";
+        label = `Seated (${sess.guest_count || 1} guests)`;
+      }
+      sub = `${sess.guest_count || 1} guests · ${area?.pricing_mode || "AC"}`;
+    }
+    return `<button type="button" class="table-card ${cls}" data-table="${esc(t.id)}">
+      <div class="table-card-top">
+        <strong>${esc(t.table_number || t.table_code)}</strong>
+        <span class="table-pill ${pillCls}">${esc(pillText)}</span>
+      </div>
+      <small>${esc(label)}</small>
+      <span class="muted" style="font-size:.74rem">${esc(sub)}</span>
+    </button>`;
+  }).join("");
+}
+
+function renderPickup() {
+  const list = $("pickup-list");
+  const ready = readyTickets();
+  if (!ready.length) {
+    list.innerHTML = `<p class="muted">No dishes or drinks waiting for pickup right now.</p>`;
+    return;
+  }
+  list.innerHTML = ready.map((t) => {
+    const ord = state.orders.find((o) => o.id === t.order_id);
+    const sess = ord ? state.sessions.find((s) => s.id === ord.session_id) : null;
+    const tbl = sess ? state.tables.find((x) => x.id === sess.table_id) : null;
+    const items = t.payload?.items || ord?.payload?.items || [];
+    const lines = items.map((i) => `${i.quantity || 1}× ${i.itemName || i.itemCode}${i.variantName ? ` (${i.variantName})` : ""}`).join(", ");
+    return `<div class="pickup-card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>${esc(tbl ? (tbl.table_number || tbl.table_code) : "Table")}</strong>
+        <span class="st-pill st-READY">${esc(t.station)} READY</span>
+      </div>
+      <div>${esc(lines || "Order ready")}</div>
+      <button type="button" class="btn-serve" data-serve-ticket="${esc(t.id)}">✓ Mark Served</button>
+    </div>`;
+  }).join("");
+}
+
+function renderOrderPad() {
+  const table = state.tables.find((t) => t.id === state.selectedTableId);
+  const sess = state.sessions.find((s) => s.id === state.selectedSessionId) || activeSessionForTable(state.selectedTableId);
+  if (!table || !sess) {
+    switchTab("floor");
+    return;
+  }
+  const orders = sessionOrders(sess.id);
+  const tickets = sessionTickets(sess.id);
+  const stage = deriveSessionStage(sess, orders, tickets);
+  const isWithCashier = stage === "WITH_CASHIER";
+  const isPaidClearing = stage === "PAID_CLEARING";
+  const isRecalled = stage === "RECALLED";
+  const isLocked = isWithCashier || isPaidClearing;
+
+  const area = areaForTable(table);
+  $("ord-table-title").textContent = table.table_number || table.table_code;
+  $("ord-table-meta").textContent = `${area?.area_name || ""} · ${area?.pricing_mode || "AC"} · ${sess.guest_count || 1} guests · ${stage.replace("_", " ")}`;
+
+  const banner = $("session-stage-banner");
+  banner.className = "stage-banner";
+  if (isWithCashier) {
+    banner.hidden = false;
+    banner.classList.add("banner-cashier");
+    banner.textContent = "🧾 With Cashier — Awaiting payment settlement (ordering locked).";
+  } else if (isPaidClearing) {
+    banner.hidden = false;
+    banner.classList.add("banner-clearing");
+    banner.textContent = "💜 Bill Settled & Paid — Clear table when guests leave.";
+  } else if (isRecalled) {
+    banner.hidden = false;
+    banner.classList.add("banner-recalled");
+    banner.textContent = "↩️ Bill Recalled by Cashier — Modify items and re-send bill.";
+  } else {
+    banner.hidden = true;
+  }
+
+  document.querySelector(".order-menu-pane")?.classList.toggle("locked", isLocked);
+
+  // Diet filter + search
+  document.querySelectorAll("#diet-filters .chip").forEach((c) => {
+    c.classList.toggle("active", c.dataset.diet === state.diet);
+  });
+  $("search-clear").hidden = !state.search;
+
+  const q = state.search.trim().toLowerCase();
+  const baseItems = state.menu.filter((item) => {
+    if (state.diet === "BAR" && !isBarItem(item)) return false;
+    if (state.diet === "VEG" && (isBarItem(item) || String(item.dietary_type || "").toUpperCase() !== "VEG")) return false;
+    if (state.diet === "NON_VEG" && (isBarItem(item) || String(item.dietary_type || "").toUpperCase() !== "NON_VEG")) return false;
+    if (q && !item.item_name.toLowerCase().includes(q) && !String(item.category || "").toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  const categories = ["ALL", ...new Set(baseItems.map((i) => i.category).filter(Boolean))];
+  if (!categories.includes(state.category)) state.category = "ALL";
+  $("cat-chips").innerHTML = categories.map((c) =>
+    `<button type="button" class="chip ${state.category === c ? "active" : ""}" data-cat="${esc(c)}">${esc(c === "ALL" ? "All Categories" : c)}</button>`
+  ).join("");
+
+  const visible = baseItems.filter((i) => state.category === "ALL" || i.category === state.category);
+  $("menu-grid").innerHTML = visible.length
+    ? visible.map((item) => {
+        const price = item.has_variants && item.variants?.length
+          ? `From ${money(Math.min(...item.variants.map((v) => resolveItemPrice(item, v))))}`
+          : money(resolveItemPrice(item));
+        const dietDot = isBarItem(item) ? "🍸" : String(item.dietary_type).toUpperCase() === "VEG" ? "🟢" : "🔴";
+        return `<button type="button" class="menu-card" data-item="${esc(item.item_code)}">
+          <div style="font-size:.75rem;color:var(--muted)">${dietDot} ${esc(item.category || "")}</div>
+          <strong>${esc(item.item_name)}</strong>
+          <span class="price">${esc(price)}</span>
+        </button>`;
+      }).join("")
+    : `<p class="muted">No matching items.</p>`;
+
+  // Draft list
+  const draftEl = $("draft-list");
+  draftEl.innerHTML = state.draft.length
+    ? state.draft.map((d) => `<div class="draft-row">
+        <div>
+          <strong>${esc(d.itemName)}</strong>
+          ${d.variantName ? `<div class="muted" style="font-size:.78rem">${esc(d.variantName)}</div>` : ""}
+          <div class="muted" style="font-size:.78rem">${money(d.price * d.quantity)}</div>
+        </div>
+        <div class="stepper">
+          <button type="button" class="step-btn" data-step="${esc(d.key)}" data-delta="-1">−</button>
+          <strong>${d.quantity}</strong>
+          <button type="button" class="step-btn" data-step="${esc(d.key)}" data-delta="1">+</button>
+        </div>
+      </div>`).join("")
+    : `<p class="muted" style="margin:0;font-size:.85rem">Tap dishes or drinks on the left to add.</p>`;
+
+  // Live KOT/BOT items
+  const ticketByOrd = new Map();
+  for (const t of tickets) ticketByOrd.set(`${t.order_id}:${t.station}`, t);
+
+  const liveRows = [];
+  for (const o of orders) {
+    const items = o.payload?.items || [];
+    for (const it of items) {
+      const menuItem = state.menu.find((m) => m.item_code === it.itemCode);
+      const station = it.station || (menuItem && isBarItem(menuItem) ? "BAR" : "KITCHEN");
+      const t = ticketByOrd.get(`${o.id}:${station}`) || tickets.find((x) => x.order_id === o.id);
+      const isCancelled = it.status === "CANCELLED" || Boolean(it.cancelled);
+      const st = isCancelled ? "CANCELLED" : (t?.status || "QUEUED");
+      const lineId = it.id || it.lineItemId || "";
+      const label = `${it.quantity || 1}× ${it.itemName || it.itemCode}${it.variantName ? ` (${it.variantName})` : ""}`;
+      liveRows.push(`<div class="live-row ${isCancelled ? "is-cancelled" : ""}">
+        <span><strong>${it.quantity || 1}×</strong> ${esc(it.itemName || it.itemCode)}${it.variantName ? ` (${esc(it.variantName)})` : ""}</span>
+        <span class="live-actions">
+          <span class="st-pill st-${esc(st)}">${esc(it.transferStatus === "TRANSFERRED_OUT" ? "MOVED" : st)}</span>
+          ${!isCancelled && st === "READY" && t ? `<button type="button" class="act-mini" data-serve-ticket="${esc(t.id)}">Serve</button>` : ""}
+          ${!isCancelled && !isLocked && st === "QUEUED" && lineId ? `<button type="button" class="act-mini" title="Move to another table" data-move-order="${esc(o.id)}" data-move-line="${esc(lineId)}" data-move-name="${esc(label)}">⇄</button>` : ""}
+          ${!isCancelled && !isLocked && lineId ? `<button type="button" class="act-mini danger" title="Cancel item" data-cancel-order="${esc(o.id)}" data-cancel-line="${esc(lineId)}" data-cancel-name="${esc(label)}" data-cancel-status="${esc(st)}">✕</button>` : ""}
+        </span>
+      </div>`);
+    }
+  }
+  $("live-items-list").innerHTML = liveRows.length ? liveRows.join("") : `<p class="muted" style="margin:0;font-size:.85rem">No orders fired yet.</p>`;
+
+  const confirmedTotal = orders.reduce((s, o) => s + Number(o.subtotal || 0), 0);
+  const draftTotal = state.draft.reduce((s, d) => s + d.price * d.quantity, 0);
+  const activeItems = countActiveOrderItems(orders);
+  $("session-total").textContent = money(confirmedTotal + draftTotal);
+
+  $("btn-swap-table").hidden = isLocked;
+  $("btn-fire-order").hidden = isPaidClearing;
+  $("btn-fire-order").disabled = isLocked || state.draft.length === 0;
+  $("btn-clear-table").hidden = !isPaidClearing;
+
+  const sendBtn = $("btn-send-cashier");
+  sendBtn.hidden = isPaidClearing;
+  sendBtn.disabled = activeItems === 0 || isLocked;
+  sendBtn.textContent = isWithCashier ? "With Cashier ✓" : isRecalled ? "Re-send Bill to Cashier" : "Send Bill to Cashier";
+
+  $("btn-close-empty").hidden = activeItems > 0 || isLocked;
+}
+
+/* ---------------- ACTIONS ---------------- */
+function openSeatModal(table) {
+  state.seatTargetTable = table;
+  $("seat-modal-title").textContent = `Seat ${table.table_number || table.table_code}`;
+  $("seat-modal").hidden = false;
+}
+
+async function seatAndOpenTable(guestCount) {
+  const table = state.seatTargetTable;
+  $("seat-modal").hidden = true;
+  if (!table) return;
+  try {
+    const res = await api("/api/sessions", {
+      method: "POST",
+      body: JSON.stringify({ tableId: table.id, guestCount, status: "GUESTS_SEATED" })
+    });
+    state.selectedTableId = table.id;
+    state.selectedSessionId = res.session.id;
+    state.draft = [];
+    await refreshAll();
+    switchTab("order");
+    toast(`${table.table_number || table.table_code} seated (${guestCount} guests)`);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function addToDraft(item, variant = null) {
+  const price = resolveItemPrice(item, variant);
+  const key = `${item.item_code}::${variant?.id || ""}`;
+  const existing = state.draft.find((d) => d.key === key);
+  if (existing) existing.quantity += 1;
+  else {
+    state.draft.push({
+      key,
+      itemCode: item.item_code,
+      itemName: item.item_name,
+      variantId: variant?.id || null,
+      variantName: variant?.name || null,
+      price,
+      quantity: 1
+    });
+  }
+  renderOrderPad();
+}
+
+function openVariantModal(item) {
+  $("var-item-name").textContent = item.item_name;
+  $("var-list").innerHTML = (item.variants || []).map((v) =>
+    `<button type="button" class="var-btn" data-var-id="${esc(v.id)}">
+      <span>${esc(v.name)}</span>
+      <span class="price">${esc(money(resolveItemPrice(item, v)))}</span>
+    </button>`
+  ).join("");
+  $("var-list").dataset.itemCode = item.item_code;
+  $("variant-modal").hidden = false;
+}
+
+async function fireDraftOrder() {
+  if (!state.selectedSessionId || !state.draft.length) return;
+  const btn = $("btn-fire-order");
+  btn.disabled = true;
+  try {
+    await api("/api/orders", {
+      method: "POST",
+      body: JSON.stringify({
+        sessionId: state.selectedSessionId,
+        idempotencyKey: crypto.randomUUID(),
+        items: state.draft.map((d) => ({
+          itemCode: d.itemCode,
+          variantId: d.variantId,
+          variantName: d.variantName,
+          quantity: d.quantity
+        }))
+      })
+    });
+    state.draft = [];
+    await refreshAll();
+    toast("KOT / BOT fired to Kitchen & Bar!");
+  } catch (err) {
+    toast(`Order failed: ${err.message}`);
+  } finally {
+    btn.disabled = state.draft.length === 0;
+  }
+}
+
+async function markTicketServed(ticketId) {
+  try {
+    await api(`/api/production/tickets/${encodeURIComponent(ticketId)}/state`, {
+      method: "POST",
+      body: JSON.stringify({ status: "SERVED" })
+    });
+    await refreshAll();
+    toast("Marked as Served");
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+async function sendBillToCashier() {
+  if (!state.selectedSessionId) return;
+  try {
+    await api(`/api/sessions/${encodeURIComponent(state.selectedSessionId)}/bill-revisions`, {
+      method: "POST",
+      body: JSON.stringify({ discountRecords: [], includeServiceCharge: true })
+    });
+    await api(`/api/sessions/${encodeURIComponent(state.selectedSessionId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "BILL_GENERATED", billStatus: "GENERATED" })
+    });
+    state.selectedTableId = null;
+    state.selectedSessionId = null;
+    state.draft = [];
+    await refreshAll();
+    switchTab("floor");
+    toast("Bill sent to Cashier");
+  } catch (err) {
+    toast(`Bill failed: ${err.message}`);
+  }
+}
+
+async function closeSessionAndReturnFloor(msg) {
+  if (!state.selectedSessionId) return;
+  try {
+    await api(`/api/sessions/${encodeURIComponent(state.selectedSessionId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "CLOSED" })
+    });
+    state.selectedTableId = null;
+    state.selectedSessionId = null;
+    state.draft = [];
+    await refreshAll();
+    switchTab("floor");
+    toast(msg);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function openSwapTableModal() {
+  const occupiedIds = new Set(state.sessions.map((s) => s.table_id));
+  const avail = state.tables.filter((t) => !occupiedIds.has(t.id));
+  const list = $("swap-table-list");
+  list.innerHTML = avail.length
+    ? avail.map((t) => {
+        const area = areaForTable(t);
+        return `<button type="button" class="var-btn" data-swap-target="${esc(t.id)}">
+          <span>${esc(t.table_number || t.table_code)}</span>
+          <span class="muted" style="font-size:.82rem">${esc(area?.area_name || "")} · ${esc(area?.pricing_mode || "AC")}</span>
+        </button>`;
+      }).join("")
+    : `<p class="muted">No available tables right now.</p>`;
+  $("swap-table-modal").hidden = false;
+}
+
+async function executeSwapTable(targetTableId) {
+  $("swap-table-modal").hidden = true;
+  if (!state.selectedSessionId || !targetTableId) return;
+  try {
+    const res = await api(`/api/sessions/${encodeURIComponent(state.selectedSessionId)}/transfer`, {
+      method: "POST",
+      body: JSON.stringify({ targetTableId })
+    });
+    state.selectedTableId = targetTableId;
+    await refreshAll();
+    toast(`Swapped to ${res.transfer?.toTableCode || "new table"}`);
+  } catch (err) {
+    toast(`Swap failed: ${err.message}`);
+  }
+}
+
+function openMoveItemModal(orderId, lineId, itemName) {
+  state.pendingLineAction = { orderId, lineId, itemName };
+  $("move-item-title").textContent = `Move: ${itemName}`;
+  const activeTargets = state.sessions.filter((s) => {
+    if (s.id === state.selectedSessionId) return false;
+    const st = String(s.status || "").toUpperCase();
+    const bs = String(s.bill_status || "").toUpperCase();
+    return !["CLOSED", "BILL_GENERATED", "PAYMENT_RECEIVED"].includes(st) && !["GENERATED", "PAID"].includes(bs);
+  });
+  const list = $("move-table-list");
+  list.innerHTML = activeTargets.length
+    ? activeTargets.map((s) => {
+        const tbl = state.tables.find((t) => t.id === s.table_id);
+        return `<button type="button" class="var-btn" data-move-sess="${esc(s.id)}">
+          <span>${esc(tbl?.table_number || s.table_code || "Table")}</span>
+          <span class="muted" style="font-size:.82rem">${s.guest_count || 1} guests</span>
+        </button>`;
+      }).join("")
+    : `<p class="muted">No other active tables available to move to.</p>`;
+  $("move-item-modal").hidden = false;
+}
+
+async function executeMoveItem(targetSessionId) {
+  $("move-item-modal").hidden = true;
+  const act = state.pendingLineAction;
+  state.pendingLineAction = null;
+  if (!act || !targetSessionId) return;
+  try {
+    const res = await api(`/api/orders/${encodeURIComponent(act.orderId)}/transfer-line`, {
+      method: "POST",
+      body: JSON.stringify({ lineId: act.lineId, targetSessionId })
+    });
+    await refreshAll();
+    toast(`Moved item to ${res.destinationTableCode || "table"}`);
+  } catch (err) {
+    toast(`Move failed: ${err.message}`);
+  }
+}
+
+function openCancelModal(orderId, lineId, itemName, ticketStatus) {
+  state.pendingLineAction = { orderId, lineId, itemName, ticketStatus };
+  $("cancel-item-title").textContent = `Cancel: ${itemName}`;
+  $("cancel-item-note").textContent = ticketStatus === "QUEUED"
+    ? "Queued item — cancels immediately on tap:"
+    : `Item is ${ticketStatus} — sends cancellation request to Kitchen/Bar:`;
+  $("cancel-modal").hidden = false;
+}
+
+async function executeCancelItem(reasonCode) {
+  $("cancel-modal").hidden = true;
+  const act = state.pendingLineAction;
+  state.pendingLineAction = null;
+  if (!act) return;
+  try {
+    const res = await api(`/api/orders/${encodeURIComponent(act.orderId)}/cancel-line`, {
+      method: "POST",
+      body: JSON.stringify({ lineId: act.lineId, reasonCode })
+    });
+    await refreshAll();
+    toast(res.status === "CANCELLED" ? "Item cancelled" : "Cancellation request sent");
+  } catch (err) {
+    toast(`Cancel failed: ${err.message}`);
+  }
+}
+
+/* ---------------- EVENTS & BOOT ---------------- */
+function bindEvents() {
+  $("cap-tabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tab]");
+    if (btn) switchTab(btn.dataset.tab);
+  });
+  $("cap-desktop-link").addEventListener("click", () => { window.location.href = "/app"; });
+  $("cap-logout").addEventListener("click", async () => {
+    await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+    handleUnauthorized();
+  });
+  $("area-chips").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-area]");
+    if (btn) { state.areaId = btn.dataset.area; renderFloor(); }
+  });
+  $("floor-grid").addEventListener("click", (e) => {
+    const card = e.target.closest("[data-table]");
+    if (!card) return;
+    const table = state.tables.find((t) => t.id === card.dataset.table);
+    if (!table) return;
+    const sess = activeSessionForTable(table.id);
+    if (!sess) { openSeatModal(table); return; }
+    state.selectedTableId = table.id;
+    state.selectedSessionId = sess.id;
+    state.draft = [];
+    switchTab("order");
+  });
+  $("guest-chips").addEventListener("click", (e) => {
+    const g = e.target.closest("[data-g]");
+    if (g) seatAndOpenTable(Number(g.dataset.g));
+  });
+  $("seat-cancel").addEventListener("click", () => { $("seat-modal").hidden = true; });
+  $("var-cancel").addEventListener("click", () => { $("variant-modal").hidden = true; });
+  $("var-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-var-id]");
+    if (!btn) return;
+    const item = state.menu.find((m) => m.item_code === $("var-list").dataset.itemCode);
+    const variant = item?.variants?.find((v) => String(v.id) === btn.dataset.varId);
+    $("variant-modal").hidden = true;
+    if (item && variant) addToDraft(item, variant);
+  });
+  $("menu-search").addEventListener("input", (e) => { state.search = e.target.value; renderOrderPad(); });
+  $("search-clear").addEventListener("click", () => { state.search = ""; $("menu-search").value = ""; renderOrderPad(); });
+  $("diet-filters").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-diet]");
+    if (btn) { state.diet = btn.dataset.diet; renderOrderPad(); }
+  });
+  $("cat-chips").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-cat]");
+    if (btn) { state.category = btn.dataset.cat; renderOrderPad(); }
+  });
+  $("menu-grid").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-item]");
+    if (!btn) return;
+    const item = state.menu.find((m) => m.item_code === btn.dataset.item);
+    if (!item) return;
+    if (item.has_variants && Array.isArray(item.variants) && item.variants.length > 0) openVariantModal(item);
+    else addToDraft(item);
+  });
+  $("draft-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-step]");
+    if (!btn) return;
+    const delta = Number(btn.dataset.delta);
+    const item = state.draft.find((d) => d.key === btn.dataset.step);
+    if (!item) return;
+    item.quantity += delta;
+    if (item.quantity <= 0) state.draft = state.draft.filter((d) => d.key !== btn.dataset.step);
+    renderOrderPad();
+  });
+  document.addEventListener("click", (e) => {
+    const serveBtn = e.target.closest("[data-serve-ticket]");
+    if (serveBtn) { markTicketServed(serveBtn.dataset.serveTicket); return; }
+    const moveBtn = e.target.closest("[data-move-line]");
+    if (moveBtn) { openMoveItemModal(moveBtn.dataset.moveOrder, moveBtn.dataset.moveLine, moveBtn.dataset.moveName); return; }
+    const cancelBtn = e.target.closest("[data-cancel-line]");
+    if (cancelBtn) { openCancelModal(cancelBtn.dataset.cancelOrder, cancelBtn.dataset.cancelLine, cancelBtn.dataset.cancelName, cancelBtn.dataset.cancelStatus); }
+  });
+  $("btn-swap-table").addEventListener("click", openSwapTableModal);
+  $("swap-cancel").addEventListener("click", () => { $("swap-table-modal").hidden = true; });
+  $("swap-table-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-swap-target]");
+    if (btn) executeSwapTable(btn.dataset.swapTarget);
+  });
+  $("move-cancel").addEventListener("click", () => { $("move-item-modal").hidden = true; });
+  $("move-table-list").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-move-sess]");
+    if (btn) executeMoveItem(btn.dataset.moveSess);
+  });
+  $("cancel-close").addEventListener("click", () => { $("cancel-modal").hidden = true; });
+  $("cancel-reasons").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-reason]");
+    if (btn) executeCancelItem(btn.dataset.reason);
+  });
+  $("btn-back-floor").addEventListener("click", () => switchTab("floor"));
+  $("btn-fire-order").addEventListener("click", fireDraftOrder);
+  $("btn-send-cashier").addEventListener("click", sendBillToCashier);
+  $("btn-clear-table").addEventListener("click", () => closeSessionAndReturnFloor("Table cleared & available"));
+  $("btn-close-empty").addEventListener("click", () => closeSessionAndReturnFloor("Table freed"));
+}
+
+async function boot() {
+  renderPinPad();
+  bindEvents();
+  if (state.token) {
+    try {
+      const me = await api("/api/me");
+      state.staff = me.staff;
+      await enterWorkspace();
+      return;
+    } catch {
+      sessionStorage.removeItem(TOKEN_KEY);
+      state.token = "";
+    }
+  }
+  showAuth();
+}
+
+boot();

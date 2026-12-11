@@ -1,0 +1,126 @@
+param(
+  [string]$ServerUrl = 'http://127.0.0.1:4100',
+  [string]$Pin = $env:ANCHOR_PRINT_PIN,
+  [string]$AgentId = $env:COMPUTERNAME,
+  [int]$PollMs = 1500
+)
+
+$ErrorActionPreference = 'Stop'
+$ServerUrl = $ServerUrl.TrimEnd('/')
+
+if (-not $Pin) {
+  $Pin = Read-Host 'Enter Staff PIN for Anchor LAN Print Agent'
+}
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public class AnchorRawPrinter {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct DOCINFOW {
+    [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;
+    [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;
+    [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;
+  }
+
+  [DllImport("winspool.drv", EntryPoint = "OpenPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool OpenPrinter(string szPrinter, out IntPtr hPrinter, IntPtr pd);
+
+  [DllImport("winspool.drv", SetLastError = true)]
+  public static extern bool ClosePrinter(IntPtr hPrinter);
+
+  [DllImport("winspool.drv", EntryPoint = "StartDocPrinterW", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern int StartDocPrinter(IntPtr hPrinter, int level, ref DOCINFOW di);
+
+  [DllImport("winspool.drv", SetLastError = true)]
+  public static extern bool EndDocPrinter(IntPtr hPrinter);
+
+  [DllImport("winspool.drv", SetLastError = true)]
+  public static extern bool StartPagePrinter(IntPtr hPrinter);
+
+  [DllImport("winspool.drv", SetLastError = true)]
+  public static extern bool EndPagePrinter(IntPtr hPrinter);
+
+  [DllImport("winspool.drv", SetLastError = true)]
+  public static extern bool WritePrinter(IntPtr hPrinter, byte[] pBytes, int dwCount, out int dwWritten);
+
+  public static void SendBytes(string printerName, byte[] bytes, string docName) {
+    IntPtr hPrinter;
+    if (!OpenPrinter(printerName, out hPrinter, IntPtr.Zero)) {
+      throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "OpenPrinter failed for " + printerName);
+    }
+    try {
+      var di = new DOCINFOW { pDocName = docName, pOutputFile = null, pDataType = "RAW" };
+      if (StartDocPrinter(hPrinter, 1, ref di) == 0) {
+        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "StartDocPrinter failed");
+      }
+      try {
+        if (!StartPagePrinter(hPrinter)) {
+          throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "StartPagePrinter failed");
+        }
+        try {
+          int written;
+          if (!WritePrinter(hPrinter, bytes, bytes.Length, out written) || written != bytes.Length) {
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "WritePrinter failed");
+          }
+        } finally {
+          EndPagePrinter(hPrinter);
+        }
+      } finally {
+        EndDocPrinter(hPrinter);
+      }
+    } finally {
+      ClosePrinter(hPrinter);
+    }
+  }
+}
+"@
+
+function Get-LanToken {
+  $body = @{ pin = $Pin } | ConvertTo-Json -Compress
+  $res = Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/auth/login" -ContentType 'application/json' -Body $body
+  return $res.token
+}
+
+Write-Host "[anchor-print-agent] AgentId=$AgentId Server=$ServerUrl"
+Write-Host "[anchor-print-agent] Local Windows printers installed on this PC:"
+try {
+  Get-Printer | Select-Object Name, PortName, DriverName | Format-Table -AutoSize
+} catch {
+  Write-Warning "Could not list printers via Get-Printer: $($_.Exception.Message)"
+}
+
+$token = Get-LanToken
+Write-Host "[anchor-print-agent] Authenticated. Listening for silent KOT/BOT print jobs..."
+
+while ($true) {
+  try {
+    $headers = @{ Authorization = "Bearer $token" }
+    $encodedAgent = [Uri]::EscapeDataString($AgentId)
+    $resp = Invoke-RestMethod -Method Get -Uri "$ServerUrl/api/print-jobs/pending?agentId=$encodedAgent" -Headers $headers
+    foreach ($job in ($resp.jobs | Where-Object { $_ -ne $null })) {
+      Write-Host "[anchor-print-agent] Printing $($job.document_type) ($($job.id)) -> $($job.target)"
+      try {
+        $bytes = [Convert]::FromBase64String($job.escpos_base64)
+        [AnchorRawPrinter]::SendBytes($job.target, $bytes, "Anchor-$($job.document_type)-$($job.id)")
+        $ackBody = @{ status = 'PRINTED' } | ConvertTo-Json -Compress
+        Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/print-jobs/$($job.id)/ack" -Headers $headers -ContentType 'application/json' -Body $ackBody | Out-Null
+        Write-Host "[anchor-print-agent] PRINTED $($job.id)"
+      } catch {
+        $errMsg = $_.Exception.Message
+        Write-Warning "[anchor-print-agent] FAILED $($job.id): $errMsg"
+        $ackBody = @{ status = 'FAILED'; error = $errMsg } | ConvertTo-Json -Compress
+        Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/print-jobs/$($job.id)/ack" -Headers $headers -ContentType 'application/json' -Body $ackBody | Out-Null
+      }
+    }
+  } catch {
+    if ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 401) {
+      Write-Warning "[anchor-print-agent] Session expired; re-authenticating..."
+      try { $token = Get-LanToken } catch { Start-Sleep -Seconds 3 }
+    } else {
+      Write-Warning "[anchor-print-agent] Poll error: $($_.Exception.Message)"
+    }
+  }
+  Start-Sleep -Milliseconds $PollMs
+}

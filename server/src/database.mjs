@@ -7,7 +7,10 @@ export const ORDERED_FILE_MIGRATIONS = [
   "003_order_idempotency",
   "004_menu_variants_and_tax",
   "005_billing_and_cashier",
-  "006_inventory_recipes_purchasing"
+  "006_inventory_recipes_purchasing",
+  "007_text_domain_ids",
+  "008_printing_and_routing",
+  "009_domain_parity_tables"
 ];
 
 export async function runMigrationsWithClient(client, readSqlFile = (name) => readFile(new URL(`./migrations/${name}.sql`, import.meta.url), "utf8")) {

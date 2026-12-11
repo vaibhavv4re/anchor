@@ -73,3 +73,146 @@ test("LanRealtimeClient connects to /api/events/stream and forwards SSE events t
   client.disconnect();
   assert.equal(client.connected, false);
 });
+
+test("LanDataAdapter getCollection normalizes rows and routes staff/employee CRUD to /api/staff", async () => {
+  const calls = [];
+  const mockFetch = async (url, opts) => {
+    calls.push({ url, method: opts.method, body: opts.body ? JSON.parse(opts.body) : null });
+    if (url.endsWith("/api/staff") && opts.method === "GET") {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          employees: [{ id: "emp-1", tenant_id: "t1", identity_id: "id-1", name: "Ritesh", role_id: "role-inventory", workspace_default: "inventory", status: "ACTIVE" }],
+          identities: [{ id: "id-1", tenant_id: "t1", employee_id: "emp-1", status: "ACTIVE" }],
+          roles: []
+        })
+      };
+    }
+    if (url.endsWith("/api/staff") && opts.method === "POST") {
+      return {
+        ok: true,
+        status: 201,
+        text: async () => JSON.stringify({
+          employee: { id: "emp-2", tenant_id: "t1", identity_id: "id-2", name: "Asha", role_id: "role-waiter", workspace_default: "waiter", status: "ACTIVE" }
+        })
+      };
+    }
+    if (url.endsWith("/api/staff/emp-2") && opts.method === "PATCH") {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          employee: { id: "emp-2", tenant_id: "t1", identity_id: "id-2", name: "Asha Updated", role_id: "role-captain", workspace_default: "waiter", status: "ACTIVE" }
+        })
+      };
+    }
+    if (url.endsWith("/api/staff/emp-2") && opts.method === "DELETE") {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, id: "emp-2", status: "ARCHIVED" }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({}) };
+  };
+
+  const adapter = new LanDataAdapter({
+    baseUrl: "http://127.0.0.1:4100",
+    fetch: mockFetch,
+    getToken: () => "lan-tok-staff"
+  });
+
+  const empRes = await adapter.getCollection("employees", "t1");
+  assert.equal(empRes.success, true);
+  assert.equal(empRes.data[0].identityId, "id-1");
+  assert.equal(empRes.data[0].roleId, "role-inventory");
+
+  await adapter.create("identities", { id: "id-2", pin_hash: "a".repeat(64) });
+  const created = await adapter.create("employees", { id: "emp-2", identityId: "id-2", name: "Asha", roleId: "role-waiter" });
+  assert.equal(created.name, "Asha");
+  assert.equal(calls.find(c => c.method === "POST").body.pinHash, "a".repeat(64));
+
+  const updated = await adapter.update("employees", "emp-2", { name: "Asha Updated", roleId: "role-captain" });
+  assert.equal(updated.roleId, "role-captain");
+
+  const deleted = await adapter.delete("employees", "emp-2");
+  assert.equal(deleted.deleted, true);
+});
+
+test("DataGateway in lanAuthoritative mode writes DB-first and rejects without local cache masking on error", async () => {
+  const { DataGateway } = await import("../../businessos/platform/data/dataGateway.js");
+  const { platformEventBus, PlatformEventTypes } = await import("../../businessos/platform/events/platformEvents.js");
+
+  const localRows = [];
+  const localAdapter = {
+    getCollection: () => [...localRows],
+    getById: (_col, id) => localRows.find(r => r.id === id) || null,
+    create: (_col, r) => { localRows.push(r); return r; },
+    update: (_col, id, patch) => {
+      const idx = localRows.findIndex(r => r.id === id);
+      if (idx >= 0) localRows[idx] = { ...localRows[idx], ...patch };
+      return patch;
+    },
+    delete: () => true
+  };
+
+  const notifications = [];
+  const unsub = platformEventBus.subscribe(PlatformEventTypes.NOTIFICATION_EMITTED, (env) => {
+    notifications.push(env.payload || env);
+  });
+
+  const failingGateway = new DataGateway({
+    lanAuthoritative: true,
+    isOnline: true,
+    localAdapter,
+    cloudAdapter: {
+      create: async () => { throw new Error("DB_CONSTRAINT_ERROR"); },
+      update: async () => { throw new Error("ORDER_NOT_FOUND"); },
+      delete: async () => { throw new Error("FORBIDDEN"); }
+    }
+  });
+
+  await assert.rejects(() => failingGateway.create("orders", { id: "ord-bad" }), /DB_CONSTRAINT_ERROR/);
+  assert.equal(localRows.length, 0);
+  assert.equal(notifications.some(n => n.type === "error" && n.message.includes("DB_CONSTRAINT_ERROR")), true);
+  unsub();
+});
+
+test("DataGateway in lanAuthoritative mode replaces stale local rows when PostgreSQL returns empty []", async () => {
+  const { DataGateway } = await import("../../businessos/platform/data/dataGateway.js");
+
+  let store = [{ id: "sess-closed", tableCode: "D-08", status: "BILL_GENERATED" }];
+  const localAdapter = {
+    getCollection: () => [...store],
+    setCollection: (_col, next) => { store = [...next]; }
+  };
+
+  const gw = new DataGateway({
+    lanAuthoritative: true,
+    isOnline: true,
+    localAdapter,
+    cloudAdapter: {
+      getCollection: async () => ({ success: true, data: [] })
+    }
+  });
+
+  const rows = await gw.getCollection("table_sessions", "tenant_h0qc7wf");
+  assert.deepEqual(rows, []);
+  assert.deepEqual(store, []);
+});
+
+test("LanDataAdapter routes Slice A/B/C collections to /api/collections/:name", async () => {
+  const calls = [];
+  const mockFetch = async (url, opts) => {
+    calls.push({ url, method: opts.method });
+    if (opts.method === "GET") return { ok: true, status: 200, text: async () => JSON.stringify({ items: [{ id: "rec-1", status: "OPEN" }] }) };
+    return { ok: true, status: 201, text: async () => JSON.stringify({ item: { id: "rec-1", status: "OPEN" } }) };
+  };
+  const adapter = new LanDataAdapter({ baseUrl: "http://127.0.0.1:4100", fetch: mockFetch, getToken: () => "tok" });
+  for (const col of ["cancellation_requests", "shift_registers", "purchase_orders", "system_config", "retail_products"]) {
+    const listRes = await adapter.getCollection(col, "t1");
+    assert.equal(listRes.success, true);
+    assert.equal(listRes.data[0].id, "rec-1");
+    await adapter.create(col, { id: "rec-1" });
+    await adapter.update(col, "rec-1", { status: "CLOSED" });
+  }
+  assert.ok(calls.some(c => c.url.endsWith("/api/collections/cancellation_requests") && c.method === "POST"));
+  assert.ok(calls.some(c => c.url.endsWith("/api/collections/shift_registers/rec-1") && c.method === "PATCH"));
+});

@@ -127,14 +127,16 @@ export class ConnectivityManager {
       return;
     }
     try {
-      const rest = runtimeConfig.getRestUrl().replace(/\/+$/, '');
-      const url = `${rest}/identities?select=id&limit=1`;
+      const lanMode = runtimeConfig.isLanModeEnabled();
+      const url = lanMode
+        ? '/health/ready'
+        : `${runtimeConfig.getRestUrl().replace(/\/+$/, '')}/identities?select=id&limit=1`;
       const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
       const timer = controller ? setTimeout(() => controller.abort(), this.PROBE_TIMEOUT_MS) : null;
       const resp = await fetch(url, {
         method: 'GET',
         cache: 'no-store',
-        headers: runtimeConfig.getAuthHeaders({ Accept: 'application/json' }),
+        headers: lanMode ? { Accept: 'application/json' } : runtimeConfig.getAuthHeaders({ Accept: 'application/json' }),
         signal: controller ? controller.signal : undefined
       });
       if (timer) clearTimeout(timer);
@@ -164,7 +166,8 @@ export class ConnectivityManager {
       console.log('✅ [ConnectivityManager] Reachability restored.');
       this.notifyOnline();
     } else if (!reachable && this.networkState !== NetworkStates.OFFLINE) {
-      console.warn(`⚠️ [ConnectivityManager] Supabase unreachable${status ? ' (status ' + status + ')' : ''}; switching to OFFLINE.`);
+      const target = runtimeConfig.isLanModeEnabled() ? 'Local LAN server' : 'Supabase';
+      console.warn(`⚠️ [ConnectivityManager] ${target} unreachable${status ? ' (status ' + status + ')' : ''}; switching to OFFLINE.`);
       this.notifyOffline();
     } else {
       // No transition: keep listeners informed of the current diagnostics.
@@ -221,7 +224,7 @@ export class ConnectivityManager {
   notifyOnline() {
     const wasOffline = this.networkState === NetworkStates.OFFLINE;
     this.networkState = NetworkStates.ONLINE;
-    this.dataSource = DataSources.SUPABASE;
+    this.dataSource = runtimeConfig.isLanModeEnabled() ? 'LOCAL_PG' : DataSources.SUPABASE;
     if (wasOffline) {
       this.syncState = SyncStates.SYNCING;
     }

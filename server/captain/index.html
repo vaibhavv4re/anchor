@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#0b1220">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Anchor Captain · Tablet</title>
+  <link rel="manifest" href="/captain/manifest.webmanifest">
+  <link rel="icon" href="/captain/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/captain/styles.css">
+</head>
+<body>
+  <div id="app" class="cap-shell">
+    <!-- Top Bar -->
+    <header class="cap-topbar">
+      <div class="cap-brand">
+        <span class="cap-logo">⚓</span>
+        <div>
+          <strong>ANCHOR CAPTAIN</strong>
+          <small id="cap-conn" class="conn-pill">● Connecting</small>
+        </div>
+      </div>
+
+      <nav id="cap-tabs" class="cap-tabs" hidden>
+        <button type="button" class="cap-tab active" data-tab="floor">🪑 Floor</button>
+        <button type="button" class="cap-tab" data-tab="pickup">🛎️ Pickup <span id="pickup-badge" class="badge" hidden>0</span></button>
+        <button type="button" class="cap-tab" data-tab="order" id="tab-order-btn" hidden>🍽️ Order Pad</button>
+      </nav>
+
+      <div id="cap-user-bar" class="cap-user-bar" hidden>
+        <span id="cap-staff-label" class="staff-chip">Staff</span>
+        <button type="button" id="cap-desktop-link" class="btn-ghost" title="Switch to Full Desktop UI">Desktop</button>
+        <button type="button" id="cap-logout" class="btn-ghost danger">Sign out</button>
+      </div>
+    </header>
+
+    <!-- PIN Login -->
+    <section id="cap-login" class="cap-login-wrap">
+      <div class="cap-login-card">
+        <h1>Captain Tablet Sign In</h1>
+        <p class="muted">Local LAN · Instant Sync · 10" Touch Mode</p>
+        <div id="pin-dots" class="pin-dots"></div>
+        <div id="pin-pad" class="pin-pad"></div>
+        <p id="login-err" class="err-msg"></p>
+      </div>
+    </section>
+
+    <!-- Workspace -->
+    <main id="cap-main" class="cap-main" hidden>
+      <!-- FLOOR VIEW -->
+      <section id="view-floor" class="cap-view">
+        <div class="area-bar" id="area-chips"></div>
+        <div class="status-legend">
+          <span class="leg avail">Available</span>
+          <span class="leg active">Active / Ordered</span>
+          <span class="leg ready">Ready Pickup</span>
+          <span class="leg bill">With Cashier</span>
+          <span class="leg clearing">Paid · Clearing</span>
+        </div>
+        <div id="floor-grid" class="floor-grid"></div>
+      </section>
+
+      <!-- READY PICKUP VIEW -->
+      <section id="view-pickup" class="cap-view" hidden>
+        <div class="section-head">
+          <h2>Ready for Pickup</h2>
+          <p class="muted">Tap "Mark Served" as soon as dishes/drinks reach the table.</p>
+        </div>
+        <div id="pickup-list" class="pickup-grid"></div>
+      </section>
+
+      <!-- SPLIT-SCREEN ORDER PAD (10" LANDSCAPE) -->
+      <section id="view-order" class="cap-view cap-order-split" hidden>
+        <!-- Left: Menu & Categories -->
+        <div class="order-menu-pane">
+          <div class="menu-controls">
+            <div class="search-wrap">
+              <input id="menu-search" type="search" placeholder="Search dishes, drinks, whisky, cocktails...">
+              <button type="button" id="search-clear" class="btn-clear" hidden>✕</button>
+            </div>
+            <div id="diet-filters" class="diet-chips">
+              <button type="button" class="chip active" data-diet="ALL">All</button>
+              <button type="button" class="chip" data-diet="VEG">🟢 Veg</button>
+              <button type="button" class="chip" data-diet="NON_VEG">🔴 Non-Veg</button>
+              <button type="button" class="chip" data-diet="BAR">🍸 Bar</button>
+            </div>
+          </div>
+          <div id="cat-chips" class="cat-chips"></div>
+          <div id="menu-grid" class="menu-grid"></div>
+        </div>
+
+        <!-- Right: Table Session, Live KOT/BOT, Draft Cart & Billing -->
+        <aside class="order-cart-pane">
+          <div class="cart-header">
+            <div>
+              <h2 id="ord-table-title">Table</h2>
+              <small id="ord-table-meta" class="muted"></small>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button type="button" id="btn-swap-table" class="btn-ghost" title="Swap / Transfer Table">⇄ Swap</button>
+              <button type="button" id="btn-back-floor" class="btn-ghost">← Floor</button>
+            </div>
+          </div>
+
+          <div id="session-stage-banner" class="stage-banner" hidden></div>
+
+          <div class="cart-scroll">
+            <div class="pane-block">
+              <div class="block-title">Draft Order</div>
+              <div id="draft-list" class="draft-list"></div>
+            </div>
+
+            <div class="pane-block">
+              <div class="block-title">Live KOT / BOT Items</div>
+              <div id="live-items-list" class="live-items-list"></div>
+            </div>
+          </div>
+
+          <div class="cart-footer">
+            <div class="total-row">
+              <span>Session Total</span>
+              <strong id="session-total">₹0.00</strong>
+            </div>
+            <button type="button" id="btn-fire-order" class="btn-fire" disabled>Confirm &amp; Fire KOT/BOT</button>
+            <button type="button" id="btn-clear-table" class="btn-clear-table" hidden>✓ Clear Table &amp; Mark Available</button>
+            <div class="footer-actions">
+              <button type="button" id="btn-send-cashier" class="btn-secondary">Send Bill to Cashier</button>
+              <button type="button" id="btn-close-empty" class="btn-ghost danger" hidden>Free Empty Table</button>
+            </div>
+          </div>
+        </aside>
+      </section>
+    </main>
+
+    <!-- Seat Guests Modal -->
+    <div id="seat-modal" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <h2 id="seat-modal-title">Seat Table</h2>
+        <p class="muted">Tap guest count to open table and start ordering:</p>
+        <div id="guest-chips" class="guest-chips">
+          <button type="button" class="g-chip" data-g="1">1</button>
+          <button type="button" class="g-chip" data-g="2">2</button>
+          <button type="button" class="g-chip" data-g="3">3</button>
+          <button type="button" class="g-chip" data-g="4">4</button>
+          <button type="button" class="g-chip" data-g="6">6</button>
+          <button type="button" class="g-chip" data-g="8">8</button>
+        </div>
+        <button type="button" id="seat-cancel" class="btn-ghost full">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Variant Picker Modal -->
+    <div id="variant-modal" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <h2 id="var-item-name">Select Option</h2>
+        <div id="var-list" class="var-list"></div>
+        <button type="button" id="var-cancel" class="btn-ghost full">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Swap Table Modal -->
+    <div id="swap-table-modal" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <h2 id="swap-modal-title">Swap / Transfer Table</h2>
+        <p class="muted">Tap an available table to move this session:</p>
+        <div id="swap-table-list" class="var-list modal-scroll"></div>
+        <button type="button" id="swap-cancel" class="btn-ghost full">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Move Item Modal -->
+    <div id="move-item-modal" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <h2 id="move-item-title">Move Item to Table</h2>
+        <p class="muted">Tap an active destination table (queued items only):</p>
+        <div id="move-table-list" class="var-list modal-scroll"></div>
+        <button type="button" id="move-cancel" class="btn-ghost full">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Cancel Item Modal -->
+    <div id="cancel-modal" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <h2 id="cancel-item-title">Cancel Item</h2>
+        <p id="cancel-item-note" class="muted">Tap a reason to cancel or request cancellation:</p>
+        <div id="cancel-reasons" class="var-list">
+          <button type="button" class="var-btn" data-reason="GUEST_CHANGED_MIND"><span>Guest Changed Mind</span></button>
+          <button type="button" class="var-btn" data-reason="WRONG_ENTRY"><span>Wrong Order Entry</span></button>
+          <button type="button" class="var-btn" data-reason="OUT_OF_STOCK"><span>Item Unavailable</span></button>
+          <button type="button" class="var-btn" data-reason="KITCHEN_DELAY"><span>Delay / Wait Time</span></button>
+        </div>
+        <button type="button" id="cancel-close" class="btn-ghost full">Back</button>
+      </div>
+    </div>
+
+    <div id="toast" class="cap-toast" hidden></div>
+  </div>
+  <script type="module" src="/captain/app.js"></script>
+</body>
+</html>

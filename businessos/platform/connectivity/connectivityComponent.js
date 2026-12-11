@@ -5,6 +5,7 @@
  * and detailed Connection Status inspection modal across all RestaurantOS workspaces.
  */
 
+import { runtimeConfig } from '../cloud/runtimeConfig.js';
 import { connectivityManager, NetworkStates, SyncStates, DataSources } from './connectivityManager.js';
 
 export class ConnectivityComponent {
@@ -214,8 +215,9 @@ export class ConnectivityComponent {
   }
 
   renderBadgeHTML(diag) {
+    const lanMode = runtimeConfig.isLanModeEnabled();
     let badgeStyle = 'background:rgba(16, 185, 129, 0.15); color:#10b981; border:1px solid rgba(16, 185, 129, 0.3);';
-    let label = '🟢 Online';
+    let label = lanMode ? '🟢 LAN Live' : '🟢 Online';
 
     if (diag.networkState === NetworkStates.OFFLINE) {
       badgeStyle = 'background:rgba(239, 68, 68, 0.2); color:#f87171; border:1px solid rgba(239, 68, 68, 0.4);';
@@ -230,7 +232,7 @@ export class ConnectivityComponent {
     } else if (diag.syncState === SyncStates.SYNC_ATTENTION) {
       badgeStyle = 'background:rgba(239, 68, 68, 0.25); color:#fca5a5; border:1px solid #ef4444;';
       label = `🔴 Sync Attention (${diag.pendingSyncCount})`;
-    } else if (diag.pendingSyncCount > 0) {
+    } else if (!lanMode && diag.pendingSyncCount > 0) {
       // Online, not mid-flush, but the retry queue is non-empty (fast-flush
       // window or a backed-off ERROR job). Never render a silent green while
       // writes are still waiting to land - show the count + "retrying".
@@ -255,15 +257,18 @@ export class ConnectivityComponent {
       ? new Date(currentDiag.lastCloudSyncTimestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       : 'Not yet synchronized in this session';
 
-    let statusBadge = '<span style="background:#064e3b; color:#34d399; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">🟢 ONLINE</span>';
-    let dataSrcLabel = 'SUPABASE';
-    let dataSrcSub = 'Cloud Authoritative';
-    let syncStatusText = currentDiag.pendingSyncCount > 0
+    const lanMode = runtimeConfig.isLanModeEnabled();
+    let statusBadge = `<span style="background:#064e3b; color:#34d399; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">${lanMode ? '🟢 LAN LIVE' : '🟢 ONLINE'}</span>`;
+    let dataSrcLabel = lanMode ? 'LOCAL_PG' : 'SUPABASE';
+    let dataSrcSub = lanMode ? 'Local PostgreSQL Authoritative' : 'Cloud Authoritative';
+    let syncStatusText = (!lanMode && currentDiag.pendingSyncCount > 0)
       ? `${currentDiag.pendingSyncCount} ${currentDiag.pendingSyncCount === 1 ? 'change' : 'changes'} queued for sync`
-      : 'All changes synchronized';
-    let whatNextText = currentDiag.pendingSyncCount > 0
+      : (lanMode ? 'Connected to local PostgreSQL server' : 'All changes synchronized');
+    let whatNextText = (!lanMode && currentDiag.pendingSyncCount > 0)
       ? 'You are online, but some local writes have not landed in Supabase yet. Press "Sync Now" to push them immediately.'
-      : 'All operational reads and writes are interacting live with Supabase cloud. Changes are instantly persisted across devices.';
+      : (lanMode
+        ? 'All reads and writes are interacting live with your local Anchor PostgreSQL server. Changes sync across LAN devices in real time without internet.'
+        : 'All operational reads and writes are interacting live with Supabase cloud. Changes are instantly persisted across devices.');
 
     if (currentDiag.networkState === NetworkStates.OFFLINE) {
       statusBadge = '<span style="background:#7f1d1d; color:#fca5a5; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">🔴 OFFLINE</span>';

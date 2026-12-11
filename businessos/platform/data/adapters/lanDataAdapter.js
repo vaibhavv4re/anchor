@@ -11,6 +11,63 @@ export class LanDataAdapter {
     this.baseUrl = String(options.baseUrl || '').replace(/\/+$/, '');
     this.fetchImpl = options.fetch || (typeof fetch !== 'undefined' ? fetch.bind(globalThis) : null);
     this.getToken = options.getToken || (() => runtimeConfig.getAccessToken());
+    this._pendingPinHashes = new Map();
+  }
+
+  _normalizeRow(row) {
+    if (!row || typeof row !== 'object') return row;
+    const payload = (row.payload && typeof row.payload === 'object') ? row.payload : {};
+    const data = (row.data && typeof row.data === 'object') ? row.data : {};
+    const item = { ...payload, ...data, ...row };
+    if (item.station && !item.destination) item.destination = item.station;
+    if (item.id && !item.ticketId && (item.station || item.destination)) item.ticketId = item.id;
+    if (Array.isArray(item.tickets)) {
+      item.tickets = item.tickets.map(t => (t && typeof t === 'object')
+        ? { ...t, ticketId: t.ticketId || t.id, destination: t.destination || t.station }
+        : t);
+    }
+    if (item.tenant_id && !item.tenantId) item.tenantId = item.tenant_id;
+    if (item.identity_id && !item.identityId) item.identityId = item.identity_id;
+    if (item.employee_id && !item.employeeId) item.employeeId = item.employee_id;
+    if (item.role_id && !item.roleId) item.roleId = item.role_id;
+    if (item.workspace_default && !item.workspaceDefault) item.workspaceDefault = item.workspace_default;
+    if (item.employee_code && !item.employeeCode) item.employeeCode = item.employee_code;
+    if (item.area_id && !item.areaId) item.areaId = item.area_id;
+    if (item.area_code && !item.areaCode) item.areaCode = item.area_code;
+    if (item.area_name && !item.areaName) item.areaName = item.area_name;
+    if (item.area_type && !item.areaType) item.areaType = item.area_type;
+    if (item.pricing_mode !== undefined && item.pricingMode === undefined) item.pricingMode = item.pricing_mode;
+    if (item.table_id && !item.tableId) item.tableId = item.table_id;
+    if (item.table_code && !item.tableCode) item.tableCode = item.table_code;
+    if (item.table_number !== undefined && item.tableNumber === undefined) item.tableNumber = item.table_number;
+    if (row.session_id !== undefined && row.session_id !== null) item.sessionId = row.session_id;
+    if (item.order_id && !item.orderId) item.orderId = item.order_id;
+    if (item.order_number && !item.orderNumber) item.orderNumber = item.order_number;
+    if (item.ticket_number && !item.ticketNumber) item.ticketNumber = item.ticket_number;
+    if (item.invoice_id && !item.invoiceId) item.invoiceId = item.invoice_id;
+    if (item.invoice_number && !item.invoiceNumber) item.invoiceNumber = item.invoice_number;
+    if (item.bill_number && !item.billNumber) item.billNumber = item.bill_number;
+    if (item.bill_class && !item.billClass) item.billClass = item.bill_class;
+    if (item.item_code && !item.itemCode) item.itemCode = item.item_code;
+    if (item.item_name !== undefined && item.item_name !== null) item.itemName = item.item_name;
+    if (item.selling_price !== undefined && item.selling_price !== null) item.sellingPrice = parseFloat(item.selling_price);
+    if (item.selling_price_ac !== undefined) item.sellingPriceAC = item.selling_price_ac === null ? null : parseFloat(item.selling_price_ac);
+    if (item.selling_price_non_ac !== undefined) item.sellingPriceNonAC = item.selling_price_non_ac === null ? null : parseFloat(item.selling_price_non_ac);
+    if (item.tax_profile && !item.taxProfile) item.taxProfile = item.tax_profile;
+    if (item.dietary_type && !item.dietaryType) item.dietaryType = item.dietary_type;
+    if (item.availability_status && !item.availabilityStatus) item.availabilityStatus = item.availability_status;
+    if (item.lifecycle_status && !item.lifecycleStatus) item.lifecycleStatus = item.lifecycle_status;
+    if (item.location_code && !item.locationCode) item.locationCode = item.location_code;
+    if (item.unit_cost !== undefined && item.unitCost === undefined) item.unitCost = parseFloat(item.unit_cost);
+    if (item.grand_total !== undefined && item.grandTotal === undefined) item.grandTotal = parseFloat(item.grand_total);
+    if (item.total_amount !== undefined && item.totalAmount === undefined) item.totalAmount = parseFloat(item.total_amount);
+    if (item.recipe_id && !item.recipeId) item.recipeId = item.recipe_id;
+    if (item.recipe_code && !item.recipeCode) item.recipeCode = item.recipe_code;
+    if (item.recipe_name && !item.recipeName) item.recipeName = item.recipe_name;
+    if (item.menu_item_id && !item.menuItemId) item.menuItemId = item.menu_item_id;
+    if (item.inventory_item_code && !item.inventoryItemCode) item.inventoryItemCode = item.inventory_item_code;
+    if (item.inventory_item_name && !item.inventoryItemName) item.inventoryItemName = item.inventory_item_name;
+    return item;
   }
 
   _headers(extra = {}) {
@@ -38,11 +95,40 @@ export class LanDataAdapter {
     return json;
   }
 
+  async getCollection(collection, tenantId = null) {
+    try {
+      const rows = await this.list(collection, tenantId);
+      return { success: true, data: rows.map(r => this._normalizeRow(r)) };
+    } catch (e) {
+      return { success: false, error: e.message || 'LAN_READ_FAILED', data: null };
+    }
+  }
+
   async list(entityName, _tenantId = null) {
     const token = this.getToken();
     if (!token) return [];
 
     switch (entityName) {
+      case 'tenants': {
+        const data = await this._request('GET', '/api/tenant');
+        return data.tenants || [];
+      }
+      case 'tax_configurations': {
+        const data = await this._request('GET', '/api/tenant');
+        return data.taxConfigurations || [];
+      }
+      case 'employees': {
+        const data = await this._request('GET', '/api/staff');
+        return data.employees || [];
+      }
+      case 'identities': {
+        const data = await this._request('GET', '/api/staff');
+        return data.identities || [];
+      }
+      case 'roles': {
+        const data = await this._request('GET', '/api/staff');
+        return data.roles || [];
+      }
       case 'dining_areas': {
         const data = await this._request('GET', '/api/floor');
         return data.areas || [];
@@ -53,67 +139,209 @@ export class LanDataAdapter {
       }
       case 'table_sessions': {
         const data = await this._request('GET', '/api/floor');
-        return data.sessions || [];
+        return data.allSessions || data.sessions || [];
       }
       case 'kitchen_menu_items': {
         const data = await this._request('GET', '/api/menu');
         return data.items || [];
       }
+      case 'inventory': {
+        const data = await this._request('GET', '/api/inventory');
+        return data.inventory || [];
+      }
+      case 'recipes': {
+        const data = await this._request('GET', '/api/inventory');
+        return data.recipes || [];
+      }
+      case 'recipe_ingredients': {
+        const data = await this._request('GET', '/api/inventory');
+        return data.recipeIngredients || [];
+      }
+      case 'stock_balances': {
+        const data = await this._request('GET', '/api/inventory');
+        return data.stockBalances || [];
+      }
+      case 'orders': {
+        const data = await this._request('GET', '/api/orders');
+        return data.orders || [];
+      }
+      case 'tickets':
+      case 'production_tickets': {
+        const data = await this._request('GET', '/api/orders');
+        return data.tickets || [];
+      }
+      case 'bill_revisions': {
+        const data = await this._request('GET', '/api/orders');
+        return data.billRevisions || [];
+      }
+      case 'payments': {
+        const data = await this._request('GET', '/api/orders');
+        return data.payments || [];
+      }
       case 'invoices': {
         const data = await this._request('GET', '/api/invoices');
         return data.invoices || [];
       }
-      default:
+      case 'cash_registers': {
+        const data = await this._request('GET', '/api/registers');
+        return data.cashRegisters || [];
+      }
+      case 'register_transactions': {
+        const data = await this._request('GET', '/api/registers');
+        return data.registerTransactions || [];
+      }
+      case 'session_audit_logs': {
+        const data = await this._request('GET', '/api/session-audit-logs');
+        return data.logs || [];
+      }
+      case 'sessions':
+      case 'menu_catalog':
         return [];
+      default: {
+        const data = await this._request('GET', `/api/collections/${encodeURIComponent(entityName)}`);
+        return data.items || [];
+      }
     }
   }
 
   async get(entityName, id, tenantId = null) {
-    const rows = await this.list(entityName, tenantId);
-    return rows.find(r => r && r.id === id) || null;
+    const res = await this.getCollection(entityName, tenantId);
+    const rows = (res && res.success && Array.isArray(res.data)) ? res.data : [];
+    return rows.find(r => r && (r.id === id || r.uuid === id || r.itemCode === id)) || null;
+  }
+
+  async getById(collection, id, tenantId = null) {
+    return this.get(collection, id, tenantId);
   }
 
   async create(entityName, record = {}) {
     switch (entityName) {
+      case 'sessions':
+      case 'menu_catalog':
+        return record;
+      case 'identities': {
+        const hash = record.pin_hash || record.pinHash;
+        if (record.id && hash) this._pendingPinHashes.set(record.id, hash);
+        return record;
+      }
+      case 'employees': {
+        const identityId = record.identityId || record.identity_id;
+        const pinHash = record.pinHash || record.pin_hash || (identityId ? this._pendingPinHashes.get(identityId) : null);
+        const res = await this._request('POST', '/api/staff', {
+          id: record.id,
+          identityId,
+          name: record.name,
+          roleId: record.roleId || record.role_id,
+          workspaceDefault: record.workspaceDefault || record.workspace_default,
+          employeeCode: record.employeeCode || record.employee_code,
+          status: record.status || 'ACTIVE',
+          pin: record.pin,
+          pinHash,
+          data: record.data || {}
+        });
+        if (identityId) this._pendingPinHashes.delete(identityId);
+        return this._normalizeRow(res.employee);
+      }
       case 'table_sessions': {
         const res = await this._request('POST', '/api/sessions', {
+          id: record.id || record.sessionId,
           tableId: record.tableId || record.table_id,
           guestCount: record.guestCount || record.guest_count || 2
         });
-        return res.session;
+        return this._normalizeRow(res.session);
       }
       case 'orders': {
         const res = await this._request('POST', '/api/orders', {
+          id: record.id || record.orderId,
           sessionId: record.sessionId || record.session_id,
           idempotencyKey: record.idempotencyKey || record.correlationId || record.id,
           items: record.items || []
         });
-        return res.order;
+        return this._normalizeRow(res.order);
       }
       case 'bill_revisions': {
         const sid = record.sessionId || record.session_id;
-        const res = await this._request('POST', `/api/sessions/${sid}/bill-revisions`, {
-          discountRecords: record.discountRecords || [],
-          includeServiceCharge: record.includeServiceCharge !== false
-        });
-        return res.billRevision;
+        const res = await this._request('POST', `/api/sessions/${sid}/bill-revisions`, record);
+        return this._normalizeRow(res.billRevision);
       }
-      default:
-        return record;
+      case 'invoices': {
+        const res = await this._request('POST', '/api/invoices', record);
+        return this._normalizeRow(res.invoice);
+      }
+      case 'payments': {
+        const res = await this._request('POST', '/api/payments', record);
+        return this._normalizeRow(res.payment);
+      }
+      case 'cash_registers': {
+        const res = await this._request('POST', '/api/registers', record);
+        return this._normalizeRow(res.register);
+      }
+      case 'register_transactions': {
+        const res = await this._request('POST', '/api/register-transactions', record);
+        return this._normalizeRow(res.transaction);
+      }
+      case 'session_audit_logs': {
+        const res = await this._request('POST', '/api/session-audit-logs', record);
+        return this._normalizeRow(res.log);
+      }
+      default: {
+        const res = await this._request('POST', `/api/collections/${encodeURIComponent(entityName)}`, record);
+        return this._normalizeRow(res.item || record);
+      }
     }
   }
 
   async update(entityName, id, patch = {}) {
+    if (entityName === 'sessions' || entityName === 'menu_catalog') {
+      return { id, ...patch };
+    }
+    if (entityName === 'attendance' && !this.getToken()) {
+      return { id, ...patch };
+    }
+    if (entityName === 'employees') {
+      const res = await this._request('PATCH', `/api/staff/${id}`, patch);
+      return this._normalizeRow(res.employee);
+    }
+    if (entityName === 'orders') {
+      const res = await this._request('PATCH', `/api/orders/${id}`, patch);
+      return this._normalizeRow(res.order);
+    }
+    if (entityName === 'tickets') {
+      const res = await this._request('PATCH', `/api/tickets/${id}`, patch);
+      return this._normalizeRow(res.ticket);
+    }
+    if (entityName === 'table_sessions') {
+      const res = await this._request('PATCH', `/api/sessions/${id}`, patch);
+      return this._normalizeRow(res.session);
+    }
+    if (entityName === 'bill_revisions') {
+      const res = await this._request('PATCH', `/api/bill-revisions/${id}`, patch);
+      return this._normalizeRow(res.billRevision);
+    }
+    if (entityName === 'invoices') {
+      const res = await this._request('PATCH', `/api/invoices/${id}`, patch);
+      return this._normalizeRow(res.invoice);
+    }
+    if (entityName === 'cash_registers') {
+      const res = await this._request('PATCH', `/api/registers/${id}`, patch);
+      return this._normalizeRow(res.register);
+    }
     if (entityName === 'production_tickets' && patch.status) {
       const res = await this._request('POST', `/api/production/tickets/${id}/state`, {
         status: patch.status
       });
-      return res.ticket;
+      return this._normalizeRow(res.ticket);
     }
-    return { id, ...patch };
+    const res = await this._request('PATCH', `/api/collections/${encodeURIComponent(entityName)}/${encodeURIComponent(id)}`, patch);
+    return this._normalizeRow(res.item || { id, ...patch });
   }
 
-  async delete(_entityName, id) {
+  async delete(entityName, id) {
+    if (entityName === 'employees') {
+      await this._request('DELETE', `/api/staff/${id}`);
+      return { id, deleted: true };
+    }
+    await this._request('DELETE', `/api/collections/${encodeURIComponent(entityName)}/${encodeURIComponent(id)}`);
     return { id, deleted: true };
   }
 }

@@ -20,10 +20,16 @@ export class LanRealtimeClient {
     this.eventBus = bus;
   }
 
-  connect() {
-    if (this.source || !this.EventSourceImpl) return false;
+  connect(options = {}) {
     const token = this.getToken();
-    if (!token) return false;
+    if (!token || !this.EventSourceImpl) return false;
+    if (this.source && !options.force && this._activeToken === token && this.source.readyState !== 2) {
+      return true;
+    }
+    if (this.source) {
+      this.disconnect();
+    }
+    this._activeToken = token;
 
     const url = `${this.baseUrl}/api/events/stream?token=${encodeURIComponent(token)}`;
     const es = new this.EventSourceImpl(url);
@@ -37,8 +43,11 @@ export class LanRealtimeClient {
       }
     };
 
-    es.addEventListener('connected', () => { this.connected = true; });
-    for (const evtName of ['FLOOR_UPDATED', 'ORDER_CONFIRMED', 'ORDER_UPDATED', 'TICKET_UPDATED', 'BILL_GENERATED', 'SESSION_SETTLED']) {
+    es.addEventListener('connected', () => {
+      this.connected = true;
+      console.log('⚡ [LanRealtimeClient] Connected to local SSE stream.');
+    });
+    for (const evtName of ['FLOOR_UPDATED', 'ORDER_CONFIRMED', 'ORDER_UPDATED', 'TICKET_UPDATED', 'BILL_GENERATED', 'SESSION_SETTLED', 'STAFF_UPDATED', 'COLLECTION_UPDATED', 'PRINT_JOB_QUEUED', 'PRINT_JOB_UPDATED']) {
       es.addEventListener(evtName, forward(evtName));
     }
     es.onerror = () => { this.connected = false; };
@@ -50,6 +59,7 @@ export class LanRealtimeClient {
       this.source.close();
     }
     this.source = null;
+    this._activeToken = null;
     this.connected = false;
   }
 }
