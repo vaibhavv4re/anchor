@@ -113,10 +113,35 @@ function onPinKey(k) {
   }
 }
 
+function isWaiterRole(staff) {
+  const r = String(staff?.roleId || staff?.role_id || "").trim().toLowerCase();
+  return r === "role-waiter" || r === "waiter";
+}
+
+async function rejectNonWaiter(token) {
+  if (token) {
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` }
+    }).catch(() => {});
+  }
+  sessionStorage.removeItem(TOKEN_KEY);
+  state.token = "";
+  state.staff = null;
+  state.pin = "";
+  renderPinDots();
+  showAuth();
+  $("login-err").textContent = "Captain tablet is for Waiter PINs only. Please use Desktop (/app).";
+}
+
 async function submitPin() {
   if (!state.pin) return;
   try {
     const res = await api("/api/auth/login", { method: "POST", body: JSON.stringify({ pin: state.pin }) });
+    if (!isWaiterRole(res.staff)) {
+      await rejectNonWaiter(res.token);
+      return;
+    }
     state.token = res.token;
     state.staff = res.staff;
     state.pin = "";
@@ -126,7 +151,9 @@ async function submitPin() {
   } catch (err) {
     state.pin = "";
     renderPinDots();
-    $("login-err").textContent = err.message === "INVALID_PIN" ? "Invalid PIN. Try again." : err.message;
+    $("login-err").textContent = err.message === "INVALID_PIN" || err.message === "INVALID_CREDENTIALS"
+      ? "Invalid PIN. Try again."
+      : err.message;
   }
 }
 
@@ -257,9 +284,12 @@ function readyTickets() {
 }
 
 function isBarItem(item) {
-  const station = String(item.routing?.station || item.routing?.kds || "").toUpperCase();
-  const cat = String(item.category || "").toUpperCase();
-  return station === "BAR" || item.tax_profile === "BAR" || cat.includes("WHISKY") || cat.includes("BEER") || cat.includes("WINE") || cat.includes("COCKTAIL") || cat.includes("MOCKTAIL") || cat.includes("VODKA") || cat.includes("RUM") || cat.includes("GIN") || cat.includes("BRANDY") || cat.includes("LIQUOR");
+  const routingStr = typeof item.routing === "string"
+    ? item.routing
+    : (item.routing?.station || item.routing?.kds || "");
+  if (String(routingStr).toUpperCase().includes("BAR")) return true;
+  const tax = String(item.tax_profile || "").toUpperCase();
+  return tax.includes("BAR") || tax.includes("LIQUOR");
 }
 
 function countActiveOrderItems(orders) {
@@ -356,6 +386,7 @@ function renderFloor() {
 function renderPickup() {
   const list = $("pickup-list");
   const ready = readyTickets();
+  $("btn-serve-all-pickup").hidden = ready.length === 0;
   if (!ready.length) {
     list.innerHTML = `<p class="muted">No dishes or drinks waiting for pickup right now.</p>`;
     return;
@@ -364,15 +395,24 @@ function renderPickup() {
     const ord = state.orders.find((o) => o.id === t.order_id);
     const sess = ord ? state.sessions.find((s) => s.id === ord.session_id) : null;
     const tbl = sess ? state.tables.find((x) => x.id === sess.table_id) : null;
-    const items = t.payload?.items || ord?.payload?.items || [];
-    const lines = items.map((i) => `${i.quantity || 1}× ${i.itemName || i.itemCode}${i.variantName ? ` (${i.variantName})` : ""}`).join(", ");
+    const items = (t.payload?.items || ord?.payload?.items || []).filter((i) => {
+      const st = String(i.status || i.itemStatus || "").toUpperCase();
+      return st !== "CANCELLED" && !i.cancelled && st !== "SERVED";
+    });
+    const itemRows = items.map((i) => {
+      const lid = i.id || i.lineItemId || "";
+      return `<div class="live-row" style="margin-bottom:4px">
+        <span><strong>${i.quantity || 1}×</strong> ${esc(i.itemName || i.itemCode)}${i.variantName ? ` (${esc(i.variantName)})` : ""}</span>
+        ${lid ? `<button type="button" class="act-mini" style="background:var(--accent);color:#052e16;border-color:var(--accent)" data-serve-ticket="${esc(t.id)}" data-serve-line="${esc(lid)}">Serve</button>` : ""}
+      </div>`;
+    }).join("");
     return `<div class="pickup-card">
       <div style="display:flex;justify-content:space-between;align-items:center">
         <strong>${esc(tbl ? (tbl.table_number || tbl.table_code) : "Table")}</strong>
         <span class="st-pill st-READY">${esc(t.station)} READY</span>
       </div>
-      <div>${esc(lines || "Order ready")}</div>
-      <button type="button" class="btn-serve" data-serve-ticket="${esc(t.id)}">✓ Mark Served</button>
+      <div>${itemRows || "Order ready"}</div>
+      <button type="button" class="btn-serve" data-serve-ticket="${esc(t.id)}">✓ Serve All (${items.length || 1})</button>
     </div>`;
   }).join("");
 }
@@ -425,6 +465,7 @@ function renderOrderPad() {
   const q = state.search.trim().toLowerCase();
   const baseItems = state.menu.filter((item) => {
     if (state.diet === "BAR" && !isBarItem(item)) return false;
+    if (state.diet === "FOOD" && isBarItem(item)) return false;
     if (state.diet === "VEG" && (isBarItem(item) || String(item.dietary_type || "").toUpperCase() !== "VEG")) return false;
     if (state.diet === "NON_VEG" && (isBarItem(item) || String(item.dietary_type || "").toUpperCase() !== "NON_VEG")) return false;
     if (q && !item.item_name.toLowerCase().includes(q) && !String(item.category || "").toLowerCase().includes(q)) return false;
@@ -474,33 +515,64 @@ function renderOrderPad() {
   for (const t of tickets) ticketByOrd.set(`${t.order_id}:${t.station}`, t);
 
   const liveRows = [];
+  let hasReadyInSession = false;
   for (const o of orders) {
     const items = o.payload?.items || [];
     for (const it of items) {
       const menuItem = state.menu.find((m) => m.item_code === it.itemCode);
       const station = it.station || (menuItem && isBarItem(menuItem) ? "BAR" : "KITCHEN");
       const t = ticketByOrd.get(`${o.id}:${station}`) || tickets.find((x) => x.order_id === o.id);
-      const isCancelled = it.status === "CANCELLED" || Boolean(it.cancelled);
-      const st = isCancelled ? "CANCELLED" : (t?.status || "QUEUED");
       const lineId = it.id || it.lineItemId || "";
+      const tItem = (t?.payload?.items || []).find((ti) => String(ti.id || ti.lineItemId) === String(lineId));
+      const isCancelled = it.status === "CANCELLED" || Boolean(it.cancelled);
+      const lineServed = String(it.status || it.itemStatus || "").toUpperCase() === "SERVED" || String(tItem?.status || tItem?.itemStatus || "").toUpperCase() === "SERVED";
+      const st = isCancelled ? "CANCELLED" : lineServed ? "SERVED" : (t?.status || "QUEUED");
+      if (!isCancelled && st === "READY") hasReadyInSession = true;
       const label = `${it.quantity || 1}× ${it.itemName || it.itemCode}${it.variantName ? ` (${it.variantName})` : ""}`;
       liveRows.push(`<div class="live-row ${isCancelled ? "is-cancelled" : ""}">
         <span><strong>${it.quantity || 1}×</strong> ${esc(it.itemName || it.itemCode)}${it.variantName ? ` (${esc(it.variantName)})` : ""}</span>
         <span class="live-actions">
           <span class="st-pill st-${esc(st)}">${esc(it.transferStatus === "TRANSFERRED_OUT" ? "MOVED" : st)}</span>
-          ${!isCancelled && st === "READY" && t ? `<button type="button" class="act-mini" data-serve-ticket="${esc(t.id)}">Serve</button>` : ""}
+          ${!isCancelled && st === "READY" && t ? `<button type="button" class="act-mini" style="background:var(--accent);color:#052e16;border-color:var(--accent)" data-serve-ticket="${esc(t.id)}" data-serve-line="${esc(lineId)}">Serve</button>` : ""}
           ${!isCancelled && !isLocked && st === "QUEUED" && lineId ? `<button type="button" class="act-mini" title="Move to another table" data-move-order="${esc(o.id)}" data-move-line="${esc(lineId)}" data-move-name="${esc(label)}">⇄</button>` : ""}
           ${!isCancelled && !isLocked && lineId ? `<button type="button" class="act-mini danger" title="Cancel item" data-cancel-order="${esc(o.id)}" data-cancel-line="${esc(lineId)}" data-cancel-name="${esc(label)}" data-cancel-status="${esc(st)}">✕</button>` : ""}
         </span>
       </div>`);
     }
   }
+  $("btn-serve-all-session").hidden = !hasReadyInSession;
   $("live-items-list").innerHTML = liveRows.length ? liveRows.join("") : `<p class="muted" style="margin:0;font-size:.85rem">No orders fired yet.</p>`;
 
   const confirmedTotal = orders.reduce((s, o) => s + Number(o.subtotal || 0), 0);
   const draftTotal = state.draft.reduce((s, d) => s + d.price * d.quantity, 0);
   const activeItems = countActiveOrderItems(orders);
-  $("session-total").textContent = money(confirmedTotal + draftTotal);
+  let foodTotal = 0;
+  let barTotal = 0;
+  let activeQty = 0;
+  for (const o of orders) {
+    for (const it of o.payload?.items || []) {
+      if (it.status === "CANCELLED" || it.cancelled) continue;
+      const qty = Number(it.quantity || 1);
+      const amt = qty * Number(it.unitPrice ?? it.price ?? 0);
+      const menuItem = state.menu.find((m) => m.item_code === it.itemCode);
+      const isBar = String(it.routing || "").toUpperCase().includes("BAR") || (menuItem && isBarItem(menuItem));
+      if (isBar) barTotal += amt;
+      else foodTotal += amt;
+      activeQty += qty;
+    }
+  }
+  $("rb-count").textContent = `${activeQty} item${activeQty === 1 ? "" : "s"}`;
+  $("rb-split").textContent = activeQty > 0 ? `Food ${money(foodTotal)} · Bar ${money(barTotal)}` : "No confirmed items yet";
+  $("rb-amount").textContent = money(confirmedTotal);
+  const rbPill = $("rb-pill");
+  rbPill.className = "table-pill";
+  if (isPaidClearing) { rbPill.classList.add("pill-clearing"); rbPill.textContent = "Paid · Clear"; }
+  else if (isWithCashier) { rbPill.classList.add("pill-bill"); rbPill.textContent = "With Cashier"; }
+  else if (isRecalled) { rbPill.classList.add("pill-recalled"); rbPill.textContent = "Recalled"; }
+  else if (activeItems > 0) { rbPill.classList.add("pill-active"); rbPill.textContent = "Running"; }
+  else { rbPill.classList.add("pill-avail"); rbPill.textContent = "Empty"; }
+
+  $("session-total").textContent = draftTotal > 0 ? `${money(confirmedTotal + draftTotal)} (incl. draft)` : money(confirmedTotal);
 
   $("btn-swap-table").hidden = isLocked;
   $("btn-fire-order").hidden = isPaidClearing;
@@ -601,16 +673,32 @@ async function fireDraftOrder() {
   }
 }
 
-async function markTicketServed(ticketId) {
+async function markTicketServed(ticketId, lineId = null) {
   try {
     await api(`/api/production/tickets/${encodeURIComponent(ticketId)}/state`, {
       method: "POST",
-      body: JSON.stringify({ status: "SERVED" })
+      body: JSON.stringify(lineId ? { status: "SERVED", lineId } : { status: "SERVED" })
     });
     await refreshAll();
-    toast("Marked as Served");
+    toast(lineId ? "Item marked Served" : "Order marked Served");
   } catch (err) {
     toast(err.message);
+  }
+}
+
+async function serveAllTickets(ticketIds) {
+  if (!ticketIds.length) return;
+  try {
+    await Promise.all(ticketIds.map((tid) =>
+      api(`/api/production/tickets/${encodeURIComponent(tid)}/state`, {
+        method: "POST",
+        body: JSON.stringify({ status: "SERVED" })
+      })
+    ));
+    await refreshAll();
+    toast(`Marked ${ticketIds.length} ready ticket(s) Served`);
+  } catch (err) {
+    toast(`Serve all failed: ${err.message}`);
   }
 }
 
@@ -822,11 +910,17 @@ function bindEvents() {
   });
   document.addEventListener("click", (e) => {
     const serveBtn = e.target.closest("[data-serve-ticket]");
-    if (serveBtn) { markTicketServed(serveBtn.dataset.serveTicket); return; }
+    if (serveBtn) { markTicketServed(serveBtn.dataset.serveTicket, serveBtn.dataset.serveLine || null); return; }
     const moveBtn = e.target.closest("[data-move-line]");
     if (moveBtn) { openMoveItemModal(moveBtn.dataset.moveOrder, moveBtn.dataset.moveLine, moveBtn.dataset.moveName); return; }
     const cancelBtn = e.target.closest("[data-cancel-line]");
     if (cancelBtn) { openCancelModal(cancelBtn.dataset.cancelOrder, cancelBtn.dataset.cancelLine, cancelBtn.dataset.cancelName, cancelBtn.dataset.cancelStatus); }
+  });
+  $("btn-serve-all-pickup").addEventListener("click", () => serveAllTickets(readyTickets().map((t) => t.id)));
+  $("btn-serve-all-session").addEventListener("click", () => {
+    if (!state.selectedSessionId) return;
+    const ids = sessionTickets(state.selectedSessionId).filter((t) => t.status === "READY").map((t) => t.id);
+    serveAllTickets(ids);
   });
   $("btn-swap-table").addEventListener("click", openSwapTableModal);
   $("swap-cancel").addEventListener("click", () => { $("swap-table-modal").hidden = true; });
@@ -857,6 +951,10 @@ async function boot() {
   if (state.token) {
     try {
       const me = await api("/api/me");
+      if (!isWaiterRole(me.staff)) {
+        await rejectNonWaiter(state.token);
+        return;
+      }
       state.staff = me.staff;
       await enterWorkspace();
       return;

@@ -64,9 +64,12 @@
 
       <!-- READY PICKUP VIEW -->
       <section id="view-pickup" class="cap-view" hidden>
-        <div class="section-head">
-          <h2>Ready for Pickup</h2>
-          <p class="muted">Tap "Mark Served" as soon as dishes/drinks reach the table.</p>
+        <div class="section-head" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">
+          <div>
+            <h2 style="margin:0">Ready for Pickup</h2>
+            <p class="muted" style="margin:4px 0 0">Tap "Serve" per item or "Serve All Ready".</p>
+          </div>
+          <button type="button" id="btn-serve-all-pickup" class="btn-serve" style="padding:8px 16px;min-height:42px" hidden>✓ Serve All Ready</button>
         </div>
         <div id="pickup-list" class="pickup-grid"></div>
       </section>
@@ -82,6 +85,7 @@
             </div>
             <div id="diet-filters" class="diet-chips">
               <button type="button" class="chip active" data-diet="ALL">All</button>
+              <button type="button" class="chip" data-diet="FOOD">🍽️ Food</button>
               <button type="button" class="chip" data-diet="VEG">🟢 Veg</button>
               <button type="button" class="chip" data-diet="NON_VEG">🔴 Non-Veg</button>
               <button type="button" class="chip" data-diet="BAR">🍸 Bar</button>
@@ -104,6 +108,17 @@
             </div>
           </div>
 
+          <div id="running-bill-strip" class="running-bill-strip">
+            <div>
+              <div class="rb-label">🧾 Running Bill <span id="rb-count" class="rb-count">0 items</span></div>
+              <div id="rb-split" class="rb-split muted">Food ₹0.00 · Bar ₹0.00</div>
+            </div>
+            <div class="rb-right">
+              <strong id="rb-amount" class="rb-amount">₹0.00</strong>
+              <span id="rb-pill" class="table-pill pill-active">Open</span>
+            </div>
+          </div>
+
           <div id="session-stage-banner" class="stage-banner" hidden></div>
 
           <div class="cart-scroll">
@@ -113,7 +128,10 @@
             </div>
 
             <div class="pane-block">
-              <div class="block-title">Live KOT / BOT Items</div>
+              <div class="block-title" style="display:flex;justify-content:space-between;align-items:center">
+                <span>Live KOT / BOT Items</span>
+                <button type="button" id="btn-serve-all-session" class="act-mini" style="background:rgba(16,185,129,0.2);color:#86efac;border-color:#22c55e" hidden>✓ Serve All</button>
+              </div>
               <div id="live-items-list" class="live-items-list"></div>
             </div>
           </div>

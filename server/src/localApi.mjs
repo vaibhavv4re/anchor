@@ -324,6 +324,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const body=await readJson(request);
       const next=String(body.status||"").toUpperCase();
       if(!["PREPARING","READY","SERVED"].includes(next))return send(response,400,{error:"INVALID_TICKET_STATE"});
+      const lineId=body.lineId?String(body.lineId):null;
       const role=normalizeRoleId(actor.role_id);
       const result=await database.transaction(async client=>{
         const found=await client.query("SELECT id,order_id,station,status,payload FROM anchor_local_tickets WHERE id=$1 AND tenant_id=$2 FOR UPDATE",[ticketStateMatch[1],actor.tenant_id]);
@@ -336,19 +337,66 @@ export function createLocalApi(database, { realtime = null } = {}) {
         if(!permitted)throw httpError(403,"FORBIDDEN");
         const valid=(ticket.status==="QUEUED"&&next==="PREPARING")||(ticket.status==="PREPARING"&&next==="READY")||(ticket.status==="READY"&&next==="SERVED");
         if(ticket.status!==next&&!valid)throw httpError(409,"INVALID_STATE_TRANSITION");
+        const nowIso=new Date().toISOString();
+
+        if(next==="SERVED"&&lineId){
+          const tPayload=ticket.payload||{};
+          const tItems=Array.isArray(tPayload.items)?tPayload.items:[];
+          let matched=false;
+          const updatedTItems=tItems.map(ti=>{
+            if(String(ti.id||ti.lineItemId)===lineId){
+              matched=true;
+              return {...ti,status:"SERVED",itemStatus:"SERVED",servedAt:nowIso,servedBy:actor.staff_id};
+            }
+            return ti;
+          });
+          if(!matched)throw httpError(404,"TICKET_LINE_NOT_FOUND");
+          const allServed=updatedTItems.filter(ti=>ti.status!=="CANCELLED"&&!ti.cancelled).every(ti=>String(ti.status||ti.itemStatus||"").toUpperCase()==="SERVED");
+          const nextTicketStatus=allServed?"SERVED":ticket.status;
+          const nextTPayload={...tPayload,items:updatedTItems,status:nextTicketStatus,updatedAt:nowIso,updatedBy:actor.staff_id};
+          await client.query("UPDATE anchor_local_tickets SET status=$1,payload=$2::jsonb,updated_at=NOW() WHERE id=$3",[nextTicketStatus,JSON.stringify(nextTPayload),ticket.id]);
+
+          const ordRes=await client.query("SELECT id,payload FROM anchor_local_orders WHERE id=$1 AND tenant_id=$2 FOR UPDATE",[ticket.order_id,actor.tenant_id]);
+          if(ordRes.rowCount){
+            const oPayload=ordRes.rows[0].payload||{};
+            const oItems=(Array.isArray(oPayload.items)?oPayload.items:[]).map(oi=>
+              String(oi.id||oi.lineItemId)===lineId?{...oi,status:"SERVED",itemStatus:"SERVED",servedAt:nowIso,servedBy:actor.staff_id}:oi
+            );
+            await client.query("UPDATE anchor_local_orders SET payload=$1::jsonb,updated_at=NOW() WHERE id=$2",[JSON.stringify({...oPayload,items:oItems}),ordRes.rows[0].id]);
+          }
+          await client.query("INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'LINE_SERVED','order_line',$3,$4::jsonb)",[actor.tenant_id,actor.staff_id,lineId,JSON.stringify({ticketId:ticket.id,station:ticket.station,allServed})]);
+          return {id:ticket.id,orderId:ticket.order_id,station:ticket.station,status:nextTicketStatus,payload:nextTPayload};
+        }
+
         if(ticket.status!==next){
-          const payload={...ticket.payload,status:next,updatedAt:new Date().toISOString(),updatedBy:actor.staff_id};
-          await client.query("UPDATE anchor_local_tickets SET status=$1,payload=$2::jsonb,updated_at=NOW() WHERE id=$3",[next,JSON.stringify(payload),ticket.id]);
+          let nextTPayload={...ticket.payload,status:next,updatedAt:nowIso,updatedBy:actor.staff_id};
+          if(next==="SERVED"){
+            const tItems=(Array.isArray(nextTPayload.items)?nextTPayload.items:[]).map(ti=>
+              (ti.status==="CANCELLED"||ti.cancelled)?ti:{...ti,status:"SERVED",itemStatus:"SERVED",servedAt:nowIso,servedBy:actor.staff_id}
+            );
+            nextTPayload={...nextTPayload,items:tItems};
+            const servedIds=new Set(tItems.filter(ti=>ti.status!=="CANCELLED"&&!ti.cancelled).map(ti=>String(ti.id||ti.lineItemId||"")));
+            const ordRes=await client.query("SELECT id,payload FROM anchor_local_orders WHERE id=$1 AND tenant_id=$2 FOR UPDATE",[ticket.order_id,actor.tenant_id]);
+            if(ordRes.rowCount){
+              const oPayload=ordRes.rows[0].payload||{};
+              const oItems=(Array.isArray(oPayload.items)?oPayload.items:[]).map(oi=>
+                servedIds.has(String(oi.id||oi.lineItemId||""))?{...oi,status:"SERVED",itemStatus:"SERVED",servedAt:nowIso,servedBy:actor.staff_id}:oi
+              );
+              await client.query("UPDATE anchor_local_orders SET payload=$1::jsonb,updated_at=NOW() WHERE id=$2",[JSON.stringify({...oPayload,items:oItems}),ordRes.rows[0].id]);
+            }
+          }
+          await client.query("UPDATE anchor_local_tickets SET status=$1,payload=$2::jsonb,updated_at=NOW() WHERE id=$3",[next,JSON.stringify(nextTPayload),ticket.id]);
           await client.query("INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,'production_ticket',$4,$5::jsonb)",[actor.tenant_id,actor.staff_id,"TICKET_"+next,ticket.id,JSON.stringify({station:ticket.station})]);
           let consumption=null;
           if(next==="READY"){
             consumption=await consumeInventoryForReadyTicket(client,{tenantId:actor.tenant_id,ticket,actorId:actor.staff_id});
           }
-          return {id:ticket.id,station:ticket.station,status:next,payload,consumption};
+          return {id:ticket.id,orderId:ticket.order_id,station:ticket.station,status:next,payload:nextTPayload,consumption};
         }
-        return {id:ticket.id,station:ticket.station,status:ticket.status,payload:ticket.payload};
+        return {id:ticket.id,orderId:ticket.order_id,station:ticket.station,status:ticket.status,payload:ticket.payload};
       });
-      emit(actor.tenant_id,"TICKET_UPDATED",{ticketId:result.id,station:result.station,status:result.status});
+      emit(actor.tenant_id,"TICKET_UPDATED",{ticketId:result.id,orderId:result.orderId,station:result.station,status:result.status});
+      if(next==="SERVED")emit(actor.tenant_id,"ORDER_UPDATED",{orderId:result.orderId,action:"SERVED"});
       return send(response,200,{ticket:result});
     }
 
