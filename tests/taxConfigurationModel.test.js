@@ -199,3 +199,36 @@ test('bill tax engine rejects total discounts greater than original gross sales'
     discountRecords: [{ discountAmount: 100.01 }]
   }), /TOTAL_DISCOUNTS_CANNOT_EXCEED_GROSS_SALES/);
 });
+
+
+test('bill-level round off rounds payable up once without changing taxable value or tax lines', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  const result = model.computeBillTax({
+    config,
+    includeServiceCharge: false,
+    items: [
+      { itemCode: 'FOOD-ROUND', category: 'BREADS', price: 100.10, quantity: 1 },
+      { itemCode: 'LIQ-ROUND', category: 'SINGLE MALT', price: 100.10, quantity: 1 }
+    ]
+  });
+
+  assert.equal(result.preRoundGrandTotal, 220.21);
+  assert.equal(result.roundOffAmount, 0.79);
+  assert.equal(result.grandTotal, 221);
+  assert.equal(result.taxableAmount, 200.20);
+  assert.equal(result.totalTax, 20.01);
+  assert.equal(result.taxLines.reduce((sum, line) => sum + line.amount, 0), result.totalTax);
+});
+
+test('whole-rupee bill totals have zero round off and exact section reconciliation', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  const result = model.computeBillTax({
+    config,
+    includeServiceCharge: false,
+    items: [{ itemCode: 'FOOD-EXACT', category: 'BREADS', price: 100, quantity: 1 }]
+  });
+  assert.equal(result.preRoundGrandTotal, 105);
+  assert.equal(result.roundOffAmount, 0);
+  assert.equal(result.grandTotal, 105);
+  assert.equal(result.grandTotal, result.fiscalSections.reduce((sum, section) => sum + section.sectionTotal, 0));
+});
