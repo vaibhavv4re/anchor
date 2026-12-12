@@ -216,3 +216,46 @@ test("LanDataAdapter routes Slice A/B/C collections to /api/collections/:name", 
   assert.ok(calls.some(c => c.url.endsWith("/api/collections/cancellation_requests") && c.method === "POST"));
   assert.ok(calls.some(c => c.url.endsWith("/api/collections/shift_registers/rec-1") && c.method === "PATCH"));
 });
+
+test("DataGateway in lanAuthoritative mode reconciles collection from PostgreSQL after failed write", async () => {
+  const { DataGateway } = await import("../../businessos/platform/data/dataGateway.js");
+  const { offlineStore } = await import("../../businessos/platform/offline_store/offlineStore.js");
+  const { platformEventBus } = await import("../../businessos/platform/events/platformEvents.js");
+
+  // Simulate an optimistic local write before the DB call fails
+  offlineStore.setCollection("bill_revisions", [{ id: "rev-1", paymentStatus: "PAID" }]);
+
+  let dataChangedCount = 0;
+  const unsub = platformEventBus.subscribe("data:changed", (evt) => {
+    const data = evt?.payload || evt;
+    if (data && data.source === "lan-write-failure-reconcile" && data.collection === "bill_revisions") {
+      dataChangedCount++;
+    }
+  });
+
+  const gw = new DataGateway({
+    lanAuthoritative: true,
+    isOnline: true,
+    localAdapter: {
+      create: () => {},
+      update: () => {},
+      delete: () => {}
+    },
+    cloudAdapter: {
+      update: async () => { throw new Error("PG_CONSTRAINT_ERROR"); },
+      getCollection: async () => ({ success: true, data: [{ id: "rev-1", paymentStatus: "UNPAID" }] })
+    }
+  });
+
+  await assert.rejects(
+    () => gw.updateWithStatus("bill_revisions", "rev-1", { paymentStatus: "PAID", tenantId: "tenant_h0qc7wf" }),
+    /PG_CONSTRAINT_ERROR/
+  );
+  // Wait for async reconciliation microtasks
+  await new Promise((r) => setTimeout(r, 25));
+
+  const after = offlineStore.getCollection("bill_revisions");
+  assert.equal(after[0].paymentStatus, "UNPAID");
+  assert.equal(dataChangedCount, 1);
+  unsub();
+});

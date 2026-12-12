@@ -24,6 +24,17 @@ class BillRevisionModel {
     }
   }
 
+  _cloneList(list) {
+    try { return JSON.parse(JSON.stringify(Array.isArray(list) ? list : [])); } catch { return []; }
+  }
+
+  _rollbackOnLanFailure(dg, collection, prevSnapshot, err) {
+    if (dg && dg.lanAuthoritative) {
+      offlineStore.setCollection(collection, prevSnapshot);
+      platformEventBus.publish('data:changed', { source: 'lan-rollback', collection, reason: err?.message || 'DB_WRITE_FAILED' });
+    }
+  }
+
   _getDataGateway() {
     if (typeof window !== 'undefined' && window.__APP__ && window.__APP__.platform) {
       return window.__APP__.platform.dataGateway || null;
@@ -426,6 +437,7 @@ class BillRevisionModel {
     const all = offlineStore.getCollection('bill_revisions') || [];
     const idx = all.findIndex(r => r.id === latest.id || r.revisionId === latest.id);
     if (idx < 0) throw new Error('Bill revision could not be located for settlement.');
+    const prevRevs = this._cloneList(all);
     Object.assign(all[idx], {
       settlementType: 'COMPLIMENTARY', settlement_type: 'COMPLIMENTARY',
       complimentaryAmount: amount, complimentary_amount: amount,
@@ -440,10 +452,14 @@ class BillRevisionModel {
     offlineStore.setCollection('bill_revisions', all);
     const dg = this._getDataGateway();
     if (dg) dg.update('bill_revisions', all[idx].id || all[idx].revisionId, all[idx])
-      .catch(e => console.warn('[billRevisionModel] Complimentary settlement sync error:', e.message));
+      .catch(e => {
+        console.warn('[billRevisionModel] Complimentary settlement sync error:', e.message);
+        this._rollbackOnLanFailure(dg, 'bill_revisions', prevRevs, e);
+      });
     const sessions = offlineStore.getCollection('table_sessions', targetTenantId) || offlineStore.getCollection('table_sessions') || [];
     const sIdx = sessions.findIndex(s => s.id === sessionId || s.sessionId === sessionId);
     if (sIdx >= 0) {
+      const prevSessions = this._cloneList(sessions);
       Object.assign(sessions[sIdx], {
         billStatus: 'PAID', bill_status: 'PAID', paymentStatus: 'SETTLED',
         settlementType: 'COMPLIMENTARY', settlement_type: 'COMPLIMENTARY',
@@ -451,7 +467,10 @@ class BillRevisionModel {
       });
       offlineStore.setCollection('table_sessions', sessions);
       if (dg) dg.update('table_sessions', sessions[sIdx].id || sessions[sIdx].sessionId, sessions[sIdx])
-        .catch(e => console.warn('[billRevisionModel] Complimentary session sync error:', e.message));
+        .catch(e => {
+          console.warn('[billRevisionModel] Complimentary session sync error:', e.message);
+          this._rollbackOnLanFailure(dg, 'table_sessions', prevSessions, e);
+        });
     }
     platformEventBus.publish('complimentary:settled', { sessionId, revisionId: latest.id, amount, reason: cleanReason, actorId, actorName, timestamp: now });
     return all[idx];
@@ -485,6 +504,7 @@ class BillRevisionModel {
     const all = offlineStore.getCollection('bill_revisions') || [];
     const idx = all.findIndex(r => r.id === latest.id || r.revisionId === latest.id);
     if (idx >= 0) {
+      const prevRevs = this._cloneList(all);
       all[idx].paymentStatus = paymentStatus;
       all[idx].payment_status = paymentStatus;
       all[idx].settledAmount = totalSettled;
@@ -502,7 +522,10 @@ class BillRevisionModel {
       const dg = this._getDataGateway();
       if (dg) {
         dg.update('bill_revisions', all[idx].id || all[idx].revisionId, all[idx])
-          .catch(e => console.warn('[billRevisionModel] Cloud revision paid sync error:', e.message));
+          .catch(e => {
+            console.warn('[billRevisionModel] Cloud revision paid sync error:', e.message);
+            this._rollbackOnLanFailure(dg, 'bill_revisions', prevRevs, e);
+          });
       }
 
       // If fully paid, transition session in lockstep
@@ -510,6 +533,7 @@ class BillRevisionModel {
         const sessions = offlineStore.getCollection('table_sessions', targetTenantId) || offlineStore.getCollection('table_sessions') || [];
         const sIdx = sessions.findIndex(s => s.id === sessionId || s.sessionId === sessionId);
         if (sIdx >= 0) {
+          const prevSessions = this._cloneList(sessions);
           sessions[sIdx].billStatus = 'PAID';
           sessions[sIdx].bill_status = 'PAID';
           sessions[sIdx].status = 'PAYMENT_RECEIVED';
@@ -521,7 +545,10 @@ class BillRevisionModel {
           offlineStore.setCollection('table_sessions', sessions);
           if (dg) {
             dg.update('table_sessions', sessions[sIdx].id || sessions[sIdx].sessionId, sessions[sIdx])
-              .catch(e => console.warn('[billRevisionModel] Cloud session payment sync error:', e.message));
+              .catch(e => {
+                console.warn('[billRevisionModel] Cloud session payment sync error:', e.message);
+                this._rollbackOnLanFailure(dg, 'table_sessions', prevSessions, e);
+              });
           }
         }
       }
@@ -538,6 +565,7 @@ class BillRevisionModel {
     const all = offlineStore.getCollection('bill_revisions') || [];
     const idx = all.findIndex(r => r.id === revisionId || r.revisionId === revisionId);
     if (idx >= 0) {
+      const prevRevs = this._cloneList(all);
       all[idx].revisionStatus = 'ACCEPTED';
       all[idx].revision_status = 'ACCEPTED';
       all[idx].approvalStatus = 'APPROVED';
@@ -548,7 +576,10 @@ class BillRevisionModel {
       const dg = this._getDataGateway();
       if (dg) {
         dg.update('bill_revisions', all[idx].id || all[idx].revisionId, all[idx])
-          .catch(e => console.warn('[billRevisionModel] Cloud revision discount sync error:', e.message));
+          .catch(e => {
+            console.warn('[billRevisionModel] Cloud revision discount sync error:', e.message);
+            this._rollbackOnLanFailure(dg, 'bill_revisions', prevRevs, e);
+          });
       }
 
       platformEventBus.publish('discount:approved', {

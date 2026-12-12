@@ -7,6 +7,7 @@
 import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
 import { identityModel, hashPin } from '../../../../../businessos/platform/identity/identityModel.js';
 import { listCatalogRoles, normalizeRoleId, catalogWorkspaceFor } from '../../../../../businessos/platform/authorization/roleCatalog.js';
+import { generateSailorAvatar, resolveAvatarUrl } from '../../../../../businessos/platform/identity/avatarHelper.js';
 
 export class UserManagementView {
   constructor(deps = {}) {
@@ -79,8 +80,8 @@ export class UserManagementView {
 
     const rows = employees.map(emp => {
       const role = roles.find(r => r.id === (emp.roleId || emp.role_id));
-      const avatarUrl = emp.avatarUrl || emp.avatar_url || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(emp.name || 'Staff')}`;
       const empName = emp.name || emp.employeeName || 'Staff Member';
+      const avatarUrl = resolveAvatarUrl(emp.avatarUrl || emp.avatar_url, empName, emp.roleId || emp.role_id);
       const roleName = role ? role.name : (emp.roleId ? emp.roleId.replace('role-', '').toUpperCase() : 'Staff');
       // Never render plaintext PINs (historical data.pinDisplay/adminPin leaks).
       // Access is proven only by logging in; the table masks the credential.
@@ -322,7 +323,7 @@ export class UserManagementView {
         workspaceDefault,
         workspace_default: workspaceDefault,
         status: 'ACTIVE',
-        avatarUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(name)}`,
+        avatarUrl: generateSailorAvatar(name, roleId),
         data: { identityId, roleId, workspaceDefault }
       };
 

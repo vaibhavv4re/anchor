@@ -6,6 +6,7 @@
 import { offlineStore } from '../offline_store/offlineStore.js';
 import { platformEventBus } from '../events/platformEvents.js';
 import { hashPin } from '../identity/identityModel.js';
+import { generateSailorAvatar } from '../identity/avatarHelper.js';
 
 class TenantModel {
   constructor() {
@@ -79,7 +80,7 @@ class TenantModel {
       name: adminName,
       roleId: 'role-admin',
       workspaceDefault: 'admin',
-      avatarUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(adminName)}`,
+      avatarUrl: generateSailorAvatar(adminName, 'role-admin'),
       status: 'ACTIVE'
     });
 

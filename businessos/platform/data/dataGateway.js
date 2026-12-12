@@ -817,6 +817,28 @@ export class DataGateway {
     return cached;
   }
 
+  _reconcileCollectionAfterLanFailure(collection, tenantId = null) {
+    if (!this.lanAuthoritative || !this.isOnline || !this.cloudAdapter || typeof this.cloudAdapter.getCollection !== 'function') return;
+    if (!this._lanReconcileInFlight) this._lanReconcileInFlight = new Set();
+    const key = `${collection}:${tenantId || ''}`;
+    if (this._lanReconcileInFlight.has(key)) return;
+    this._lanReconcileInFlight.add(key);
+    Promise.resolve()
+      .then(() => this.cloudAdapter.getCollection(collection, tenantId || 'tenant_h0qc7wf'))
+      .then((res) => {
+        if (res && res.success && Array.isArray(res.data)) {
+          if (typeof offlineStore.setCollection === 'function') {
+            offlineStore.setCollection(collection, res.data);
+          }
+          platformEventBus.publish('data:changed', { source: 'lan-write-failure-reconcile', collection });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        this._lanReconcileInFlight.delete(key);
+      });
+  }
+
   async createWithStatus(collection, record) {
     if (collection === 'offline_journal') {
       if (this.localAdapter) this.localAdapter.create(collection, record);
@@ -845,6 +867,7 @@ export class DataGateway {
       } catch (e) {
         reportNonFatal(e, `dataGateway.lan.create:${collection}`);
         platformEventBus.publish(PlatformEventTypes.NOTIFICATION_EMITTED, { type: 'error', title: 'Local DB Save Failed', message: `${collection}: ${e.message}` });
+        this._reconcileCollectionAfterLanFailure(collection, record?.tenantId || record?.tenant_id || null);
         throw e;
       }
     }
@@ -916,6 +939,7 @@ export class DataGateway {
       } catch (e) {
         reportNonFatal(e, `dataGateway.lan.update:${collection}:${id}`);
         platformEventBus.publish(PlatformEventTypes.NOTIFICATION_EMITTED, { type: 'error', title: 'Local DB Update Failed', message: `${collection}: ${e.message}` });
+        this._reconcileCollectionAfterLanFailure(collection, patch?.tenantId || patch?.tenant_id || null);
         throw e;
       }
     }
@@ -957,6 +981,7 @@ export class DataGateway {
       } catch (e) {
         reportNonFatal(e, `dataGateway.lan.delete:${collection}:${id}`);
         platformEventBus.publish(PlatformEventTypes.NOTIFICATION_EMITTED, { type: 'error', title: 'Local DB Delete Failed', message: `${collection}: ${e.message}` });
+        this._reconcileCollectionAfterLanFailure(collection, null);
         throw e;
       }
     }

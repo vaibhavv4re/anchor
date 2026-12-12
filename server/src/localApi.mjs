@@ -24,6 +24,8 @@ export function buildOrderFingerprint(sessionId, lines) {
 }
 
 export function createLocalApi(database, { realtime = null } = {}) {
+  const printAgents = new Map();
+  const AGENT_ONLINE_WINDOW_MS = 35000;
   const emit = (tenantId, eventType, payload) => {
     if (realtime && typeof realtime.publish === "function") {
       realtime.publish(tenantId, eventType, payload);
@@ -812,6 +814,51 @@ export function createLocalApi(database, { realtime = null } = {}) {
     }
 
     // --- Silent Printing & Printer Configuration (Phase 8) ---
+    if(request.method==="POST"&&url.pathname==="/api/print-agents/heartbeat"){
+      const body=await readJson(request);
+      const agentId=String(body.agentId||"").trim().slice(0,80);
+      if(!agentId)return send(response,400,{error:"AGENT_ID_REQUIRED"});
+      const printers=Array.isArray(body.printers)
+        ?[...new Set(body.printers.map(p=>String(p||"").trim()).filter(Boolean))].slice(0,50)
+        :[];
+      const key=`${actor.tenant_id}:${agentId.toLowerCase()}`;
+      const prev=printAgents.get(key);
+      const nowMs=Date.now();
+      const entry={
+        tenantId:actor.tenant_id,
+        agentId,
+        hostname:String(body.hostname||agentId).trim().slice(0,80),
+        printers,
+        lastSeenAt:new Date(nowMs).toISOString(),
+        lastSeenMs:nowMs,
+        ip:request.socket?.remoteAddress||""
+      };
+      printAgents.set(key,entry);
+      const changed=!prev||JSON.stringify(prev.printers)!==JSON.stringify(printers)||nowMs-(prev.lastSeenMs||0)>=AGENT_ONLINE_WINDOW_MS;
+      if(changed)emit(actor.tenant_id,"PRINTERS_UPDATED",{agentId,printerCount:printers.length});
+      return send(response,200,{ok:true,agentId,printerCount:printers.length});
+    }
+
+    if(request.method==="GET"&&url.pathname==="/api/print-agents"){
+      const nowMs=Date.now();
+      const agents=[];
+      for(const a of printAgents.values()){
+        if(a.tenantId!==actor.tenant_id)continue;
+        const ageMs=Math.max(0,nowMs-a.lastSeenMs);
+        agents.push({
+          agentId:a.agentId,
+          hostname:a.hostname,
+          printers:a.printers,
+          ip:a.ip,
+          lastSeenAt:a.lastSeenAt,
+          ageSeconds:Math.round(ageMs/1000),
+          online:ageMs<AGENT_ONLINE_WINDOW_MS
+        });
+      }
+      agents.sort((x,y)=>(y.online-x.online)||x.agentId.localeCompare(y.agentId));
+      return send(response,200,{agents});
+    }
+
     if(request.method==="GET"&&url.pathname==="/api/printers"){
       const [printersRes,jobsRes]=await Promise.all([
         database.query("SELECT * FROM anchor_local_printers WHERE tenant_id=$1 ORDER BY station,name",[actor.tenant_id]),

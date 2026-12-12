@@ -91,12 +91,39 @@ try {
   Write-Warning "Could not list printers via Get-Printer: $($_.Exception.Message)"
 }
 
+function Get-InstalledPrinterNames {
+  try {
+    return @(Get-Printer -ErrorAction Stop | Select-Object -ExpandProperty Name)
+  } catch {
+    return @()
+  }
+}
+
+function Send-AgentHeartbeat($authHeaders) {
+  try {
+    $names = Get-InstalledPrinterNames
+    $hbBody = @{
+      agentId = $AgentId
+      hostname = $env:COMPUTERNAME
+      printers = $names
+    } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/print-agents/heartbeat" -Headers $authHeaders -ContentType 'application/json' -Body $hbBody | Out-Null
+  } catch {
+    Write-Warning "[anchor-print-agent] Heartbeat failed: $($_.Exception.Message)"
+  }
+}
+
 $token = Get-LanToken
+$lastHeartbeat = [DateTime]::MinValue
 Write-Host "[anchor-print-agent] Authenticated. Listening for silent KOT/BOT print jobs..."
 
 while ($true) {
   try {
     $headers = @{ Authorization = "Bearer $token" }
+    if (((Get-Date) - $lastHeartbeat).TotalSeconds -ge 15) {
+      Send-AgentHeartbeat $headers
+      $lastHeartbeat = Get-Date
+    }
     $encodedAgent = [Uri]::EscapeDataString($AgentId)
     $resp = Invoke-RestMethod -Method Get -Uri "$ServerUrl/api/print-jobs/pending?agentId=$encodedAgent" -Headers $headers
     foreach ($job in ($resp.jobs | Where-Object { $_ -ne $null })) {

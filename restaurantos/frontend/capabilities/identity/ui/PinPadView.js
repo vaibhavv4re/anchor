@@ -1,4 +1,5 @@
 import { authEngine as globalAuthEngine } from '../../../../../businessos/platform/authentication/authEngine.js';
+import { resolveAvatarUrl } from '../../../../../businessos/platform/identity/avatarHelper.js';
 
 /**
  * Capability Group 1 - Identity & Authentication UI
@@ -34,7 +35,7 @@ export class PinPadView {
 
     const photoHtml = this.matchedEmployee ? `
       <div class="employee-confirm-avatar animate-fade-in">
-        <img src="${this.matchedEmployee.avatarUrl || 'https://api.dicebear.com/7.x/avataaars/svg?seed=' + this.matchedEmployee.name}" class="employee-avatar-img" alt="${this.matchedEmployee.name}">
+        <img src="${resolveAvatarUrl(this.matchedEmployee.avatarUrl, this.matchedEmployee.name, this.matchedEmployee.roleId)}" class="employee-avatar-img" alt="${this.matchedEmployee.name}">
         <div>
           <div style="font-weight:600;">${this.matchedEmployee.name}</div>
           <div style="font-size:0.75rem; color:var(--text-muted);">${this.matchedEmployee.roleName || 'Staff'}</div>

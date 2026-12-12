@@ -9,6 +9,7 @@ import { platformEventBus, PlatformEventTypes } from '../../businessos/platform/
 import { notificationEngine } from '../../businessos/platform/notifications/notificationEngine.js';
 import { rbacEngine } from '../../businessos/platform/authorization/rbacEngine.js';
 import { normalizeRoleId, catalogWorkspaceFor, canAccessObservatory } from '../../businessos/platform/authorization/roleCatalog.js';
+import { resolveAvatarUrl } from '../../businessos/platform/identity/avatarHelper.js';
 import { runCapabilityGroup1TestSuite } from '../../businessos/platform/tests/capability_group_1.test.js';
 import { runCapabilityGroup2TestSuite } from './capabilities/restaurant_layout/tests/capability_group_2.test.js';
 import { runCapabilityGroup3TestSuite } from './capabilities/guest_service/tests/capability_group_3.test.js';
@@ -189,7 +190,7 @@ export class ApplicationShell {
             ${isWaiterWorkspace && !mobileByDevice ? `<button class="btn-secondary waiter-view-toggle" id="btn-waiter-view-toggle" type="button" aria-label="Switch waiter layout" style="padding:8px 12px;">${waiterViewMode === 'mobile' ? '▦ Mobile View · Switch to Desktop' : '▣ Desktop View · Switch to Mobile'}</button>` : ''}
 
             <div class="employee-confirm-avatar" style="padding:4px 12px;">
-              <img src="${session.avatarUrl || 'https://api.dicebear.com/7.x/avataaars/svg?seed=' + encodeURIComponent(session.employeeName || 'Staff')}" class="employee-avatar-img" alt="${session.employeeName}" style="width:32px; height:32px; border-radius:50%;">
+              <img src="${resolveAvatarUrl(session.avatarUrl, session.employeeName || 'Staff', session.roleId)}" class="employee-avatar-img" alt="${session.employeeName}" style="width:32px; height:32px; border-radius:50%;">
               <div style="font-size:0.875rem;">
                 <span style="font-weight:600;">${session.employeeName || session.name || 'Staff'}</span>
                 <span style="color:var(--text-muted); margin-left:4px;">(${displayRoleName})</span>

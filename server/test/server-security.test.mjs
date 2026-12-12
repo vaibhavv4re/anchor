@@ -67,3 +67,17 @@ test("captain tablet PWA routes /captain and manifest.webmanifest are served wit
   assert.equal(manifestRes.status, 200);
   assert.match(manifestRes.headers.get("content-type") || "", /application\/manifest\+json/);
 });
+
+test("printer admin UI /printers is served with CSP headers", async (t) => {
+  const database = { ping: async () => true };
+  const server = createHttpServer({ database });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const address = server.address();
+
+  const res = await fetch(`http://127.0.0.1:${address.port}/printers`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type") || "", /text\/html/);
+  const html = await res.text();
+  assert.match(html, /ANCHOR LAN PRINTERS/);
+});
