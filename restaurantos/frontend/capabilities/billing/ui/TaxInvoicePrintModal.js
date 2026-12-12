@@ -390,7 +390,7 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
       tableNo: m.tableNo, tableCode: m.tableCode, waiterName: m.waiterName, isPaid: m.isPaid,
       sections: sections, items: m.items, grossSales: m.grossSales, discountsTotal: m.discountsTotal,
       discountRecords: m.discountRecords, taxableAmount: m.taxableAmount, taxLines: m.taxLines,
-      charges: m.charges, serviceCharge: m.serviceCharge, serviceChargePercent: m.serviceChargePercent, docTotal: m.grandTotal,
+      charges: m.charges, serviceCharge: m.serviceCharge, roundOffAmount: m.roundOffAmount, serviceChargePercent: m.serviceChargePercent, docTotal: m.grandTotal,
       barInvoiceNo, settlementId
     });
   }
