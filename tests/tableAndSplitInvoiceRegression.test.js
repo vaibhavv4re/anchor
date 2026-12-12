@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareTableSequence, getTableDisplayLabel } from '../businessos/platform/layout/tableMasterModel.js';
-import { buildSplitInvoicePrintDocuments, calculateSplitInvoiceTotals } from '../businessos/platform/billing/invoiceModel.js';
+import { applySplitInvoiceRoundOff, buildSplitInvoicePrintDocuments, calculateSplitInvoiceTotals } from '../businessos/platform/billing/invoiceModel.js';
 
 test('floor tables sort in natural numeric sequence', () => {
   const tables = [
@@ -88,4 +88,25 @@ test('FOOD and BAR print documents contain only their own items and tax details'
 
 test('ordinary consolidated invoices are not treated as split fiscal documents', () => {
   assert.deepEqual(buildSplitInvoicePrintDocuments([{ invoiceNumber: 'POS/26-27/99', items: [] }]), []);
+});
+
+
+test('split Food and Bar invoices allocate bill round off once and reconcile exactly', () => {
+  const split = calculateSplitInvoiceTotals(
+    { sectionTotal: 100.01, taxableAmount: 100.01, serviceChargeAmount: 0 },
+    { sectionTotal: 50.02, taxableAmount: 50.02, serviceChargeAmount: 0 },
+    0
+  );
+  const rounded = applySplitInvoiceRoundOff(split, 0.97);
+  assert.equal(rounded.foodGrandTotal, 100.98);
+  assert.equal(rounded.barGrandTotal, 50.02);
+  assert.equal(rounded.roundOffAmount, 0.97);
+  assert.equal(rounded.combinedGrandTotal, 151);
+  assert.equal(rounded.combinedGrandTotal, rounded.foodGrandTotal + rounded.barGrandTotal);
+});
+
+test('split invoice round off rejects negative adjustments and leaves exact totals unchanged', () => {
+  const split = { foodGrandTotal: 100, barGrandTotal: 50, combinedGrandTotal: 150 };
+  assert.equal(applySplitInvoiceRoundOff(split, -0.25).combinedGrandTotal, 150);
+  assert.equal(applySplitInvoiceRoundOff(split, 0).roundOffAmount, 0);
 });
