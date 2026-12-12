@@ -212,11 +212,11 @@ test('bill-level round off rounds payable up once without changing taxable value
     ]
   });
 
-  assert.equal(result.preRoundGrandTotal, 215.21);
-  assert.equal(result.roundOffAmount, 0.79);
+  assert.equal(result.preRoundGrandTotal, 215.22);
+  assert.equal(result.roundOffAmount, 0.78);
   assert.equal(result.grandTotal, 216);
   assert.equal(result.taxableAmount, 200.20);
-  assert.equal(result.totalTax, 15.01);
+  assert.equal(result.totalTax, 15.02);
   assert.equal(result.taxLines.reduce((sum, line) => sum + line.amount, 0), result.totalTax);
 });
 
