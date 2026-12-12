@@ -631,7 +631,7 @@ export class TaxConfigurationModel {
     const preRoundGrandTotal = Math.round((taxableAmount + totalTax + serviceChargeAmount) * 100) / 100;
     // Round the customer payable UP to the next whole rupee once, at bill level.
     // Keep the adjustment outside taxable value and GST/VAT calculations.
-    const grandTotal = Math.ceil(preRoundGrandTotal - Number.EPSILON);
+    const grandTotal = Math.ceil(Math.round(preRoundGrandTotal * 100) / 10000);
     const roundOffAmount = Math.round((grandTotal - preRoundGrandTotal) * 100) / 100;
 
     // Finalize fiscal sections. Their item/tax totals plus the single bill-level
