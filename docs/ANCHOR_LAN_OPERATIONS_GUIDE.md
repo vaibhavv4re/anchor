@@ -1,169 +1,209 @@
-# Anchor LAN — Operations, Deployment & Intranet Guide
+# Anchor LAN — Setup, Operations & Intranet Guide
 
-> **Living Document**: Update this guide whenever startup scripts, `.env` flags, backup procedures, intranet binding, or silent printer routing change.
-
----
-
-## 1. Deploying to the Restaurant Windows PC
-
-### Prerequisites
-- Windows 10 / 11 (64-bit)
-- **Node.js 20+** (`node -v` to verify)
-- Wired Ethernet connection recommended for the server PC
-
-### Step-by-Step First-Time Setup
-1. **Copy / Clone the repository** on `anchor-lan` to the target PC (for example, `D:\Anchor`).
-2. **Install LAN server dependencies:**
-   ```powershell
-   npm install --prefix server
-   ```
-3. **Bootstrap bundled PostgreSQL 16.8 + database:**
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File server\ops\bootstrap-postgres.ps1
-   ```
-   - For **completely offline** installation, place `postgresql-16.8-1-windows-x64-binaries.zip` in `C:\ProgramData\AnchorLAN\` before running the script; it will skip downloading.
-   - This creates:
-     - `C:\ProgramData\AnchorLAN\pgsql\` — PostgreSQL 16.8 binaries
-     - `C:\ProgramData\AnchorLAN\pgdata\` — Database cluster (outside the app directory so app updates preserve all data)
-     - `C:\ProgramData\AnchorLAN\backups\` — `pg_dump` backups + `.sha256` checksums
-     - `C:\ProgramData\AnchorLAN\logs\postgres.log` — PostgreSQL server log
-     - `C:\ProgramData\AnchorLAN\config\server.env` and `server\.env` — `PORT=4100`, `HOST=127.0.0.1`, `DATABASE_URL=...`
-4. **Initial Production Data Import (one-time when connected to internet):**
-   ```powershell
-   $env:SUPABASE_ADMIN_PIN='333333'
-   node --env-file=server/.env scratch/migrate_supabase_to_local_pg.mjs --apply
-   ```
-   *(After this import, disconnect internet if desired — Anchor LAN runs 100% locally against PostgreSQL.)*
+> **Living Document**: Update this guide whenever startup scripts, `.env` flags, TLS setup, backup procedures, intranet binding, or silent printer routing change.
 
 ---
 
-## 2. Starting, Stopping, and Restarting
+## 0. Client URLs at a Glance
+| Purpose | URL | Who Uses It |
+|---|---|---|
+| Full Desktop Workspace (KDS, BDS, Cashier, Manager, Admin, Owner) | `http(s)://<SERVER-IP>:4100/app` | All desktop roles |
+| Captain Tablet PWA (10" Android touch-first) | `http(s)://<SERVER-IP>:4100/captain` | **Waiter (`role-waiter`) only** |
+| Printer & Print Queue Admin UI (auto-discovery + Test Print) | `http(s)://<SERVER-IP>:4100/printers` | Manager / Admin / Owner |
+| LAN Dev Console | `http(s)://<SERVER-IP>:4100/lan` | Diagnostics / fallback |
+| Health Checks | `/health/live` · `/health/ready` | Monitoring |
 
-### PostgreSQL 16.8 (`127.0.0.1:5432`)
-- **Check status:**
+---
+
+## 1. Chronological First-Time Setup Guide
+
+Follow Steps **1 → 9** in exact order. Do not skip the **✅ Verify** checkpoints.
+
+### Step 1 — Server PC Prerequisites & Dependencies
+- Windows 10 / 11 (64-bit), wired Ethernet recommended.
+- Copy / clone the repository on branch `anchor-lan` (e.g., `D:\Anchor`).
+- Install dependencies:
+  ```powershell
+  npm install --prefix server
+  ```
+- **✅ Verify:**
+  - `node -v` prints **v20.x or newer**.
+  - `npm install --prefix server` completes with exit code `0`.
+
+### Step 2 — Bootstrap Local PostgreSQL 16.8 & Database
+```powershell
+powershell -ExecutionPolicy Bypass -File server\ops\bootstrap-postgres.ps1
+```
+- **Offline install tip:** Place `postgresql-16.8-1-windows-x64-binaries.zip` in `C:\ProgramData\AnchorLAN\` before running the script to skip downloading.
+- Creates:
+  - `C:\ProgramData\AnchorLAN\pgsql\` — PostgreSQL 16.8 binaries
+  - `C:\ProgramData\AnchorLAN\pgdata\` — Database cluster (outside app folder; preserved across updates)
+  - `C:\ProgramData\AnchorLAN\backups\` — `pg_dump` backups + `.sha256` checksums
+  - `C:\ProgramData\AnchorLAN\logs\postgres.log` — PostgreSQL server log
+  - `C:\ProgramData\AnchorLAN\config\server.env` and `server\.env` — `PORT=4100`, `HOST=127.0.0.1`, `DATABASE_URL=...`
+- **✅ Verify:**
   ```powershell
   C:\ProgramData\AnchorLAN\pgsql\bin\pg_ctl.exe -D C:\ProgramData\AnchorLAN\pgdata status
   ```
-- **Start PostgreSQL:**
+  Prints `pg_ctl: server is running`.
+
+### Step 3 — Initial Data Import & Admin Accounts
+1. One-time import from Supabase (requires internet during this step only):
+   ```powershell
+   $env:SUPABASE_ADMIN_PIN='<YOUR_SUPABASE_ADMIN_PIN>'
+   node --env-file=server/.env scratch/migrate_supabase_to_local_pg.mjs --apply
+   ```
+   *(After import, internet can be disconnected — Anchor LAN runs 100% locally against PostgreSQL.)*
+2. Verify active staff accounts exist (note: imported Supabase data may not include an active `role-admin` or `role-superadmin`). Create/activate local Admin and Superadmin accounts in `anchor_local_staff` with salted `scrypt$` hashes if needed (never hardcode PINs in source files).
+- **✅ Verify:**
   ```powershell
-  C:\ProgramData\AnchorLAN\pgsql\bin\pg_ctl.exe -D C:\ProgramData\AnchorLAN\pgdata -l C:\ProgramData\AnchorLAN\logs\postgres.log -o "-p 5432" start
+  C:\ProgramData\AnchorLAN\pgsql\bin\psql.exe -h 127.0.0.1 -p 5432 -U anchor_app -d anchor_lan -c "SELECT role_id, status, COUNT(*) FROM anchor_local_staff GROUP BY role_id, status ORDER BY role_id;"
   ```
-- **Stop PostgreSQL cleanly:**
-  ```powershell
-  C:\ProgramData\AnchorLAN\pgsql\bin\pg_ctl.exe -D C:\ProgramData\AnchorLAN\pgdata stop -m fast
-  ```
-- **Restart PostgreSQL:**
-  ```powershell
-  C:\ProgramData\AnchorLAN\pgsql\bin\pg_ctl.exe -D C:\ProgramData\AnchorLAN\pgdata restart
-  ```
+  Confirm active staff (`role-waiter`, `role-cashier`, `role-chef`, `role-bartender`, `role-manager`, `role-owner`, `role-admin` / `role-superadmin`) are listed.
 
-### Anchor LAN API & App Server (`4100`)
-- **Start:** (ensure PostgreSQL is running first)
-  ```powershell
-  npm start --prefix server
-  ```
-  *(Runs `node --env-file-if-exists=.env src/server.mjs` and automatically applies any pending SQL migrations in `server/src/migrations/`.)*
-- **Stop:** Press `Ctrl + C` in the terminal running `npm start --prefix server` (sends `SIGINT` for graceful shutdown).
-- **Restart:** Stop with `Ctrl + C`, then run `npm start --prefix server` again.
-- **Health Checks:**
-  - `http://127.0.0.1:4100/health/live` — API process alive
-  - `http://127.0.0.1:4100/health/ready` — API + PostgreSQL ready
-
-### Daily Backups
-Run anytime (safe while the server is running):
-```powershell
-powershell -ExecutionPolicy Bypass -File server\ops\backup-postgres.ps1
-```
-Creates a compressed `.dump` + `.sha256` file in `C:\ProgramData\AnchorLAN\backups\` and retains 14 days by default.
-
----
-
-## 3. Accessing the Local PostgreSQL Database
-
-- **Security rule:** PostgreSQL is bound strictly to `127.0.0.1:5432` on the server PC. Never expose port `5432` to the LAN; all tablets and other PCs talk only to the authenticated HTTP API (`:4100`).
-- **Connection string:** Stored in `server/.env` (`DATABASE_URL=postgres://anchor_app:<password>@127.0.0.1:5432/anchor_lan`).
-- **Open an interactive SQL shell (`psql`) on the server PC:**
-  ```powershell
-  C:\ProgramData\AnchorLAN\pgsql\bin\psql.exe -h 127.0.0.1 -p 5432 -U anchor_app -d anchor_lan
-  ```
-  *(Enter the `anchor_app` password from `server/.env` when prompted, or set `$env:PGPASSWORD` temporarily in PowerShell.)*
-- **Useful quick queries:**
-  - `\dt` — List all `anchor_local_*` tables
-  - `SELECT id, table_code, status, bill_status FROM anchor_local_table_sessions ORDER BY opened_at DESC LIMIT 10;`
-  - `SELECT id, order_number, order_status, subtotal FROM anchor_local_orders ORDER BY created_at DESC LIMIT 10;`
-
----
-
-## 4. Exposing Anchor LAN to Other Networked PCs & Tablets (Intranet)
-
-By default, `server/.env` binds to `HOST=127.0.0.1` (this PC only) and [config.mjs](file:///d:/Projects/Anchor/server/src/config.mjs) blocks non-loopback binding unless explicitly allowed.
-
-1. **Assign a static LAN IP** (or router DHCP reservation) to the server Windows PC, e.g. `192.168.1.50`.
-2. **Edit `server/.env`:**
+### Step 4 — Configure LAN Binding & Windows Firewall
+1. Assign a **static LAN IP** (or router DHCP reservation) to the server PC, e.g. `192.168.1.50`.
+2. Edit `server\.env`:
    ```env
    PORT=4100
    HOST=0.0.0.0
    ALLOW_LAN_BIND=true
    DATABASE_URL=postgres://anchor_app:<existing-password>@127.0.0.1:5432/anchor_lan
    ```
-3. **Allow TCP port `4100` in Windows Defender Firewall** (Private network profile only — run in Administrator PowerShell):
+3. Run the firewall script from an **Administrator** PowerShell prompt (opens TCP `4100` for **Private** network only — never exposes PostgreSQL `5432`):
    ```powershell
-   New-NetFirewallRule -DisplayName "Anchor LAN API (TCP 4100)" -Direction Inbound -Protocol TCP -LocalPort 4100 -Action Allow -Profile Private
+   powershell -ExecutionPolicy Bypass -File server\ops\setup-firewall.ps1
    ```
-4. **Restart the Anchor LAN server:**
+- **✅ Verify:**
+  ```powershell
+  Get-NetFirewallRule -DisplayName "Anchor LAN API (TCP 4100)" | Select-Object DisplayName, Enabled, Action, Profile
+  ```
+  Shows `Enabled: True`, `Action: Allow`, `Profile: Private`.
+
+### Step 5 — Configure Local HTTPS *(Optional, Recommended for Android Tablets)*
+Android Chrome restricts **Install App (PWA)** and **Screen Wake Lock** over plain `http://192.168.x.x:4100`. Enable optional TLS so tablets run over `https://`:
+1. Install `mkcert` once (requires internet only during setup):
    ```powershell
-   npm start --prefix server
+   winget install FiloSottile.mkcert
    ```
-5. **Connect client devices on the same Wi-Fi/LAN:**
-   - Open `http://<SERVER-LAN-IP>:4100/app` (e.g. `http://192.168.1.50:4100/app`) on Captain tablets, Kitchen KDS, Bar BDS, and Cashier PCs.
-   - Each device gets its own local login session and live SSE stream (`/api/events/stream`) with **zero internet** and **zero Supabase traffic**.
-   - **Testing multiple roles on the same PC:** Use separate browser profiles (e.g., Chrome + Incognito or Chrome + Edge) so tabs don't overwrite each other's `localStorage` login token.
+2. Generate the LAN certificate covering `localhost`, `127.0.0.1`, hostname, and all detected LAN IPv4 addresses:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File server\ops\setup-local-https.ps1
+   ```
+3. Add the two printed lines to `server\.env`:
+   ```env
+   TLS_CERT_PATH=C:\ProgramData\AnchorLAN\tls\anchor-lan.pem
+   TLS_KEY_PATH=C:\ProgramData\AnchorLAN\tls\anchor-lan-key.pem
+   ```
+   *(Both `TLS_CERT_PATH` and `TLS_KEY_PATH` must be set together, or leave both unset for HTTP.)*
+4. Copy the printed `rootCA.pem` file to each Android tablet and install it under **Settings → Security → Encryption & credentials → Install a certificate → CA certificate**.
+- **✅ Verify:** Both `.pem` files exist under `C:\ProgramData\AnchorLAN\tls\` and Step 6 logs `listening on https://0.0.0.0:4100`.
 
----
+### Step 6 — Start Anchor LAN Server & Verify Health
+Use the helper script (auto-starts PostgreSQL if stopped, then launches the API and applies any pending migrations):
+```powershell
+powershell -ExecutionPolicy Bypass -File server\ops\start-anchor-lan.ps1
+```
+- **✅ Verify:**
+  - Server console prints:
+    `[anchor-lan] listening on http(s)://0.0.0.0:4100`
+    `[anchor-lan] mode=local-only; Supabase integration is not loaded`
+  - Open `http(s)://127.0.0.1:4100/health/live` → returns `{"status":"ok",...}`.
+  - Open `http(s)://127.0.0.1:4100/health/ready` → returns `{"status":"ready","checks":{"postgres":true},"mode":"local-only"}`.
 
-## 5. Networked Printers & Silent KOT / BOT Printing
+### Step 7 — Install Print Agent & Configure Printers (`/printers`)
+> **Order matters for USB printers:** Start the Print Agent on the Windows PC connected to each USB thermal printer **first**, so its printers auto-appear in the `/printers` dropdown. *(LAN printers using `RAW_TCP_9100` need no agent.)*
 
-### How Silent USB Thermal Printing Works
-Anchor LAN includes a **central durable print queue** (`anchor_local_print_jobs`) + **printer configuration** (`anchor_local_printers`) + a **Windows USB Print Agent** ([print-agent.ps1](file:///d:/Projects/Anchor/server/agent/print-agent.ps1)):
+1. **Test manually on each USB printer PC** (Kitchen PC, Bar PC, Cashier PC):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File server\agent\print-agent.ps1 -ServerUrl "http(s)://<SERVER-IP>:4100" -Pin "<STAFF-PIN>" -AgentId "KITCHEN-PC"
+   ```
+2. **Register auto-start on logon with restart-on-failure** (so staff never run it manually):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File server\ops\install-print-agent-task.ps1 -ServerUrl "http(s)://<SERVER-IP>:4100" -AgentId "KITCHEN-PC" -Pin "<STAFF-PIN>"
+   Start-ScheduledTask -TaskName "AnchorPrintAgent"
+   ```
+3. **Map printers in the browser:**
+   - Open `http(s)://<SERVER-IP>:4100/printers` and sign in with a **Manager, Admin, or Owner PIN**.
+   - Check the **Connected Print Agents** panel at the top: each running PC shows **ONLINE** with its printer count.
+   - In **Add Printer**, choose Station (`KITCHEN` / `BAR` / `CASHIER`) and Transport (`Windows USB Spooler` or `LAN Thermal RAW TCP 9100`).
+   - Select the PC from **Select Windows PC (Print Agent)** and pick the printer from **Select Available Printer** (auto-fills `Target` and suggests `Printer Name`).
+   - Keep **Auto-print KOT/BOT** and **Enabled** checked, then click **Save Printer**.
+- **✅ Verify:**
+  - Click **Test Print** on each saved printer.
+  - A test slip prints silently on the physical 80mm/58mm thermal printer (no browser dialog), and the **Print Job Queue** table updates to **`PRINTED`**.
+  - If a job fails, fix the printer cable/spooler and click **Retry** right in the queue.
 
-1. **When Waiter confirms an order (`POST /api/orders`):**
-   - The server atomically formats **80mm (or 58mm) ESC/POS** KOT/BOT bytes and queues print jobs in PostgreSQL for each matching enabled printer (`KITCHEN` → KOT, `BAR` → BOT).
-2. **On each Windows PC with a USB thermal printer (Kitchen PC, Bar PC):**
-   - Run the lightweight PowerShell print agent:
-     ```powershell
-     powershell -ExecutionPolicy Bypass -File server\agent\print-agent.ps1 -ServerUrl "http://<SERVER-LAN-IP>:4100" -Pin "<STAFF-PIN>" -AgentId "KITCHEN-PC"
-     ```
-   - On startup, it prints the exact Windows printer names installed on that PC (e.g. `TVS_RP3200_KOT`), polls `/api/print-jobs/pending?agentId=KITCHEN-PC`, sends raw ESC/POS bytes silently to the Windows spooler (`winspool.drv`, zero browser dialog), and marks each job `PRINTED` or `FAILED`.
-3. **Configuring Printers in the Browser:**
-   - Sign in as Manager/Admin/Owner at `http://<SERVER-LAN-IP>:4100/lan` and open the **Printers** tab.
-   - Add each printer (`Kitchen 80mm KOT`, Station `KITCHEN`, Transport `USB / Windows Printer`, Target `<Exact Windows Printer Name>`, Agent ID `KITCHEN-PC`, Width `80mm`).
-   - Click **Test Print** to verify the slip prints immediately on that PC's thermal printer.
+### Step 8 — Connect Client Devices & End-to-End Test
+1. **Desktop PCs (KDS / BDS / Cashier / Manager / Admin / Owner):** open `http(s)://<SERVER-IP>:4100/app`.
+2. **Captain Tablets (10" Android):** open `http(s)://<SERVER-IP>:4100/captain` and sign in with a **Waiter (`role-waiter`) PIN**.
+   - *(Tip: with Local HTTPS enabled, tap Chrome menu → **Install app** to launch full-screen with Wake Lock.)*
+   - *(Testing multiple roles on one PC: use separate browser profiles or Incognito so sessions don't overwrite each other.)*
+- **✅ Verify (full restaurant cycle):**
+  1. Seat a table on `/captain` → appears live on `/app` Floor without refreshing.
+  2. Fire 1 Food + 1 Bar item → KOT prints on Kitchen printer, BOT prints on Bar printer, tickets appear live on KDS & BDS.
+  3. Mark items `READY` in KDS/BDS → **Ready Pickup** badge updates live on `/captain`.
+  4. Mark a single item **Serve** on `/captain` → only that item becomes `SERVED` (use **Serve All** to mark all ready items).
+  5. Test **Swap Table**, **Move Item** (queued), **Cancel Item**, and **Free Empty Table** (when all items cancelled).
+  6. Tap **Send Bill to Cashier** → table locks as **`With Cashier`**, bill appears in `/app` Cashier inbox.
+  7. Settle bill in Cashier → table turns **`Paid · Clear`** on `/captain` until Captain taps **Clear Table & Mark Available**.
 
-*(Note: Direct browser printing via [standardPrint.js](file:///d:/Projects/Anchor/restaurantos/frontend/shared/printing/standardPrint.js) and [TaxInvoicePrintModal.js](file:///d:/Projects/Anchor/restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js) remains available for Cashier invoices.)*
-
----
-
-## 6. Preparing for Go-Live (Clearing Test Transactions)
-
-While testing, all orders, KOT/BOT tickets, table sessions, bills, invoices, payments, cash registers, and print jobs are stored in PostgreSQL operational tables. When you are ready to go live with a clean slate (keeping all master/configuration data intact — staff, PINs, menu, tables, tax config, inventory, recipes, and printers):
-
-1. **Take a safety backup first:**
+### Step 9 — Go-Live Cleanup (Clear Test Transactions)
+Right before opening day, clear test sessions/orders/KOTs/BOTs/invoices/payments/print jobs while preserving **all** master configuration (staff, PINs, menu, tables, tax config, inventory, recipes, and printers):
+1. **Take a backup first:**
    ```powershell
    powershell -ExecutionPolicy Bypass -File server\ops\backup-postgres.ps1
    ```
-2. **Preview what will be cleared vs preserved (dry-run, read-only):**
+2. **Dry-run preview (read-only):**
    ```powershell
    node --env-file=server/.env server/ops/reset-test-transactions.mjs
    ```
-3. **Execute the reset when ready:**
+3. **Execute reset:**
    ```powershell
    node --env-file=server/.env server/ops/reset-test-transactions.mjs --confirm
    ```
-   *(Also clear browser site data / `localStorage` once on client devices if any old test state is cached, then restart `npm start --prefix server`.)*
+4. Clear browser site data / `localStorage` once on client devices, then restart `start-anchor-lan.ps1`.
+- **✅ Verify:** Floor shows all tables **Available**, Cashier shows `0` bills, and Menu / Staff / Printers remain intact.
 
 ---
 
-## 7. Document History
-- **2026-12-11**: Added Section 6 Go-Live test transaction cleanup procedure (`server/ops/reset-test-transactions.mjs`).
-- **2026-12-10**: Added Section 5 silent USB thermal printing setup (`008_printing_and_routing.sql`, `print-agent.ps1`, `/lan` Printers tab).
-- **2026-12-10**: Initial operations guide created for `anchor-lan` (PostgreSQL 16.8 portable setup, start/stop/restart, `psql` access, LAN binding on port `4100`, and current vs planned silent printer status).
+## 2. Day-to-Day Operations Reference
+
+### PostgreSQL 16.8 (`127.0.0.1:5432`)
+- **Status:** `C:\ProgramData\AnchorLAN\pgsql\bin\pg_ctl.exe -D C:\ProgramData\AnchorLAN\pgdata status`
+- **Start:** `C:\ProgramData\AnchorLAN\pgsql\bin\pg_ctl.exe -D C:\ProgramData\AnchorLAN\pgdata -l C:\ProgramData\AnchorLAN\logs\postgres.log -o "-p 5432" start`
+- **Stop cleanly:** `C:\ProgramData\AnchorLAN\pgsql\bin\pg_ctl.exe -D C:\ProgramData\AnchorLAN\pgdata stop -m fast`
+- **Restart:** `C:\ProgramData\AnchorLAN\pgsql\bin\pg_ctl.exe -D C:\ProgramData\AnchorLAN\pgdata restart`
+
+### Anchor LAN API Server (`4100`)
+- **Start:** `powershell -ExecutionPolicy Bypass -File server\ops\start-anchor-lan.ps1` (or `npm start --prefix server` if PostgreSQL is already running).
+- **Stop:** Press `Ctrl + C` in the server terminal (graceful `SIGINT` shutdown).
+
+### Daily Backups
+Safe to run while the server is live (compressed `.dump` + `.sha256` checksum, 14-day retention):
+```powershell
+powershell -ExecutionPolicy Bypass -File server\ops\backup-postgres.ps1
+```
+
+### Local Database Shell (`psql`)
+PostgreSQL binds strictly to `127.0.0.1:5432` (never exposed to LAN):
+```powershell
+C:\ProgramData\AnchorLAN\pgsql\bin\psql.exe -h 127.0.0.1 -p 5432 -U anchor_app -d anchor_lan
+```
+Useful checks:
+- `\dt` — list all `anchor_local_*` tables
+- `SELECT id, table_code, status, bill_status FROM anchor_local_table_sessions ORDER BY opened_at DESC LIMIT 10;`
+- `SELECT id, order_number, order_status, subtotal FROM anchor_local_orders ORDER BY created_at DESC LIMIT 10;`
+
+### Automated Test Suite
+```powershell
+node --test server/test/*.test.mjs
+```
+
+---
+
+## 3. Document History
+- **2026-12-12**: Reorganized into chronological Steps 1–9 with `✅ Verify` checkpoints; added Local HTTPS (`setup-local-https.ps1`, `TLS_CERT_PATH` / `TLS_KEY_PATH`), Firewall (`setup-firewall.ps1`), Startup (`start-anchor-lan.ps1`), Print Agent auto-start task (`install-print-agent-task.ps1` aligned to `-Pin`), `/printers` live agent discovery dropdowns, and `/captain` waiter-only tablet PWA.
+- **2026-12-11**: Added Go-Live test transaction cleanup (`server/ops/reset-test-transactions.mjs`).
+- **2026-12-10**: Added silent USB thermal printing setup (`008_printing_and_routing.sql`, `print-agent.ps1`).
+- **2026-12-10**: Initial operations guide created for `anchor-lan`.

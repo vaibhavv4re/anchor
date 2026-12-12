@@ -13,5 +13,10 @@ export function loadConfig(env = process.env) {
   let parsed;
   try { parsed = new URL(databaseUrl); } catch { throw new Error("DATABASE_URL must be a valid PostgreSQL URL"); }
   if (!["postgres:", "postgresql:"].includes(parsed.protocol)) throw new Error("DATABASE_URL must use the postgres:// or postgresql:// scheme");
-  return Object.freeze({ host, port, databaseUrl, allowLanBind });
+  const tlsCertPath = String(env.TLS_CERT_PATH || "").trim() || null;
+  const tlsKeyPath = String(env.TLS_KEY_PATH || "").trim() || null;
+  if (Boolean(tlsCertPath) !== Boolean(tlsKeyPath)) {
+    throw new Error("Both TLS_CERT_PATH and TLS_KEY_PATH must be set together");
+  }
+  return Object.freeze({ host, port, databaseUrl, allowLanBind, tlsCertPath, tlsKeyPath });
 }

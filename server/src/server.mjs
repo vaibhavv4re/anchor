@@ -1,4 +1,5 @@
 import http from "node:http";
+import https from "node:https";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
@@ -19,9 +20,9 @@ const ALLOWED_STATIC_EXTS = new Map([
   [".png", "image/png"]
 ]);
 
-export function createHttpServer({ database, realtime = createRealtimeHub(), startedAt = Date.now() }) {
+export function createHttpServer({ database, realtime = createRealtimeHub(), startedAt = Date.now(), tls = null }) {
   const api = createLocalApi(database, { realtime });
-  return http.createServer(async (request, response) => {
+  const handler = async (request, response) => {
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("X-Frame-Options", "DENY");
     response.setHeader("Referrer-Policy", "no-referrer");
@@ -114,7 +115,8 @@ export function createHttpServer({ database, realtime = createRealtimeHub(), sta
       }
     }
     return sendJson(response,404,{error:"NOT_FOUND"});
-  });
+  };
+  return tls ? https.createServer(tls, handler) : http.createServer(handler);
 }
 function sendJson(response,status,body){
   if(response.headersSent)return;
@@ -125,9 +127,13 @@ async function main(){
   const config=loadConfig();
   const database=createDatabase(config.databaseUrl);
   await database.migrate();
-  const server=createHttpServer({database});
+  const tls=(config.tlsCertPath&&config.tlsKeyPath)
+    ?{cert:await readFile(config.tlsCertPath),key:await readFile(config.tlsKeyPath)}
+    :null;
+  const scheme=tls?"https":"http";
+  const server=createHttpServer({database,tls});
   server.listen(config.port,config.host,()=>{
-    console.log("[anchor-lan] listening on "+config.host+":"+config.port);
+    console.log(`[anchor-lan] listening on ${scheme}://${config.host}:${config.port}`);
     console.log("[anchor-lan] mode=local-only; Supabase integration is not loaded");
   });
   const shutdown=signal=>{

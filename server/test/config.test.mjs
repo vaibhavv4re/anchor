@@ -19,3 +19,9 @@ test("rejects non-PostgreSQL database URLs", () => {
 test("rejects invalid ports", () => {
   assert.throws(() => loadConfig({ ...valid, PORT: "70000" }), /PORT/);
 });
+test("validates optional TLS cert/key paths together", () => {
+  assert.throws(() => loadConfig({ ...valid, TLS_CERT_PATH: "C:\\cert.pem" }), /TLS_CERT_PATH/);
+  const cfg = loadConfig({ ...valid, TLS_CERT_PATH: "C:\\cert.pem", TLS_KEY_PATH: "C:\\key.pem" });
+  assert.equal(cfg.tlsCertPath, "C:\\cert.pem");
+  assert.equal(cfg.tlsKeyPath, "C:\\key.pem");
+});
