@@ -93,6 +93,7 @@ export function buildSplitInvoicePrintDocuments(invoices = [], fallback = {}) {
       taxLines: Array.isArray(invoice.taxLines) ? invoice.taxLines : [],
       charges: Array.isArray(invoice.charges) ? invoice.charges : [],
       serviceCharge: Number(invoice.serviceChargeAmount || 0) || 0,
+      roundOffAmount: Number(invoice.roundOffAmount || 0) || 0,
       docTotal: Number(invoice.grandTotal ?? invoice.sectionTotal ?? 0) || 0,
       barInvoiceNo: null,
       settlementId: invoice.settlementId || invoice.correlationId || fallback.settlementId || null
