@@ -312,7 +312,7 @@ class InvoiceModel {
       if (!Number.isFinite(issuedBarTotal)) throw new Error('EXISTING_BAR_INVOICE_TOTAL_MISSING');
       foodGrandTotal = roundInvoiceMoney(combinedGrandTotal - issuedBarTotal);
       foodServiceChargeAmount = roundInvoiceMoney(foodGrandTotal - (Number(foodSec.sectionTotal) - (Number(foodSec.serviceChargeAmount) || 0)));
-    } else if (Math.abs(splitTotals.combinedGrandTotal - combinedGrandTotal) > 0.01) {
+    } else if (Math.abs(roundInvoiceMoney(splitTotals.combinedGrandTotal + roundOffAmount) - combinedGrandTotal) > 0.001) {
       throw new Error('SPLIT_INVOICE_TOTAL_MISMATCH: fiscal sections do not reconcile to the finalized bill revision');
     }
 
@@ -340,7 +340,7 @@ class InvoiceModel {
       billNumber: rev.billNumber, revisionId: rev.id, revisionNumber: rev.revisionNumber,
       tableNumber: rev.tableNumber, tableCode: rev.tableCode,
       cashierId, cashierName, waiterId: rev.waiterId, waiterName: rev.waiterName,
-      combinedGrandTotal, settlementId,
+      combinedGrandTotal, roundOffAmount, settlementId,
       taxConfigurationSnapshot: taxConfigurationModel.getTaxConfiguration(targetTenantId)
     };
 
