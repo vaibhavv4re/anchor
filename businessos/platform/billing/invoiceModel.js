@@ -39,6 +39,19 @@ export function calculateSplitInvoiceTotals(foodSection = {}, barSection = {}, s
   };
 }
 
+export function applySplitInvoiceRoundOff(splitTotals = {}, roundOffAmount = 0) {
+  const roundOff = roundInvoiceMoney(Math.max(0, Number(roundOffAmount) || 0));
+  const foodGrandTotal = roundInvoiceMoney((Number(splitTotals.foodGrandTotal) || 0) + roundOff);
+  const barGrandTotal = roundInvoiceMoney(Number(splitTotals.barGrandTotal) || 0);
+  return {
+    ...splitTotals,
+    foodGrandTotal,
+    barGrandTotal,
+    roundOffAmount: roundOff,
+    combinedGrandTotal: roundInvoiceMoney(foodGrandTotal + barGrandTotal)
+  };
+}
+
 function allocateSectionDiscountRecords(records = [], sectionDiscount = 0, totalDiscount = 0) {
   const source = Array.isArray(records) ? records : [];
   const sectionAmount = roundInvoiceMoney(sectionDiscount);
@@ -293,9 +306,10 @@ class InvoiceModel {
         .reduce((sum, charge) => sum + (Number(charge.amount) || 0), 0);
     const splitTotals = calculateSplitInvoiceTotals(foodSec, barSec, serviceChargeAmount);
     const combinedGrandTotal = roundInvoiceMoney(rev.grandTotal ?? splitTotals.combinedGrandTotal);
-    const roundOffAmount = roundInvoiceMoney(rev.roundOffAmount || 0);
-    let foodGrandTotal = roundInvoiceMoney(splitTotals.foodGrandTotal + roundOffAmount);
-    let barGrandTotal = splitTotals.barGrandTotal;
+    const roundedSplitTotals = applySplitInvoiceRoundOff(splitTotals, rev.roundOffAmount || 0);
+    const roundOffAmount = roundedSplitTotals.roundOffAmount;
+    let foodGrandTotal = roundedSplitTotals.foodGrandTotal;
+    let barGrandTotal = roundedSplitTotals.barGrandTotal;
     let foodServiceChargeAmount = splitTotals.foodServiceChargeAmount;
     let barServiceChargeAmount = splitTotals.barServiceChargeAmount;
 
