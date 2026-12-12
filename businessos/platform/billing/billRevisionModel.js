@@ -165,6 +165,8 @@ class BillRevisionModel {
     const taxLines = billTax.taxLines;
     const charges = billTax.charges;
     const grandTotal = billTax.grandTotal;
+    const preRoundGrandTotal = billTax.preRoundGrandTotal ?? grandTotal;
+    const roundOffAmount = billTax.roundOffAmount ?? 0;
 
     const revisionRecord = {
       id: revisionId,
@@ -201,6 +203,8 @@ class BillRevisionModel {
       serviceChargeAmount,
       serviceChargeApplied: includeServiceCharge,
       
+      preRoundGrandTotal,
+      roundOffAmount,
       grandTotal,
       grand_total: grandTotal,
       items: (finalItems || []).map((it, idx) => {

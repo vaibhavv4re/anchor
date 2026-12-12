@@ -628,7 +628,11 @@ export class TaxConfigurationModel {
     const charges = serviceChargeAmount > 0 ? [{ type: 'SERVICE_CHARGE', rate: scRate, amount: serviceChargeAmount }] : [];
 
     const totalTax = Math.round((cgstAmount + sgstAmount + igstAmount + vatAmount) * 100) / 100;
-    const grandTotal = Math.round((taxableAmount + totalTax + serviceChargeAmount) * 100) / 100;
+    const preRoundGrandTotal = Math.round((taxableAmount + totalTax + serviceChargeAmount) * 100) / 100;
+    // Round the customer payable UP to the next whole rupee once, at bill level.
+    // Keep the adjustment outside taxable value and GST/VAT calculations.
+    const grandTotal = Math.ceil(Math.round(preRoundGrandTotal * 100) / 100);
+    const roundOffAmount = Math.round((grandTotal - preRoundGrandTotal) * 100) / 100;
 
     // Finalize fiscal sections. Their item/tax totals plus the single bill-level
     // service charge reconcile to the grand total, so the cashier renders two
@@ -666,6 +670,8 @@ export class TaxConfigurationModel {
       serviceChargeAmount,
       taxLines,
       charges,
+      preRoundGrandTotal,
+      roundOffAmount,
       grandTotal
     };
   }
