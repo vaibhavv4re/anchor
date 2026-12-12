@@ -56,7 +56,7 @@ test('FOOD and BAR print documents contain only their own items and tax details'
       grossSales: 300, discountsTotal: 30,
       discountRecords: [{ discountType: 'CASHIER_PERCENTAGE', discountPercent: 10, reason: 'Guest courtesy', discountAmount: 30 }],
       taxableAmount: 270, taxLines: [{ type: 'CGST', amount: 7.5 }],
-      charges: [{ type: 'SERVICE_CHARGE', amount: 15 }], serviceChargeAmount: 15, grandTotal: 322.5
+      charges: [{ type: 'SERVICE_CHARGE', amount: 15 }], serviceChargeAmount: 15, roundOffAmount: 0.5, grandTotal: 323
     },
     {
       billClass: 'BAR', documentTitle: 'BAR BILL (EXCISE VAT)', invoiceNumber: 'BAR/26-27/201',
@@ -72,7 +72,8 @@ test('FOOD and BAR print documents contain only their own items and tax details'
   assert.equal(foodOnly[0].invoiceNo, 'POS/26-27/101');
   assert.deepEqual(foodOnly[0].items.map(i => i.name), ['Paneer Tikka']);
   assert.deepEqual(foodOnly[0].taxLines.map(t => t.type), ['CGST']);
-  assert.equal(foodOnly[0].docTotal, 322.5);
+  assert.equal(foodOnly[0].docTotal, 323);
+  assert.equal(foodOnly[0].roundOffAmount, 0.5);
   assert.equal(foodOnly[0].discountRecords[0].reason, 'Guest courtesy');
   assert.equal(foodOnly[0].discountRecords[0].discountAmount, 30);
 
