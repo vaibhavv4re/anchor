@@ -293,7 +293,8 @@ class InvoiceModel {
         .reduce((sum, charge) => sum + (Number(charge.amount) || 0), 0);
     const splitTotals = calculateSplitInvoiceTotals(foodSec, barSec, serviceChargeAmount);
     const combinedGrandTotal = roundInvoiceMoney(rev.grandTotal ?? splitTotals.combinedGrandTotal);
-    let foodGrandTotal = splitTotals.foodGrandTotal;
+    const roundOffAmount = roundInvoiceMoney(rev.roundOffAmount || 0);
+    let foodGrandTotal = roundInvoiceMoney(splitTotals.foodGrandTotal + roundOffAmount);
     let barGrandTotal = splitTotals.barGrandTotal;
     let foodServiceChargeAmount = splitTotals.foodServiceChargeAmount;
     let barServiceChargeAmount = splitTotals.barServiceChargeAmount;
@@ -358,7 +359,7 @@ class InvoiceModel {
       discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], foodSec.discounts || 0, rev.discountsTotal || 0),
       taxableAmount: foodSec.taxableAmount, taxLines: foodSec.taxLines || [], charges: foodCharges,
       cgstAmount: foodSec.cgstAmount, sgstAmount: foodSec.sgstAmount, igstAmount: foodSec.igstAmount, vatAmount: 0,
-      serviceChargeAmount: foodServiceChargeAmount, sectionTotal: foodGrandTotal, grandTotal: foodGrandTotal,
+      serviceChargeAmount: foodServiceChargeAmount, roundOffAmount, sectionTotal: foodGrandTotal, grandTotal: foodGrandTotal,
       restaurantName: primaryTenant.name || 'Anchor Bistro & Cafe',
       gstin: primaryTenant.gstin || '29AAAAA0000A1Z5', fssaiLicense: primaryTenant.fssaiLicense || '',
       address: primaryTenant.address || '', phone: primaryTenant.phone || '',
@@ -378,7 +379,7 @@ class InvoiceModel {
       discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], barSec.discounts || 0, rev.discountsTotal || 0),
       taxableAmount: barSec.taxableAmount, taxLines: barSec.taxLines || [], charges: barCharges,
       cgstAmount: 0, sgstAmount: 0, igstAmount: 0, vatAmount: barSec.vatAmount,
-      serviceChargeAmount: barServiceChargeAmount, sectionTotal: barGrandTotal, grandTotal: barGrandTotal,
+      serviceChargeAmount: barServiceChargeAmount, roundOffAmount: 0, sectionTotal: barGrandTotal, grandTotal: barGrandTotal,
       restaurantName: (barCfg.separateExciseLicence && barCfg.licenceName) ? barCfg.licenceName : (primaryTenant.name || 'Anchor Bistro & Cafe'),
       gstin: (barCfg.separateExciseLicence && barCfg.gstin) ? barCfg.gstin : (primaryTenant.gstin || '29AAAAA0000A1Z5'),
       exciseLicenceNumber: barCfg.separateExciseLicence ? (barCfg.licenceNumber || '') : '',
@@ -559,6 +560,8 @@ class InvoiceModel {
       sgstAmount: latestRevision.sgstAmount,
       serviceChargePercent: latestRevision.serviceChargePercent,
       serviceChargeAmount: latestRevision.serviceChargeAmount,
+      preRoundGrandTotal: latestRevision.preRoundGrandTotal ?? latestRevision.grandTotal,
+      roundOffAmount: latestRevision.roundOffAmount || 0,
       grandTotal: latestRevision.grandTotal,
 
       items: latestRevision.items || [],
