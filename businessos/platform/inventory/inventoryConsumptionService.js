@@ -162,9 +162,12 @@ export class InventoryConsumptionService {
 
     if (isBar) {
       // Bar Item Domain Branch
-      const isRecipeCocktail = BAR_COCKTAIL_CODES.has(itemCodeUpper) || 
-        catUpper.includes('COCKTAIL') || 
-        catUpper.includes('MOCKTAIL');
+      const explicitMenuMode = String(menuItem?.consumptionMode || menuItem?.consumption_mode || '').toUpperCase().trim();
+      const hasLinkedSku = Boolean(menuItem?.linkedInventorySku || menuItem?.linked_inventory_sku);
+      const isRecipeCocktail = explicitMenuMode === 'RECIPE' ||
+        catUpper.includes('COCKTAIL') ||
+        catUpper.includes('MOCKTAIL') ||
+        (!hasLinkedSku && explicitMenuMode !== 'POUR' && explicitMenuMode !== 'UNIT' && BAR_COCKTAIL_CODES.has(itemCodeUpper));
 
       if (isRecipeCocktail) {
         // Check if an approved or published recipe exists

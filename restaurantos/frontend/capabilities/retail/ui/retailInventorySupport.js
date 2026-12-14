@@ -66,7 +66,7 @@ export function readRetailBalances(tenantId, gateway) {
         quantity: qty,
         unitCost: cost,
         valuation: Math.round(qty * cost * 100) / 100,
-        uom: b.uom || b.baseUom || (b.data && b.data.uom) || 'PCS'
+        uom: b.uom || b.baseUom || b.base_uom || (b.data && (b.data.uom || b.data.baseUom)) || null
       });
     }
   });

@@ -100,7 +100,10 @@ export class RetailInvoicesView {
           <div style="font-weight:800;">${this._esc(inv.invoiceNumber || inv.invoice_number)}</div>
           <div style="font-size:0.8rem; color:var(--text-muted);">${isCredit(inv) ? 'Credit note against ' + this._esc(inv.creditAgainst || '') : 'Sale ' + this._esc(inv.retailSaleNumber || inv.saleNumber || '')} · ${this._dt(inv.issuedAt || inv.issued_at || inv.createdAt)}</div>
         </div>
-        <div style="text-align:right; font-size:0.8rem; color:var(--text-muted);">Cashier ${this._esc(inv.cashierName || '')}</div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <div style="text-align:right; font-size:0.8rem; color:var(--text-muted);">Cashier ${this._esc(inv.cashierName || '')}</div>
+          <button type="button" id="iv-print" style="padding:7px 12px; border-radius:8px; border:1px solid #10b981; background:rgba(16,185,129,0.15); color:#6ee7b7; font-weight:700; cursor:pointer; font-size:0.8rem;">🖨️ Print Customer Copy</button>
+        </div>
       </div>
       <table style="width:100%; border-collapse:collapse; font-size:0.84rem;">
         <thead><tr style="background:var(--bg-surface-2); color:var(--text-muted); text-align:left;"><th style="padding:8px 14px;">Item</th><th style="padding:8px 14px; text-align:right;">Qty</th><th style="padding:8px 14px; text-align:right;">Price</th><th style="padding:8px 14px; text-align:right;">Line</th></tr></thead>
@@ -120,6 +123,32 @@ export class RetailInvoicesView {
     const c = this.container; if (!c) return;
     c.querySelectorAll('.iv-row').forEach(row => row.addEventListener('click', () => { this.selected = row.dataset.inv; this.update(); }));
     const back = c.querySelector('#iv-back'); if (back) back.addEventListener('click', () => { this.selected = null; this.update(); });
+    const prt = c.querySelector('#iv-print');
+    if (prt) prt.addEventListener('click', () => this._printInvoice());
+  }
+
+  _printInvoice() {
+    const inv = this._invoices().find(i => (i.invoiceNumber || i.invoice_number) === this.selected);
+    if (!inv) return;
+    const credit = isCredit(inv);
+    const lines = (inv.items || []).map(l => `<tr><td>${this._esc(l.name)} × ${this._esc(l.quantity)}</td><td style="text-align:right;">${this._inr(l.lineTotal)}</td></tr>`).join('');
+    const tax = (inv.taxLines || []).map(t => `<div style="display:flex;justify-content:space-between;font-size:12px;"><span>${this._esc(t.label || t.name || t.taxCategory || 'Tax')}</span><span>${this._inr(t.amount)}</span></div>`).join('');
+    const w = window.open('', '_blank', 'width=380,height=620');
+    if (!w) return;
+    w.document.write(`<html><head><title>${this._esc(inv.invoiceNumber || inv.invoice_number)}</title></head><body style="font-family:monospace;max-width:320px;margin:16px auto;">
+      <h3 style="text-align:center;margin-bottom:4px;">RETAIL WINE STORE</h3>
+      <div style="text-align:center;font-size:12px;margin-bottom:8px;"><strong>${credit ? 'CREDIT NOTE' : 'TAX INVOICE'} · CUSTOMER COPY</strong><br/>${this._esc(inv.invoiceNumber || inv.invoice_number)}<br/>${this._dt(inv.issuedAt || inv.issued_at || inv.createdAt)}</div>
+      <hr/>
+      <table style="width:100%;font-size:13px;"><tbody>${lines}</tbody></table>
+      <hr/>
+      <div style="display:flex;justify-content:space-between;font-size:12px;"><span>Taxable</span><span>${this._inr(inv.taxableAmount)}</span></div>
+      ${tax}
+      <div style="display:flex;justify-content:space-between;font-weight:bold;margin-top:6px;font-size:14px;"><span>TOTAL</span><span>${this._inr(inv.grandTotal != null ? inv.grandTotal : inv.grand_total)}</span></div>
+      <div style="font-size:11px;text-align:center;margin-top:12px;">Cashier: ${this._esc(inv.cashierName || '—')}</div>
+    </body></html>`);
+    w.document.close();
+    w.focus();
+    setTimeout(() => { try { w.print(); } catch (_) {} }, 150);
   }
 
   destroy() { (this.unsubscribeEvents || []).forEach(u => { if (typeof u === 'function') u(); }); this.unsubscribeEvents = []; }

@@ -383,9 +383,10 @@ export class RetailPosView {
       <hr/>
       <div style="display:flex; justify-content:space-between; font-weight:bold;"><span>TOTAL</span><span>${this._money(s.grandTotal || s.grand_total)}</span></div>
       <div style="font-size:12px; margin-top:6px;">Customer: ${this._esc(s.customerName || 'Walk-in')}</div>
-      <script>window.print();</script>
     </body></html>`);
     w.document.close();
+    w.focus();
+    setTimeout(() => { try { w.print(); } catch (_) {} }, 150);
   }
 
   destroy() {

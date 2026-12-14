@@ -6,7 +6,10 @@ import {
   summarizePackagingStock,
   receivePackagingStock,
   consumePackagingStock,
-  convertMeasurement
+  convertMeasurement,
+  buildPackagingSummaries,
+  resolveOpeningStockConversion,
+  getItemRequestUnitOptions
 } from '../businessos/platform/inventory/inventoryPackagingService.js';
 
 const beer = {
@@ -55,5 +58,48 @@ test('rejects invalid hierarchy and over-consumption', () => {
 test('converts compatible units to canonical stock UOM and rejects cross-family conversion', () => {
   assert.equal(convertMeasurement(39000, 'ML', 'LTR'), 39);
   assert.equal(convertMeasurement(25, 'KG', 'G'), 25000);
+  assert.equal(convertMeasurement(24, 'PCS', 'BOTTLE'), 24);
   assert.throws(() => convertMeasurement(1, 'KG', 'LTR'));
+});
+
+test('buildPackagingSummaries computes Cases and Bottles equivalents from LTR stock', () => {
+  const summaries = buildPackagingSummaries({ baseUom: 'LTR', packagingDefinitions: [beer] }, 15.6, 'LTR');
+  assert.equal(summaries.length, 1);
+  assert.equal(summaries[0].packOnlySummary, '2 CASE · 24 BOTTLE');
+  assert.match(summaries[0].summary, /2 CASE.*24 BOTTLE.*15,600 ML/);
+});
+
+test('resolveOpeningStockConversion converts Bar cases/cans/pints and Food sacks cleanly', () => {
+  const bottles650 = resolveOpeningStockConversion({
+    enteredQty: 4, enteredCost: 2400, costMode: 'PER_PACK',
+    baseUom: 'LTR', unitsPerPack: 12, unitSize: 650, unitSizeUom: 'ML'
+  });
+  assert.equal(bottles650.canonicalQty, 31.2);
+  assert.equal(bottles650.totalUnits, 48);
+  assert.equal(bottles650.totalCost, 9600);
+
+  const pints330 = resolveOpeningStockConversion({
+    enteredQty: 2, enteredCost: 150, costMode: 'PER_UNIT',
+    baseUom: 'LTR', unitsPerPack: 12, unitSize: 330, unitSizeUom: 'ML'
+  });
+  assert.equal(pints330.canonicalQty, 7.92);
+  assert.equal(pints330.totalUnits, 24);
+  assert.equal(pints330.totalCost, 3600);
+
+  const riceSacks = resolveOpeningStockConversion({
+    enteredQty: 5, enteredCost: 1800, costMode: 'PER_PACK',
+    baseUom: 'KG', unitsPerPack: 1, unitSize: 25, unitSizeUom: 'KG'
+  });
+  assert.equal(riceSacks.canonicalQty, 125);
+  assert.equal(riceSacks.totalCost, 9000);
+});
+
+test('getItemRequestUnitOptions exposes Case, Bottle, extra pack ml, LTR, and ML with exact factors', () => {
+  const opts = getItemRequestUnitOptions({ baseUom: 'LTR', packagingDefinitions: [beer] }, [500, 650]);
+  const caseOpt = opts.find(o => o.unitLabel === 'CASE');
+  const btlOpt = opts.find(o => o.unitLabel === 'BOTTLE');
+  const can500 = opts.find(o => o.unitLabel === '500ml');
+  assert.equal(caseOpt.factorToBase, 7.8);
+  assert.equal(btlOpt.factorToBase, 0.65);
+  assert.equal(can500.factorToBase, 0.5);
 });

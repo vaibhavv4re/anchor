@@ -4,6 +4,7 @@ import { StockTransferRepository } from '../../../../../businessos/platform/repo
 import { StockOpeningRepository } from '../../../../../businessos/platform/repositories/stockOpeningRepository.js';
 import { barReplenishmentModel, computeBarStockStatus, BarStockStatus, BAR_POLICY_CLASSIFICATION_MAP } from '../../../../../businessos/platform/bar/barReplenishmentModel.js';
 import { barStockAlertEngine } from '../../../../../businessos/platform/bar/barStockAlertEngine.js';
+import { buildPackagingSummaries, getItemRequestUnitOptions } from '../../../../../businessos/platform/inventory/inventoryPackagingService.js';
 import { BarReconciliationModal } from './BarReconciliationModal.js';
 
 /**
@@ -71,6 +72,7 @@ export class BarInventoryView {
     // Bar Replenishment Requisition Modal State (Request Pipeline)
     this.showReplenishModal = false;
     this.replenishSelectedSku = '';
+    this.replenishUnitId = 'BASE';
     this.replenishQty = '';
     this.replenishNotes = '';
     this.replenishError = '';
@@ -106,7 +108,17 @@ export class BarInventoryView {
     const name = String(item.itemName || item.item_name || item.name || '').toLowerCase();
     const cat = String(item.categoryCode || item.category || '').toUpperCase();
 
-    // 1. Explicit data payload definition if present
+    // 1. Explicit packagingDefinitions content level (e.g. CASE -> BOTTLE -> 650 ML) or data payload
+    const pkgDefs = item.packagingDefinitions || item.packaging_definitions || item.data?.packagingDefinitions || item.data?.packaging_definitions || [];
+    if (Array.isArray(pkgDefs)) {
+      for (const def of pkgDefs) {
+        const levels = Array.isArray(def?.levels) ? def.levels : [];
+        const last = levels[levels.length - 1];
+        if (last && String(last.unitCode || '').toUpperCase() === 'ML' && Number(last.childQuantity) > 1) {
+          return parseFloat(last.childQuantity);
+        }
+      }
+    }
     if (item.data && item.data.bottleSizeMl) return parseFloat(item.data.bottleSizeMl);
     if (item.data && item.data.packSizeMl) return parseFloat(item.data.packSizeMl);
 
@@ -178,8 +190,9 @@ export class BarInventoryView {
       const onHand = locBalance ? (parseFloat(locBalance.quantity !== undefined ? locBalance.quantity : (locBalance.data?.quantity || 0)) || 0) : 0;
       const valuation = locBalance ? (parseFloat(locBalance.valuation || 0) || (onHand * costPrice)) : (onHand * costPrice);
 
-      // Bottle conversion based on SKU pack size
+      // Bottle & packaging conversion based on SKU pack size + packagingDefinitions
       const packSizeMl = this.getPackSizeMl(item);
+      const packagingSummaries = buildPackagingSummaries(item, onHand, baseUom);
       let bottleEquivalentStr = '';
       let remainingPegs30 = 0;
       let remainingPegs60 = 0;
@@ -224,6 +237,8 @@ export class BarInventoryView {
         valuation,
         costPrice,
         bottleEquivalentStr,
+        packagingSummaries,
+        rawItem: item,
         remainingPegs30,
         remainingPegs60,
         reorderLevel,
@@ -245,19 +260,19 @@ export class BarInventoryView {
     return all.filter(t => {
       const loc = String(t.locationCode || t.location_code || t.toLocationCode || '').toUpperCase();
       const fromLoc = String(t.fromLocationCode || '').toUpperCase();
-      return loc === 'LOC-314' || loc === 'BAR' || fromLoc === 'LOC-314';
+      return loc === 'LOC-BAR' || loc === 'LOC-314' || loc === 'BAR' || fromLoc === 'LOC-BAR' || fromLoc === 'LOC-314';
     }).sort((a, b) => new Date(b.occurredAt || b.timestamp || b.created_at || 0) - new Date(a.occurredAt || a.timestamp || a.created_at || 0));
   }
 
   /**
-   * Get stock transfers affecting LOC-314
+   * Get stock transfers affecting Bar Store (LOC-BAR / LOC-314)
    */
   getBarTransfers(tenantId = 'tenant_h0qc7wf') {
     const trfs = this._getCollection('stock_transfers', tenantId) || [];
     return trfs.filter(t => {
       const from = String(t.fromLocationCode || t.from_location_code || '').toUpperCase();
       const to = String(t.toLocationCode || t.to_location_code || '').toUpperCase();
-      return from === 'LOC-314' || to === 'LOC-314' || from === 'BAR' || to === 'BAR';
+      return from === 'LOC-BAR' || to === 'LOC-BAR' || from === 'LOC-314' || to === 'LOC-314' || from === 'BAR' || to === 'BAR';
     }).sort((a, b) => new Date(b.transferDate || b.created_at || b.postedAt || 0) - new Date(a.transferDate || a.created_at || a.postedAt || 0));
   }
 
@@ -490,7 +505,7 @@ export class BarInventoryView {
                 <th style="padding:12px 16px;">Brand &amp; Item Name</th>
                 <th style="padding:12px 16px;">Pack Size</th>
                 <th style="padding:12px 16px; text-align:right;">On Hand (LOC-314)</th>
-                <th style="padding:12px 16px;">Bottle Equivalent</th>
+                <th style="padding:12px 16px;">Cases / Bottle Equivalent</th>
                 <th style="padding:12px 16px; text-align:center;">Pegs (30 / 60 ml)</th>
                 <th style="padding:12px 16px;">Status</th>
                 <th style="padding:12px 16px; text-align:right;">Action</th>
@@ -514,7 +529,8 @@ export class BarInventoryView {
                     <span style="font-size:0.75rem; color:var(--text-muted); margin-left:2px;">${item.baseUom}</span>
                   </td>
                   <td style="padding:12px 16px; font-weight:700; color:var(--text-secondary);">
-                    ${item.bottleEquivalentStr}
+                    <div>${item.bottleEquivalentStr}</div>
+                    ${item.packagingSummaries && item.packagingSummaries.length ? item.packagingSummaries.map(s => `<div style="font-size:0.74rem; color:var(--text-muted); font-weight:600; margin-top:2px;">≈ ${s.packOnlySummary}</div>`).join('') : ''}
                   </td>
                   <td style="padding:12px 16px; text-align:center; font-family:monospace; font-weight:700; color:var(--text-muted);">
                     ${item.remainingPegs30 !== '-' ? `${item.remainingPegs30} / ${item.remainingPegs60}` : '-'}
@@ -663,6 +679,12 @@ export class BarInventoryView {
   renderRequisitionsTable(requests) {
     const role = String(this._session?.role || this._session?.userRole || this._session?.employeeRole || '').toLowerCase();
     const perms = Array.isArray(this._session?.permissions) ? this._session.permissions : [];
+    const tenantId = this._session?.tenantId || this._session?.tenant_id || 'tenant_h0qc7wf';
+    const invByCode = new Map();
+    (this._getCollection('inventory', tenantId) || []).forEach(i => {
+      const c = i.itemCode || i.item_code;
+      if (c) invByCode.set(String(c).toUpperCase(), i);
+    });
     const canFulfill = role.includes('admin') || 
       role.includes('inventory') || 
       role.includes('manager') || 
@@ -702,6 +724,15 @@ export class BarInventoryView {
               ${requests.length > 0 ? requests.map(r => {
                 const isCompleted = r.status === 'COMPLETED';
                 const isPending = r.status === 'PENDING_FULFILLMENT' || r.status === 'PENDING';
+                const reqQty = r.requestedQuantity || r.requested_quantity;
+                const reqUom = r.uom || 'LTR';
+                const code = String(r.itemCode || r.item_code || '').toUpperCase();
+                const masterItem = invByCode.get(code);
+                const pkgSummaries = (reqQty > 0 && masterItem) ? buildPackagingSummaries(masterItem, reqQty, reqUom) : [];
+                const packMl = masterItem ? this.getPackSizeMl(masterItem) : 0;
+                const packEq = pkgSummaries.length > 0
+                  ? `≈ ${pkgSummaries[0].packOnlySummary}`
+                  : (String(reqUom).toUpperCase() === 'LTR' && reqQty > 0 && packMl > 0 ? `≈ ${Math.round(((reqQty * 1000) / packMl) * 10) / 10} × ${packMl}ml` : '');
                 return `
                   <tr style="border-bottom:1px solid var(--border-subtle);">
                     <td style="padding:12px 16px; font-weight:800; font-family:monospace; color:var(--text-primary);">${r.requestNumber || r.request_number || r.id}</td>
@@ -711,7 +742,8 @@ export class BarInventoryView {
                       <div style="font-size:0.75rem; font-family:monospace; color:var(--text-muted);">${r.itemCode || r.item_code}</div>
                     </td>
                     <td style="padding:12px 16px; text-align:right; font-weight:900; font-size:1rem; color:var(--accent-primary);">
-                      ${r.requestedQuantity || r.requested_quantity} ${r.uom || 'LTR'}
+                      <div>${reqQty} ${reqUom}</div>
+                      ${packEq ? `<div style="font-size:0.74rem; font-weight:600; color:var(--text-muted);">${packEq}</div>` : ''}
                     </td>
                     <td style="padding:12px 16px; font-size:0.82rem; color:var(--text-secondary);">
                       <div>On-Hand: <strong>${r.onHandAtRequest !== undefined ? r.onHandAtRequest : '-'}</strong> ${r.uom || ''}</div>
@@ -915,6 +947,17 @@ export class BarInventoryView {
         </div>
       </div>
     `;
+    this.bindEvents(container);
+  }
+
+  _restoreFocus(selector, selStart, selEnd) {
+    const el = this._container && this._container.querySelector(selector);
+    if (el) {
+      el.focus();
+      if (typeof selStart === 'number' && typeof el.setSelectionRange === 'function') {
+        try { el.setSelectionRange(selStart, selEnd ?? selStart); } catch (_) {}
+      }
+    }
   }
 
   renderTransferModal(items, allBalances) {
@@ -1040,6 +1083,17 @@ export class BarInventoryView {
         </div>
       </div>
     `;
+    this.bindEvents(container);
+  }
+
+  _restoreFocus(selector, selStart, selEnd) {
+    const el = this._container && this._container.querySelector(selector);
+    if (el) {
+      el.focus();
+      if (typeof selStart === 'number' && typeof el.setSelectionRange === 'function') {
+        try { el.setSelectionRange(selStart, selEnd ?? selStart); } catch (_) {}
+      }
+    }
   }
 
   renderReplenishModal(items, allBalances) {
@@ -1062,7 +1116,11 @@ export class BarInventoryView {
 
     const activeQtyVal = (this.replenishQty !== undefined && this.replenishQty !== '') ? this.replenishQty : suggestedQty;
     const reqQty = parseFloat(activeQtyVal) || 0;
-    const isValid = selectedCode && reqQty > 0;
+    const unitOpts = selectedItem ? getItemRequestUnitOptions(selectedItem.rawItem || selectedItem, packSizeMl ? [packSizeMl] : []) : [{ id: 'BASE', label: 'Units', factorToBase: 1, unitLabel: 'Units' }];
+    if (!unitOpts.some(u => u.id === this.replenishUnitId)) this.replenishUnitId = 'BASE';
+    const selectedUnitOpt = unitOpts.find(u => u.id === this.replenishUnitId) || unitOpts[0];
+    const canonicalReqQty = reqQty > 0 ? Number((reqQty * (selectedUnitOpt?.factorToBase || 1)).toFixed(4)) : 0;
+    const isValid = selectedCode && canonicalReqQty > 0;
 
     return `
       <div id="bar-replenish-modal-overlay" style="position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.8); display:flex; justify-content:center; align-items:center; z-index:999999; padding:20px;">
@@ -1167,12 +1225,17 @@ export class BarInventoryView {
           <!-- REQUESTED QUANTITY -->
           <div>
             <label style="display:block; font-size:0.82rem; font-weight:800; color:var(--text-secondary); margin-bottom:6px;">
-              REQUESTED QUANTITY (${selectedItem ? selectedItem.baseUom : 'Units'})
+              REQUESTED QUANTITY &amp; UNIT (Canon: ${selectedItem ? selectedItem.baseUom : 'Units'})
             </label>
-            <input type="number" id="inp-replenish-qty" min="0.001" step="any" value="${activeQtyVal}" placeholder="Enter quantity needed..." style="width:100%; padding:10px 14px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:8px; color:var(--text-primary); font-size:1.05rem; font-weight:800;">
+            <div style="display:grid; grid-template-columns:1fr 1.2fr; gap:10px;">
+              <input type="number" id="inp-replenish-qty" min="0.001" step="any" value="${activeQtyVal}" placeholder="Enter quantity needed..." style="width:100%; padding:10px 14px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:8px; color:var(--text-primary); font-size:1.05rem; font-weight:800;">
+              <select id="sel-replenish-unit" style="width:100%; padding:10px 12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:8px; color:var(--text-primary); font-size:0.9rem; font-weight:700;">
+                ${unitOpts.map(u => `<option value="${u.id}" ${u.id === this.replenishUnitId ? 'selected' : ''}>${u.label}</option>`).join('')}
+              </select>
+            </div>
             ${selectedItem && reqQty > 0 ? `
-              <div style="font-size:0.8rem; color:var(--text-muted); margin-top:4px;">
-                Equivalent: approx. ${(reqQty * 1000 / packSizeMl).toFixed(1)} bottles (${packSizeMl}ml)
+              <div id="bar-replenish-equiv" style="font-size:0.8rem; color:var(--text-muted); margin-top:6px;">
+                Will request: <strong>${canonicalReqQty} ${selectedItem.baseUom}</strong> · approx. ${(canonicalReqQty * 1000 / packSizeMl).toFixed(1)} bottles (${packSizeMl}ml)
               </div>
             ` : ''}
           </div>
@@ -1203,6 +1266,17 @@ export class BarInventoryView {
         </div>
       </div>
     `;
+    this.bindEvents(container);
+  }
+
+  _restoreFocus(selector, selStart, selEnd) {
+    const el = this._container && this._container.querySelector(selector);
+    if (el) {
+      el.focus();
+      if (typeof selStart === 'number' && typeof el.setSelectionRange === 'function') {
+        try { el.setSelectionRange(selStart, selEnd ?? selStart); } catch (_) {}
+      }
+    }
   }
 
   renderItemDetailDrawer(item, allTransactions) {
@@ -1328,6 +1402,17 @@ export class BarInventoryView {
         </div>
       </div>
     `;
+    this.bindEvents(container);
+  }
+
+  _restoreFocus(selector, selStart, selEnd) {
+    const el = this._container && this._container.querySelector(selector);
+    if (el) {
+      el.focus();
+      if (typeof selStart === 'number' && typeof el.setSelectionRange === 'function') {
+        try { el.setSelectionRange(selStart, selEnd ?? selStart); } catch (_) {}
+      }
+    }
   }
 
   bindEvents(container) {
@@ -1345,8 +1430,10 @@ export class BarInventoryView {
     const searchInp = container.querySelector('#inp-bar-inv-search');
     if (searchInp) {
       searchInp.addEventListener('input', (e) => {
+        const pos = e.target.selectionStart;
         this.searchQuery = e.target.value;
         this.render(this._container, this._session);
+        this._restoreFocus('#inp-bar-inv-search', pos, pos);
       });
     }
 
@@ -1443,6 +1530,7 @@ export class BarInventoryView {
         this.transferQty = e.target.value;
         this.transferError = '';
         this.render(this._container, this._session);
+        this._restoreFocus('#inp-transfer-qty');
       });
     }
 
@@ -1475,8 +1563,8 @@ export class BarInventoryView {
 
         try {
           const res = this.stockTransferRepository.postTransfer({
-            fromLocationCode: 'LOC-805',
-            toLocationCode: 'LOC-314',
+            fromLocationCode: 'LOC-MWH',
+            toLocationCode: 'LOC-BAR',
             notes: this.transferNotes || '',
             lines: [
               {
@@ -1568,6 +1656,7 @@ export class BarInventoryView {
         this.openingQty = e.target.value;
         this.openingError = '';
         this.render(this._container, this._session);
+        this._restoreFocus('#inp-opening-qty');
       });
     }
 
@@ -1578,6 +1667,7 @@ export class BarInventoryView {
         this.openingUnitCost = e.target.value;
         this.openingError = '';
         this.render(this._container, this._session);
+        this._restoreFocus('#inp-opening-cost');
       });
     }
 
@@ -1693,6 +1783,7 @@ export class BarInventoryView {
     if (selReplenishSku) {
       selReplenishSku.addEventListener('change', (e) => {
         this.replenishSelectedSku = e.target.value;
+        this.replenishUnitId = 'BASE';
         this.replenishQty = ''; // Reset so suggested quantity recalculates for new SKU
         this.replenishError = '';
         this.render(this._container, this._session);
@@ -1703,6 +1794,7 @@ export class BarInventoryView {
     const useSuggestedBtn = container.querySelector('#btn-use-suggested-qty');
     if (useSuggestedBtn) {
       useSuggestedBtn.addEventListener('click', () => {
+        this.replenishUnitId = 'BASE';
         this.replenishQty = useSuggestedBtn.dataset.suggested || '';
         this.replenishError = '';
         this.render(this._container, this._session);
@@ -1715,6 +1807,34 @@ export class BarInventoryView {
       replenishQtyInp.addEventListener('input', (e) => {
         this.replenishQty = e.target.value;
         this.replenishError = '';
+        const tenantId = this._session ? this._session.tenantId : 'tenant_h0qc7wf';
+        const items = this.getEnrichedBarInventory(tenantId);
+        const selectedObj = items.find(i => i.code === (this.replenishSelectedSku || items[0]?.code)) || {};
+        const unitOpts = getItemRequestUnitOptions(selectedObj.rawItem || selectedObj, selectedObj.packSizeMl ? [selectedObj.packSizeMl] : []);
+        const unitOpt = unitOpts.find(u => u.id === this.replenishUnitId) || unitOpts[0];
+        const rawQty = parseFloat(this.replenishQty) || 0;
+        const canonical = rawQty > 0 ? Number((rawQty * (unitOpt?.factorToBase || 1)).toFixed(4)) : 0;
+        const equivEl = container.querySelector('#bar-replenish-equiv');
+        if (equivEl) {
+          const ml = selectedObj.packSizeMl || 750;
+          equivEl.innerHTML = rawQty > 0
+            ? `Will request: <strong>${canonical} ${selectedObj.baseUom || ''}</strong> · approx. ${(canonical * 1000 / ml).toFixed(1)} bottles (${ml}ml)`
+            : 'Enter a valid quantity > 0';
+        }
+        const subBtn = container.querySelector('#btn-submit-bar-replenish');
+        if (subBtn) {
+          const ok = Boolean(selectedObj.code && canonical > 0);
+          subBtn.disabled = !ok;
+          subBtn.style.background = ok ? '#3b82f6' : '#6b7280';
+          subBtn.style.cursor = ok ? 'pointer' : 'not-allowed';
+        }
+      });
+    }
+    const replenishUnitSel = container.querySelector('#sel-replenish-unit');
+    if (replenishUnitSel) {
+      replenishUnitSel.addEventListener('change', (e) => {
+        this.replenishUnitId = e.target.value;
+        this.render(this._container, this._session);
       });
     }
 
@@ -1788,7 +1908,13 @@ export class BarInventoryView {
         const items = this.getEnrichedBarInventory(tenantId);
         const selectedSku = this.replenishSelectedSku || items[0]?.code;
         const inpQtyEl = container.querySelector('#inp-replenish-qty');
-        const qty = parseFloat(inpQtyEl ? inpQtyEl.value : this.replenishQty) || 0;
+        const rawQty = parseFloat(inpQtyEl ? inpQtyEl.value : this.replenishQty) || 0;
+        const selectedObj = items.find(i => i.code === selectedSku) || {};
+        const unitOpts = getItemRequestUnitOptions(selectedObj.rawItem || selectedObj, selectedObj.packSizeMl ? [selectedObj.packSizeMl] : []);
+        const unitOpt = unitOpts.find(u => u.id === this.replenishUnitId) || unitOpts[0];
+        const qty = Number((rawQty * (unitOpt?.factorToBase || 1)).toFixed(4));
+        const packTag = unitOpt && unitOpt.id !== 'BASE' ? `[${rawQty} × ${unitOpt.label} = ${qty} ${selectedObj.baseUom || ''}]` : '';
+        const combinedNotes = [String(this.replenishNotes || '').trim(), packTag].filter(Boolean).join(' ');
 
         if (!selectedSku || qty <= 0) {
           this.replenishError = 'Please select a Bar SKU and specify requested quantity > 0.';
@@ -1804,7 +1930,7 @@ export class BarInventoryView {
             itemCode: selectedSku,
             requestedQty: qty,
             requestedBy: this._session?.employeeName || this._session?.userName || 'Bartender',
-            notes: this.replenishNotes || '',
+            notes: combinedNotes,
             session: this._session
           }, tenantId);
 

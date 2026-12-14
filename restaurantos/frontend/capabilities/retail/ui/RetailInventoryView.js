@@ -11,6 +11,7 @@
  */
 
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
+import { buildPackagingSummaries } from '../../../../../businessos/platform/inventory/inventoryPackagingService.js';
 import {
   RETAIL_LOCATION, resolveGateway, readRetailBalances, readCollection, catalogByItem, retailItemCodes, displayName
 } from './retailInventorySupport.js';
@@ -59,16 +60,47 @@ export class RetailInventoryView {
     const catalog = catalogByItem(this.tenantId);
     // Reorder thresholds come from the SHARED inventory master (live data).
     const reorderByItem = new Map();
+    const uomByItem = new Map();
+    const itemByCode = new Map();
     readCollection('inventory', this.tenantId, gateway).forEach(i => {
       const code = i.itemCode || i.item_code;
       if (!code) return;
+      itemByCode.set(code, i);
       reorderByItem.set(code, parseFloat(i.reorder_level != null ? i.reorder_level : (i.reorderLevel != null ? i.reorderLevel : (i.data && i.data.reorderLevel))) || 0);
+      uomByItem.set(code, String(i.base_uom || i.baseUom || 'LTR').toUpperCase());
+    });
+    const maxPackByItem = new Map();
+    catalog.forEach(p => {
+      const code = p.itemCode || p.item_code;
+      if (!code) return;
+      const ml = Number(p.packMl || p.data?.packMl || 0) || (String(p.bottleSize || '').match(/(\d+)\s*ml/i)?.[1] ? Number(String(p.bottleSize).match(/(\d+)\s*ml/i)[1]) : 0);
+      if (ml > (maxPackByItem.get(code) || 0)) maxPackByItem.set(code, ml);
     });
     // Show every stocked SKU plus any catalogue SKU (so zero-stock wines are visible).
     const codes = new Set([...balances.keys(), ...retailItemCodes(this.tenantId, gateway)]);
     const rows = Array.from(codes).map(code => {
-      const b = balances.get(code) || { quantity: 0, unitCost: 0, valuation: 0, uom: 'PCS' };
-      return { code, name: displayName(code, catalog), reorderLevel: reorderByItem.get(code) || 0, ...b };
+      const b = balances.get(code) || { quantity: 0, unitCost: 0, valuation: 0, uom: null };
+      const uom = uomByItem.get(code) || b.uom || 'LTR';
+      const masterItem = itemByCode.get(code);
+      const packMl = maxPackByItem.get(code) || Number(masterItem?.data?.bottleSizeMl || masterItem?.data?.packSizeMl || 0) || 0;
+      const pkgSummaries = b.quantity > 0 ? buildPackagingSummaries(masterItem, b.quantity, uom) : [];
+      let packEq = '';
+      if (b.quantity > 0) {
+        if (pkgSummaries.length > 0 && uom === 'LTR' && packMl > 0) {
+          const btlEq = Math.round(((b.quantity * 1000) / packMl) * 10) / 10;
+          const caseLvl = (pkgSummaries[0].levels || []).find(l => l.unitCode === 'CASE' || l.isPurchaseUnit);
+          const casePart = caseLvl ? ` · ${Number.isInteger(caseLvl.quantity) ? caseLvl.quantity : Number(caseLvl.quantity.toFixed(2))} ${caseLvl.unitCode}` : '';
+          packEq = `≈ ${btlEq} × ${packMl}ml btl${casePart}`;
+        } else if (pkgSummaries.length > 0) {
+          packEq = `≈ ${pkgSummaries[0].packOnlySummary}`;
+        } else if (uom === 'PCS') {
+          packEq = `${b.quantity} btl/can`;
+        } else if (uom === 'LTR' && packMl > 0) {
+          const eq = Math.round(((b.quantity * 1000) / packMl) * 10) / 10;
+          packEq = `≈ ${eq} × ${packMl}ml`;
+        }
+      }
+      return { code, name: displayName(code, catalog), reorderLevel: reorderByItem.get(code) || 0, packEq, ...b, uom };
     }).sort((a, b) => a.name.localeCompare(b.name));
 
     const totalUnits = rows.reduce((s, r) => s + r.quantity, 0);
@@ -105,7 +137,7 @@ export class RetailInventoryView {
                 return `<tr style="border-top:1px solid var(--border-subtle);">
                   <td style="padding:9px 14px; color:var(--text-primary);">${this._esc(r.name)}${h.label ? ` <span style="color:${h.color}; font-size:0.72rem;">· ${h.label}</span>` : ''}</td>
                   <td style="padding:9px 14px; color:var(--text-muted); font-size:0.78rem;">${this._esc(r.code)}</td>
-                  <td style="padding:9px 14px; text-align:right; font-weight:800; color:${h.color};">${r.quantity} <span style="color:var(--text-muted); font-weight:500; font-size:0.75rem;">${this._esc(r.uom)}</span></td>
+                  <td style="padding:9px 14px; text-align:right; font-weight:800; color:${h.color};">${r.quantity} <span style="color:var(--text-muted); font-weight:500; font-size:0.75rem;">${this._esc(r.uom)}</span>${r.packEq ? `<div style="font-size:0.72rem; color:var(--text-muted); font-weight:500;">${this._esc(r.packEq)}</div>` : ''}</td>
                   <td style="padding:9px 14px; text-align:right; color:var(--text-muted);">${r.reorderLevel || '—'}</td>
                   <td style="padding:9px 14px; text-align:right; color:var(--text-secondary);">${this._money(r.unitCost)}</td>
                   <td style="padding:9px 14px; text-align:right; color:var(--text-secondary);">${this._money(r.valuation)}</td>

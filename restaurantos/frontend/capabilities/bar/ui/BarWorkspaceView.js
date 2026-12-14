@@ -1266,10 +1266,7 @@ export class BarWorkspaceView {
 
   // --- TAB 6: 📦 INVENTORY — BAR VIEW ---
   renderInventoryBarViewTab(inventoryItems = []) {
-    const wrapper = document.createElement('div');
-    wrapper.id = 'bar-inventory-tab-mount';
-    this.barInventoryView.render(wrapper, { tenantId: 'tenant_h0qc7wf', employeeName: 'Bartender Sibu' });
-    return wrapper.innerHTML;
+    return '<div id="bar-inventory-tab-mount"></div>';
   }
 
   // --- TAB 7: ⚙️ BAR CONTROLS ---
@@ -2272,9 +2269,17 @@ export class BarWorkspaceView {
       });
     });
 
-    // Bar Inventory (Tab 6) Event Bindings
+    // Bar Inventory (Tab 6) Live Mount & Bindings
     if (this.activeTab === 'inventory' && this.barInventoryView) {
-      this.barInventoryView.bindEvents(this.container);
+      const barInvMount = this.container.querySelector('#bar-inventory-tab-mount');
+      if (barInvMount) {
+        let activeSession = { tenantId: 'tenant_h0qc7wf', employeeName: 'Bartender Sibu' };
+        try {
+          const parsed = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || 'null') : null;
+          if (parsed && parsed.tenantId) activeSession = parsed;
+        } catch (_) {}
+        this.barInventoryView.render(barInvMount, activeSession);
+      }
     }
 
     // BOT Status Update

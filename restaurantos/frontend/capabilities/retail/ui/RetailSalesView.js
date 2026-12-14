@@ -98,7 +98,10 @@ export class RetailSalesView {
     return `<div class="card" style="border:1px solid var(--border-subtle); border-radius:12px; overflow:hidden;">
       <div style="padding:12px 14px; border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between;">
         <div><strong>${this._esc(sale.saleNumber)}</strong> <span style="color:var(--text-muted); font-size:0.8rem;">· ${this._esc(sale.invoiceNumber || '')}</span></div>
-        <div style="color:var(--text-muted); font-size:0.8rem;">${this._esc(sale.customerName || 'Walk-in')} · ${this._dt(sale.occurredAt || sale.occurred_at)}</div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <div style="color:var(--text-muted); font-size:0.8rem;">${this._esc(sale.customerName || 'Walk-in')} · ${this._dt(sale.occurredAt || sale.occurred_at)}</div>
+          <button type="button" id="sl-print" style="padding:7px 12px; border-radius:8px; border:1px solid #10b981; background:rgba(16,185,129,0.15); color:#6ee7b7; font-weight:700; cursor:pointer; font-size:0.8rem;">🖨️ Print Customer Copy</button>
+        </div>
       </div>
       <table style="width:100%; border-collapse:collapse; font-size:0.84rem;">
         <thead><tr style="background:var(--bg-surface-2); color:var(--text-muted); text-align:left;"><th style="padding:8px 14px;">Item</th><th style="padding:8px 14px; text-align:right;">Qty</th><th style="padding:8px 14px; text-align:right;">Price</th><th style="padding:8px 14px; text-align:right;">Line</th><th style="padding:8px 14px; text-align:center;">Returned</th></tr></thead>
@@ -118,6 +121,32 @@ export class RetailSalesView {
     const c = this.container; if (!c) return;
     c.querySelectorAll('.sl-row').forEach(row => row.addEventListener('click', () => { this.selected = row.dataset.sale; this.update(); }));
     const back = c.querySelector('#sl-back'); if (back) back.addEventListener('click', () => { this.selected = null; this.update(); });
+    const prt = c.querySelector('#sl-print');
+    if (prt) prt.addEventListener('click', () => this._printSale());
+  }
+
+  _printSale() {
+    const sale = this.selected ? this.saleModel.findSale(this.selected, this.tenantId) : null;
+    if (!sale) return;
+    const tt = sale.totals || {};
+    const lines = (sale.lines || []).map(l => `<tr><td>${this._esc(l.name)} × ${this._esc(l.quantity)}</td><td style="text-align:right;">${this._inr(l.lineTotal)}</td></tr>`).join('');
+    const w = window.open('', '_blank', 'width=380,height=620');
+    if (!w) return;
+    w.document.write(`<html><head><title>${this._esc(sale.saleNumber)}</title></head><body style="font-family:monospace;max-width:320px;margin:16px auto;">
+      <h3 style="text-align:center;margin-bottom:4px;">RETAIL WINE STORE</h3>
+      <div style="text-align:center;font-size:12px;margin-bottom:8px;"><strong>CUSTOMER COPY</strong><br/>Sale: ${this._esc(sale.saleNumber)}<br/>Invoice: ${this._esc(sale.invoiceNumber || '—')}<br/>${this._dt(sale.occurredAt || sale.occurred_at)}</div>
+      <hr/>
+      <table style="width:100%;font-size:13px;"><tbody>${lines}</tbody></table>
+      <hr/>
+      <div style="display:flex;justify-content:space-between;font-size:12px;"><span>Gross</span><span>${this._inr(tt.grossSales)}</span></div>
+      <div style="display:flex;justify-content:space-between;font-size:12px;"><span>Discount</span><span>${this._inr(tt.discountsTotal)}</span></div>
+      <div style="display:flex;justify-content:space-between;font-size:12px;"><span>Tax</span><span>${this._inr(tt.totalTax)}</span></div>
+      <div style="display:flex;justify-content:space-between;font-weight:bold;margin-top:6px;font-size:14px;"><span>TOTAL</span><span>${this._inr(sale.grandTotal != null ? sale.grandTotal : sale.grand_total)}</span></div>
+      <div style="font-size:12px;margin-top:8px;">Customer: ${this._esc(sale.customerName || 'Walk-in')}</div>
+    </body></html>`);
+    w.document.close();
+    w.focus();
+    setTimeout(() => { try { w.print(); } catch (_) {} }, 150);
   }
 
   destroy() { (this.unsubscribeEvents || []).forEach(u => { if (typeof u === 'function') u(); }); this.unsubscribeEvents = []; }

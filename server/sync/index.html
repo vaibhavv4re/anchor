@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Anchor LAN · Cloud Replica Sync</title>
+  <link rel="stylesheet" href="/sync/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">☁️</span>
+        <div>
+          <strong>ANCHOR CLOUD SYNC</strong>
+          <small id="conn-pill" class="conn-pill off">● Signed out</small>
+        </div>
+      </div>
+      <div class="nav-actions">
+        <a href="/app" class="btn-ghost">Desktop App</a>
+        <a href="/printers" class="btn-ghost">Printers</a>
+        <a href="/lan" class="btn-ghost">LAN Console</a>
+        <button type="button" id="btn-logout" class="btn-ghost danger" hidden>Sign out</button>
+      </div>
+    </header>
+
+    <section id="login-view" class="login-wrap">
+      <div class="card login-card">
+        <h1>Cloud Sync Sign In</h1>
+        <p class="muted">Manager, Admin, or Owner PIN required.</p>
+        <form id="login-form">
+          <input id="pin-input" type="password" inputmode="numeric" maxlength="8" placeholder="Enter PIN" autocomplete="off" required>
+          <button type="submit" class="btn-primary">Sign In</button>
+        </form>
+        <p id="login-err" class="err-msg"></p>
+      </div>
+    </section>
+
+    <main id="main-view" class="content" hidden>
+      <div class="kpi-grid">
+        <div class="card kpi">
+          <span class="kpi-label">Auto-Sync</span>
+          <strong id="kpi-enabled" class="kpi-val">—</strong>
+          <small id="kpi-interval" class="muted">Interval: —</small>
+        </div>
+        <div class="card kpi">
+          <span class="kpi-label">Last Synced</span>
+          <strong id="kpi-last" class="kpi-val">—</strong>
+          <small id="kpi-last-abs" class="muted">—</small>
+        </div>
+        <div class="card kpi">
+          <span class="kpi-label">Pending Rows</span>
+          <strong id="kpi-pending" class="kpi-val">—</strong>
+          <small id="kpi-pending-sub" class="muted">Across 52 replica tables</small>
+        </div>
+        <div class="card kpi">
+          <span class="kpi-label">Connection Health</span>
+          <strong id="kpi-health" class="kpi-val">—</strong>
+          <small id="kpi-target" class="muted">—</small>
+        </div>
+      </div>
+
+      <section id="error-banner" class="alert-banner" hidden></section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Replica Table Status</h2>
+            <small class="muted">One-way replica · Local PostgreSQL remains authoritative · PIN hashes &amp; tokens excluded</small>
+          </div>
+          <div class="actions">
+            <label class="chk"><input type="checkbox" id="chk-hide-empty" checked> Hide empty tables</label>
+            <button type="button" id="btn-refresh" class="btn-ghost">↻ Refresh</button>
+            <button type="button" id="btn-sync-full" class="btn-ghost">Full Resync</button>
+            <button type="button" id="btn-sync-now" class="btn-primary">↻ Sync Now</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Table</th>
+                <th>Local Rows</th>
+                <th>Pending</th>
+                <th>Last Batch</th>
+                <th>Total Synced</th>
+                <th>Last Synced</th>
+                <th>Last Error</th>
+              </tr>
+            </thead>
+            <tbody id="tables-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast" hidden></div>
+  </div>
+  <script type="module" src="/sync/app.js"></script>
+</body>
+</html>

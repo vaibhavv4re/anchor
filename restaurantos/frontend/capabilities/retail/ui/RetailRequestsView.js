@@ -12,6 +12,7 @@
 
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
 import { retailReplenishmentModel } from '../../../../../businessos/platform/retail/retailReplenishmentModel.js';
+import { getItemRequestUnitOptions, buildPackagingSummaries } from '../../../../../businessos/platform/inventory/inventoryPackagingService.js';
 import {
   RETAIL_LOCATION, resolveGateway, readRetailBalances, readCollection, catalogByItem, retailItemCodes, displayName
 } from './retailInventorySupport.js';
@@ -35,8 +36,11 @@ export class RetailRequestsView {
     this.tenantId = 'tenant_h0qc7wf';
     this.notice = null;
     this.itemCode = '';
+    this.unitId = '';
     this.qty = '';
     this.notes = '';
+    this._unitOptionsByItem = new Map();
+    this._baseUomByItem = new Map();
     this.submitting = false;
     this.unsubscribeEvents = [];
     this._subscribed = false;
@@ -63,19 +67,25 @@ export class RetailRequestsView {
   async _submit() {
     this.notice = null;
     const itemCode = String(this.itemCode || '').trim();
-    const qty = parseFloat(this.qty) || 0;
+    const rawQty = parseFloat(this.qty) || 0;
     if (!itemCode) { this.notice = '⚠️ Select an item to request.'; return this.update(); }
-    if (qty <= 0) { this.notice = '⚠️ Requested quantity must be greater than 0.'; return this.update(); }
+    if (rawQty <= 0) { this.notice = '⚠️ Requested quantity must be greater than 0.'; return this.update(); }
+    const unitOpts = this._unitOptionsByItem.get(itemCode) || [{ id: 'BASE', label: 'Unit', factorToBase: 1, unitLabel: '' }];
+    const unitOpt = unitOpts.find(u => u.id === this.unitId) || unitOpts[0];
+    const canonicalQty = Number((rawQty * (unitOpt?.factorToBase || 1)).toFixed(4));
+    const baseUom = this._baseUomByItem.get(itemCode) || '';
+    const packTag = unitOpt && unitOpt.id !== 'BASE' ? `[${rawQty} × ${unitOpt.label} = ${canonicalQty} ${baseUom}]` : '';
+    const combinedNotes = [String(this.notes || '').trim(), packTag].filter(Boolean).join(' ');
     this.submitting = true;
     try {
       const res = await this.replenishmentModel.createRetailReplenishmentRequest({
         itemCode,
-        requestedQty: qty,
+        requestedQty: canonicalQty,
         requestedBy: this.session.employeeName || this.session.userName || 'Retail Staff',
-        notes: this.notes || '',
+        notes: combinedNotes,
         session: this.session
       }, this.tenantId);
-      this.notice = `✅ ${res.requestNumber} raised for ${qty} ${res.uom || ''} of ${res.itemName} — Status: PENDING_FULFILLMENT (no stock moved until the Inventory Manager fulfils it).`;
+      this.notice = `✅ ${res.requestNumber} raised for ${packTag ? `${rawQty} × ${unitOpt.label} (${canonicalQty} ${res.uom || ''})` : `${canonicalQty} ${res.uom || ''}`} of ${res.itemName} — Status: PENDING_FULFILLMENT (no stock moved until the Inventory Manager fulfils it).`;
       this.qty = '';
       this.notes = '';
     } catch (err) {
@@ -98,13 +108,35 @@ export class RetailRequestsView {
       const code = i.itemCode || i.item_code;
       if (code) masterByItem.set(code, i);
     });
+    const packSizesByItem = new Map();
+    catalog.forEach(p => {
+      const code = p.itemCode || p.item_code;
+      if (!code) return;
+      const ml = Number(p.packMl || p.data?.packMl || 0) || (String(p.bottleSize || '').match(/(\d+)\s*ml/i)?.[1] ? Number(String(p.bottleSize).match(/(\d+)\s*ml/i)[1]) : 0);
+      if (ml > 0) {
+        if (!packSizesByItem.has(code)) packSizesByItem.set(code, new Set());
+        packSizesByItem.get(code).add(ml);
+      }
+    });
+    this._unitOptionsByItem = new Map();
+    this._baseUomByItem = new Map();
     const options = retailItemCodes(this.tenantId, gateway)
       .filter(code => masterByItem.has(code)) // requests must reference live master SKUs
       .map(code => {
+        const master = masterByItem.get(code);
         const onHand = (balances.get(code) || {}).quantity || 0;
-        return { code, name: displayName(code, catalog), onHand };
+        const baseUom = String(master.baseUom || master.base_uom || 'PCS').toUpperCase();
+        this._baseUomByItem.set(code, baseUom);
+        this._unitOptionsByItem.set(code, getItemRequestUnitOptions(master, Array.from(packSizesByItem.get(code) || [])));
+        return { code, name: displayName(code, catalog), onHand, baseUom };
       })
       .sort((a, b) => a.name.localeCompare(b.name));
+    const activeUnitOpts = this._unitOptionsByItem.get(this.itemCode) || [{ id: 'BASE', label: 'Unit', factorToBase: 1, unitLabel: '' }];
+    if (!activeUnitOpts.some(u => u.id === this.unitId)) this.unitId = activeUnitOpts[0]?.id || 'BASE';
+    const selectedUnitOpt = activeUnitOpts.find(u => u.id === this.unitId) || activeUnitOpts[0];
+    const activeBaseUom = this._baseUomByItem.get(this.itemCode) || '';
+    const previewQty = parseFloat(this.qty) || 0;
+    const previewCanonical = previewQty > 0 ? Number((previewQty * (selectedUnitOpt?.factorToBase || 1)).toFixed(4)) : 0;
     const notInMaster = retailItemCodes(this.tenantId, gateway).filter(code => !masterByItem.has(code)).length;
 
     const requests = this.replenishmentModel.getRetailReplenishmentRequests(this.tenantId);
@@ -143,12 +175,16 @@ export class RetailRequestsView {
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <select id="rq-item" style="flex:2; min-width:200px; padding:9px 11px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary);">
               <option value="">Select item…</option>
-              ${options.map(o => `<option value="${this._esc(o.code)}"${o.code === this.itemCode ? ' selected' : ''}>${this._esc(o.name)} · ${o.code} (on hand: ${o.onHand})</option>`).join('')}
+              ${options.map(o => `<option value="${this._esc(o.code)}"${o.code === this.itemCode ? ' selected' : ''}>${this._esc(o.name)} · ${o.code} (on hand: ${o.onHand} ${o.baseUom})</option>`).join('')}
             </select>
-            <input id="rq-qty" type="number" min="1" step="1" placeholder="Qty" value="${this._esc(this.qty)}" style="flex:1; min-width:90px; padding:9px 11px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary);"/>
-            <input id="rq-notes" type="text" placeholder="Notes (optional)" value="${this._esc(this.notes)}" style="flex:2; min-width:160px; padding:9px 11px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary);"/>
+            <input id="rq-qty" type="number" min="0.01" step="any" placeholder="Qty" value="${this._esc(this.qty)}" style="flex:0.6; min-width:80px; padding:9px 11px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary);"/>
+            <select id="rq-unit" style="flex:1.2; min-width:150px; padding:9px 11px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary);">
+              ${activeUnitOpts.map(u => `<option value="${this._esc(u.id)}"${u.id === this.unitId ? ' selected' : ''}>${this._esc(u.label)}</option>`).join('')}
+            </select>
+            <input id="rq-notes" type="text" placeholder="Notes (optional)" value="${this._esc(this.notes)}" style="flex:1.5; min-width:150px; padding:9px 11px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary);"/>
             <button id="rq-submit" ${this.submitting ? 'disabled' : ''} style="padding:9px 18px; border-radius:8px; border:none; background:var(--accent-primary); color:#fff; font-weight:800; cursor:pointer; ${this.submitting ? 'opacity:0.6;' : ''}">${this.submitting ? 'Submitting…' : 'Raise Request'}</button>
           </div>
+          <div id="rq-preview" style="font-size:0.78rem; color:var(--text-muted); margin-top:8px;">${this.itemCode && previewQty > 0 ? `Will request: <strong>${previewQty} × ${this._esc(selectedUnitOpt?.label || '')}</strong> = <strong>${previewCanonical} ${this._esc(activeBaseUom)}</strong>` : 'Select an item and unit (Case / Bottle / Base UOM) to see canonical conversion.'}</div>
         </div>`}
 
         ${this.notice ? `<div style="padding:10px 14px; border-radius:8px; background:rgba(59,130,246,0.12); color:var(--accent-primary); font-size:0.85rem;">${this._esc(this.notice)}</div>` : ''}
@@ -168,10 +204,22 @@ export class RetailRequestsView {
             <tbody>
               ${requests.map(r => {
                 const color = STATUS_COLORS[r.status] || 'var(--text-muted)';
+                const code = r.itemCode || r.item_code || '';
+                const reqQty = r.requestedQuantity != null ? r.requestedQuantity : r.requested_quantity;
+                const reqUom = r.uom || r.baseUom || '';
+                const master = masterByItem.get(code);
+                const pkgSummaries = (reqQty > 0 && master) ? buildPackagingSummaries(master, reqQty, reqUom) : [];
+                const packMl = packSizesByItem.get(code)?.size ? Math.max(...Array.from(packSizesByItem.get(code))) : 0;
+                let packEq = '';
+                if (pkgSummaries.length > 0) {
+                  packEq = `≈ ${pkgSummaries[0].packOnlySummary}`;
+                } else if (String(reqUom).toUpperCase() === 'LTR' && reqQty > 0 && packMl > 0) {
+                  packEq = `≈ ${Math.round(((reqQty * 1000) / packMl) * 10) / 10} × ${packMl}ml`;
+                }
                 return `<tr style="border-top:1px solid var(--border-subtle);">
                   <td style="padding:8px 14px; font-family:monospace; font-size:0.78rem;">${this._esc(r.requestNumber || r.request_number || r.id)}</td>
-                  <td style="padding:8px 14px; color:var(--text-primary);">${this._esc(r.itemName || r.item_name || r.itemCode || '')}</td>
-                  <td style="padding:8px 14px; text-align:right; font-weight:700;">${this._esc(r.requestedQuantity != null ? r.requestedQuantity : r.requested_quantity)} <span style="color:var(--text-muted); font-weight:500; font-size:0.75rem;">${this._esc(r.uom || '')}</span></td>
+                  <td style="padding:8px 14px; color:var(--text-primary);">${this._esc(r.itemName || r.item_name || code)}</td>
+                  <td style="padding:8px 14px; text-align:right; font-weight:700;">${this._esc(reqQty)} <span style="color:var(--text-muted); font-weight:500; font-size:0.75rem;">${this._esc(reqUom)}</span>${packEq ? `<div style="font-size:0.72rem; color:var(--text-muted); font-weight:500;">${this._esc(packEq)}</div>` : ''}</td>
                   <td style="padding:8px 14px; color:var(--text-muted);">${this._esc(r.onHandAtRequest != null ? r.onHandAtRequest : r.on_hand_at_request)}</td>
                   <td style="padding:8px 14px; color:var(--text-muted);">${this._dt(r.requestedAt || r.requested_at || r.createdAt)}</td>
                   <td style="padding:8px 14px; color:${color}; font-weight:800; font-size:0.78rem;">${this._esc(r.status)}</td>
@@ -207,11 +255,28 @@ export class RetailRequestsView {
     this._bind();
   }
 
+  _updatePreview() {
+    const c = this.container; if (!c) return;
+    const prev = c.querySelector('#rq-preview');
+    if (!prev) return;
+    const rawQty = parseFloat(this.qty) || 0;
+    const unitOpts = this._unitOptionsByItem.get(this.itemCode) || [];
+    const unitOpt = unitOpts.find(u => u.id === this.unitId) || unitOpts[0];
+    const baseUom = this._baseUomByItem.get(this.itemCode) || '';
+    if (this.itemCode && rawQty > 0 && unitOpt) {
+      const canonical = Number((rawQty * (unitOpt.factorToBase || 1)).toFixed(4));
+      prev.innerHTML = `Will request: <strong>${rawQty} × ${this._esc(unitOpt.label)}</strong> = <strong>${canonical} ${this._esc(baseUom)}</strong>`;
+    } else {
+      prev.textContent = 'Select an item and unit (Case / Bottle / Base UOM) to see canonical conversion.';
+    }
+  }
+
   _bind() {
     const c = this.container; if (!c) return;
     const on = (sel, ev, fn) => { const el = c.querySelector(sel); if (el) el.addEventListener(ev, fn); };
-    on('#rq-item', 'change', e => { this.itemCode = e.target.value; });
-    on('#rq-qty', 'input', e => { this.qty = e.target.value; });
+    on('#rq-item', 'change', e => { this.itemCode = e.target.value; this.unitId = ''; this.update(); });
+    on('#rq-unit', 'change', e => { this.unitId = e.target.value; this._updatePreview(); });
+    on('#rq-qty', 'input', e => { this.qty = e.target.value; this._updatePreview(); });
     on('#rq-notes', 'input', e => { this.notes = e.target.value; });
     on('#rq-submit', 'click', () => this._submit());
   }

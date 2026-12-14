@@ -19,24 +19,35 @@ export class StockTransferRepository {
     this.eventBus = deps.eventBus || deps.platformEventBus || null;
   }
 
+  _getDataGateway() {
+    if (this.dataGateway) return this.dataGateway;
+    if (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway) {
+      return window.__APP__.platform.dataGateway;
+    }
+    return null;
+  }
+
   getAll(tenantId = null) {
-    if (this.dataGateway && typeof this.dataGateway.getCachedCollection === 'function') {
-      return this.dataGateway.getCachedCollection('stock_transfers', tenantId) || [];
+    const dg = this._getDataGateway();
+    if (dg && typeof dg.getCachedCollection === 'function') {
+      return dg.getCachedCollection('stock_transfers', tenantId) || [];
     }
     const store = this.offlineStore || (typeof offlineStore !== 'undefined' ? offlineStore : null);
     return store ? store.getCollection('stock_transfers', tenantId) || [] : [];
   }
 
   getByTransferNo(transferNo, tenantId = null) {
-    if (this.dataGateway && typeof this.dataGateway.getCachedById === 'function') {
-      return this.dataGateway.getCachedById('stock_transfers', transferNo, tenantId);
+    const dg = this._getDataGateway();
+    if (dg && typeof dg.getCachedById === 'function') {
+      return dg.getCachedById('stock_transfers', transferNo, tenantId);
     }
     return this.getAll(tenantId).find(t => t.transferNo === transferNo || t.id === transferNo) || null;
   }
 
   getById(id, tenantId = null) {
-    if (this.dataGateway && typeof this.dataGateway.getCachedById === 'function') {
-      return this.dataGateway.getCachedById('stock_transfers', id, tenantId);
+    const dg = this._getDataGateway();
+    if (dg && typeof dg.getCachedById === 'function') {
+      return dg.getCachedById('stock_transfers', id, tenantId);
     }
     return this.getAll(tenantId).find(t => t.id === id || t.transferNo === id) || null;
   }
@@ -58,10 +69,11 @@ export class StockTransferRepository {
 
     let balanceList = [];
     let ledgerList = [];
+    const dg = this._getDataGateway();
 
-    if (this.dataGateway && typeof this.dataGateway.getCachedCollection === 'function') {
-      balanceList = this.dataGateway.getCachedCollection('stock_balances', tenantId) || [];
-      ledgerList = this.dataGateway.getCachedCollection('stock_ledger', tenantId) || [];
+    if (dg && typeof dg.getCachedCollection === 'function') {
+      balanceList = dg.getCachedCollection('stock_balances', tenantId) || [];
+      ledgerList = dg.getCachedCollection('stock_ledger', tenantId) || [];
     } else if (store) {
       balanceList = store.getCollection('stock_balances', tenantId) || [];
       ledgerList = store.getCollection('stock_ledger', tenantId) || [];
@@ -106,9 +118,10 @@ export class StockTransferRepository {
     trfRecord.lines.forEach((line, idx) => {
       const qty = parseFloat(line.quantity) || 0;
       const uom = line.baseUom || 'KG';
+      const srcBal = balanceList.find(b => (b.itemCode === line.itemCode || b.item_code === line.itemCode) && (b.locationCode === fromLoc || b.location_code === fromLoc) && (!tenantId || b.tenantId === tenantId || b.tenant_id === tenantId));
       const masterItem = (invRepo ? invRepo.getByCode(line.itemCode, tenantId) : null) || {};
-      const unitCost = parseFloat(masterItem.unitValuation) || parseFloat(masterItem.lastPurchasePrice) || parseFloat(line.unitCost) || 0;
-      const val = qty * unitCost;
+      const unitCost = parseFloat(masterItem.unitValuation) || parseFloat(masterItem.lastPurchasePrice) || parseFloat(srcBal?.unitCost || srcBal?.unit_cost) || parseFloat(line.unitCost) || 0;
+      const val = Number((qty * unitCost).toFixed(2));
 
       // Paired Transactions for Immutable stock_transactions (Supabase / PostgreSQL)
       const outTxn = {
@@ -186,11 +199,9 @@ export class StockTransferRepository {
         timestamp: new Date().toISOString()
       };
 
-      if (this.dataGateway && typeof this.dataGateway.create === 'function') {
-        syncPromises.push(this.dataGateway.create('stock_transactions', outTxn, session));
-        syncPromises.push(this.dataGateway.create('stock_transactions', inTxn, session));
-        this.dataGateway.create('stock_ledger', outLedger, session);
-        this.dataGateway.create('stock_ledger', inLedger, session);
+      if (dg && typeof dg.create === 'function') {
+        syncPromises.push(dg.create('stock_transactions', outTxn, session));
+        syncPromises.push(dg.create('stock_transactions', inTxn, session));
       } else {
         ledgerList.push(outLedger);
         ledgerList.push(inLedger);
@@ -206,12 +217,12 @@ export class StockTransferRepository {
       if (srcIdx !== -1) {
         const updatedSrc = {
           ...balanceList[srcIdx],
-          quantity: (parseFloat(balanceList[srcIdx].quantity) || 0) - qty,
-          valuation: Math.max(0, (parseFloat(balanceList[srcIdx].valuation) || 0) - val),
+          quantity: Number(((parseFloat(balanceList[srcIdx].quantity) || 0) - qty).toFixed(4)),
+          valuation: Math.max(0, Number(((parseFloat(balanceList[srcIdx].valuation) || 0) - val).toFixed(2))),
           lastUpdatedAt: new Date().toISOString()
         };
-        if (this.dataGateway && typeof this.dataGateway.update === 'function') {
-          syncPromises.push(this.dataGateway.update('stock_balances', balanceList[srcIdx].id || balanceList[srcIdx].itemCode, updatedSrc, session));
+        if (dg && typeof dg.update === 'function') {
+          syncPromises.push(dg.update('stock_balances', balanceList[srcIdx].id || balanceList[srcIdx].itemCode, updatedSrc, session));
         } else {
           balanceList[srcIdx] = updatedSrc;
         }
@@ -222,12 +233,15 @@ export class StockTransferRepository {
       if (dstIdx !== -1) {
         const updatedDst = {
           ...balanceList[dstIdx],
-          quantity: (parseFloat(balanceList[dstIdx].quantity) || 0) + qty,
-          valuation: (parseFloat(balanceList[dstIdx].valuation) || 0) + val,
+          uom,
+          baseUom: uom,
+          base_uom: uom,
+          quantity: Number(((parseFloat(balanceList[dstIdx].quantity) || 0) + qty).toFixed(4)),
+          valuation: Number(((parseFloat(balanceList[dstIdx].valuation) || 0) + val).toFixed(2)),
           lastUpdatedAt: new Date().toISOString()
         };
-        if (this.dataGateway && typeof this.dataGateway.update === 'function') {
-          syncPromises.push(this.dataGateway.update('stock_balances', balanceList[dstIdx].id || balanceList[dstIdx].itemCode, updatedDst, session));
+        if (dg && typeof dg.update === 'function') {
+          syncPromises.push(dg.update('stock_balances', balanceList[dstIdx].id || balanceList[dstIdx].itemCode, updatedDst, session));
         } else {
           balanceList[dstIdx] = updatedDst;
         }
@@ -235,24 +249,32 @@ export class StockTransferRepository {
         const newDst = {
           id: 'sb-' + Math.random().toString(36).substring(2, 9),
           tenantId,
+          tenant_id: tenantId,
           itemCode: line.itemCode,
+          item_code: line.itemCode,
           locationCode: toLoc,
+          location_code: toLoc,
           quantity: qty,
+          uom,
           baseUom: uom,
+          base_uom: uom,
           unitCost,
+          unit_cost: unitCost,
           valuation: val,
           lastUpdatedAt: new Date().toISOString(),
           data: {
             itemCode: line.itemCode,
             locationCode: toLoc,
+            uom,
+            baseUom: uom,
             quantity: qty,
             unitCost,
             valuation: val,
             tenantId
           }
         };
-        if (this.dataGateway && typeof this.dataGateway.create === 'function') {
-          syncPromises.push(this.dataGateway.create('stock_balances', newDst, session));
+        if (dg && typeof dg.create === 'function') {
+          syncPromises.push(dg.create('stock_balances', newDst, session));
         } else {
           balanceList.push(newDst);
         }
@@ -269,8 +291,8 @@ export class StockTransferRepository {
       trfRecord = attachStandardMetadata(trfRecord, tenantId, session);
     }
 
-    if (this.dataGateway && typeof this.dataGateway.create === 'function') {
-      syncPromises.push(this.dataGateway.create('stock_transfers', trfRecord, session));
+    if (dg && typeof dg.create === 'function') {
+      syncPromises.push(dg.create('stock_transfers', trfRecord, session));
     } else if (store) {
       store.appendItem('stock_transfers', trfRecord);
     }

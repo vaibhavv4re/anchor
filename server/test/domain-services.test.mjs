@@ -197,3 +197,12 @@ test("computeSessionBillPreview merges partial tax configuration rows with defau
   assert.equal(items.length, 1);
   assert.ok(taxResult.grandTotal > 200);
 });
+
+test("retailSaleModel converts packMl to LTR for liquor/beer and keeps PCS for unit items", async () => {
+  const { retailSaleModel } = await import("../../businessos/platform/retail/retailSaleModel.js");
+  assert.equal(retailSaleModel._computeDeductionQty(1, "LTR", 180), 0.18);
+  assert.equal(retailSaleModel._computeDeductionQty(2, "LTR", 375), 0.75);
+  assert.equal(retailSaleModel._computeDeductionQty(1, "LTR", 750), 0.75);
+  assert.equal(retailSaleModel._computeDeductionQty(3, "LTR", 500), 1.5);
+  assert.equal(retailSaleModel._computeDeductionQty(2, "PCS", 275), 2);
+});

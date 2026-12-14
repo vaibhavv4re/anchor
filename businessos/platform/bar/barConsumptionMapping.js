@@ -178,10 +178,11 @@ export function resolveBarConsumption(menuItem, variant = null, options = {}) {
   const itemCode = String(menuItem.itemCode || menuItem.item_code || menuItem.id || '').toUpperCase();
   const orderQty = parseFloat(options.orderQty || 1);
   const cat = String(menuItem.category || menuItem.category_code || '').toUpperCase();
-  const explicitMode = String(menuItem.consumptionMode || menuItem.consumption_mode || '').toUpperCase().trim();
+  const explicitMode = String(variant?.consumptionMode || menuItem.consumptionMode || menuItem.consumption_mode || '').toUpperCase().trim();
+  const hasExplicitPourOrUnit = explicitMode === 'POUR' || explicitMode === 'UNIT' || explicitMode === 'DIRECT_UNIT' || Boolean(variant?.linkedInventorySku || menuItem.linkedInventorySku || menuItem.linked_inventory_sku);
 
-  // 1. RECIPE MODE: Cocktails and Mocktails
-  if (explicitMode === 'RECIPE' || BAR_COCKTAIL_CODES.has(itemCode) || cat.includes('COCKTAIL') || cat.includes('MOCKTAIL')) {
+  // 1. RECIPE MODE: Cocktails and Mocktails (explicit POUR/UNIT or SKU-linked spirits never fall into legacy BAR_COCKTAIL_CODES)
+  if (explicitMode === 'RECIPE' || cat.includes('COCKTAIL') || cat.includes('MOCKTAIL') || (!hasExplicitPourOrUnit && BAR_COCKTAIL_CODES.has(itemCode))) {
     const recipeId = menuItem.recipeId || menuItem.recipe_id || null;
     return {
       success: true,
@@ -271,7 +272,7 @@ export function resolveBarConsumption(menuItem, variant = null, options = {}) {
     //   - Stocked by count (PCS/NOS): deduct 1 stock unit per sold unit (a physical can/bottle).
     //   - Stocked by volume (LTR, legacy default): deduct the pack content in litres,
     //     derived from item content when present, else the legacy ml map (e.g. 650ml -> 0.650 LTR).
-    if (baseUom === 'PCS' || baseUom === 'NOS' || baseUom === 'PC') {
+    if (['PCS', 'NOS', 'PC', 'CAN', 'BOTTLE', 'BTL', 'UNIT'].includes(baseUom)) {
       deductionQtyPerServing = 1;
     } else {
       const packMl = getBarPackSizeMl(mappedSku, invItem);

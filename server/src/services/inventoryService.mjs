@@ -17,12 +17,30 @@ export async function consumeInventoryForReadyTicket(client, { tenantId, ticket,
   );
   const menuByCode = new Map(menuRes.rows.map(m => [m.item_code, m]));
 
+  // Load inventory master rows so resolveBarConsumption knows each SKU's authoritative base_uom (LTR vs CAN/PCS/BOTTLE)
+  const candidateSkus = new Set();
+  for (const m of menuRes.rows) {
+    if (m.linked_inventory_sku) candidateSkus.add(String(m.linked_inventory_sku).toUpperCase());
+    if (Array.isArray(m.variants)) {
+      for (const v of m.variants) {
+        if (v?.linkedInventorySku) candidateSkus.add(String(v.linkedInventorySku).toUpperCase());
+      }
+    }
+  }
+  const invMasterRows = candidateSkus.size
+    ? (await client.query(
+        `SELECT item_code, item_name, base_uom, data FROM anchor_local_inventory WHERE tenant_id=$1 AND item_code = ANY($2::text[])`,
+        [tenantId, [...candidateSkus]]
+      )).rows
+    : [];
+
   let consumedLines = 0;
   let exceptions = 0;
   const now = new Date().toISOString();
 
   for (const line of items) {
-    const operationId = `cons_${tenantId}_${ticket.order_id}_${line.id}`;
+    const lineKey = line.id || line.lineItemId || line.itemCode || "line";
+    const operationId = `cons_${tenantId}_${ticket.order_id}_${lineKey}`;
     const existingOp = await client.query(
       "SELECT 1 FROM anchor_local_stock_operations WHERE tenant_id=$1 AND operation_id=$2",
       [tenantId, operationId]
@@ -37,7 +55,13 @@ export async function consumeInventoryForReadyTicket(client, { tenantId, ticket,
     const deductions = [];
     if (isBar && !isCocktail && menu) {
       const variants = Array.isArray(menu.variants) ? menu.variants : [];
-      const variantObj = variants.find(v => v.id === line.variantId || v.name === line.variantName) || null;
+      const lineNameLower = String(line.name || line.itemName || "").toLowerCase();
+      const variantObj = variants.find(v =>
+        (line.variantId && v.id === line.variantId) ||
+        (line.variantName && v.name === line.variantName)
+      ) || variants.find(v => v.name && lineNameLower.includes(`(${String(v.name).toLowerCase()})`))
+        || variants.find(v => v.name && lineNameLower.includes(String(v.name).toLowerCase()))
+        || null;
       const barRes = resolveBarConsumption(
         {
           itemCode: menu.item_code,
@@ -47,7 +71,7 @@ export async function consumeInventoryForReadyTicket(client, { tenantId, ticket,
           consumptionMode: menu.consumption_mode
         },
         variantObj,
-        { orderQty: Number(line.quantity) || 1 }
+        { orderQty: Number(line.quantity) || 1, inventoryMaster: invMasterRows }
       );
       if (barRes?.success && barRes.totalDeduction > 0 && barRes.inventoryItemCode) {
         deductions.push({

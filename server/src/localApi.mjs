@@ -6,6 +6,9 @@ import { computeSessionBillPreview, generateBillRevision, settleSessionAndIssueI
 import { consumeInventoryForReadyTicket } from "./services/inventoryService.mjs";
 import { enqueueTicketPrintJobs, formatTestSlipEscPos, sendRawTcp9100 } from "./services/printService.mjs";
 import { listCollection, upsertCollectionRecord, deleteCollectionRecord, SUPPORTED_COLLECTIONS } from "./services/collectionRouter.mjs";
+import { readSyncConfig } from "./syncConfig.mjs";
+import { SYNC_TABLES } from "./syncManifest.mjs";
+import { runSyncCycle } from "./syncWorker.mjs";
 
 const SESSION_HOURS = 12;
 const loginAttempts = new Map();
@@ -25,6 +28,7 @@ export function buildOrderFingerprint(sessionId, lines) {
 
 export function createLocalApi(database, { realtime = null } = {}) {
   const printAgents = new Map();
+  let syncInProgress = false;
   const AGENT_ONLINE_WINDOW_MS = 35000;
   const emit = (tenantId, eventType, payload) => {
     if (realtime && typeof realtime.publish === "function") {
@@ -247,6 +251,9 @@ export function createLocalApi(database, { realtime = null } = {}) {
                ON CONFLICT (id) DO UPDATE SET station=EXCLUDED.station,payload=EXCLUDED.payload,status=EXCLUDED.status,updated_at=NOW()`,
               [String(tid),actor.tenant_id,orderId,station,JSON.stringify(tk),tkStatus]
             );
+            if(tkStatus==="READY"||tkStatus==="SERVED"){
+              await consumeInventoryForReadyTicket(client,{tenantId:actor.tenant_id,ticket:{id:String(tid),order_id:orderId,station,payload:tk},actorId:actor.staff_id});
+            }
           }
           if(keepIds.length>0){
             await client.query(
@@ -667,14 +674,14 @@ export function createLocalApi(database, { realtime = null } = {}) {
 
     if(request.method==="GET"&&url.pathname==="/api/invoices"){
       const role=normalizeRoleId(actor.role_id);
-      if(!["role-cashier","role-waiter","role-manager","role-admin","role-owner","role-ca","role-superadmin"].includes(role))return send(response,200,{invoices:[]});
+      if(!["role-cashier","role-retail-manager","role-waiter","role-manager","role-admin","role-owner","role-ca","role-superadmin"].includes(role))return send(response,200,{invoices:[]});
       const res=await database.query("SELECT id,session_id,bill_revision_id,invoice_number,bill_number,bill_class,grand_total,status,data,created_at FROM anchor_local_invoices WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 200",[actor.tenant_id]);
       return send(response,200,{invoices:res.rows});
     }
 
     if(request.method==="POST"&&url.pathname==="/api/invoices"){
       const role=normalizeRoleId(actor.role_id);
-      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      if(!["role-cashier","role-retail-manager","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
       const body=await readJson(request);
       const invId=String(body.id||body.invoiceId||`inv_${randomUUID().slice(0,8)}`);
       await database.query(
@@ -690,7 +697,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
     const invPatchMatch=url.pathname.match(/^\/api\/invoices\/([A-Za-z0-9._:-]+)$/);
     if(request.method==="PATCH"&&invPatchMatch){
       const role=normalizeRoleId(actor.role_id);
-      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      if(!["role-cashier","role-retail-manager","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
       const invId=invPatchMatch[1];
       const body=await readJson(request);
       const cur=await database.query("SELECT * FROM anchor_local_invoices WHERE tenant_id=$1 AND id=$2",[actor.tenant_id,invId]);
@@ -704,7 +711,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
 
     if(request.method==="POST"&&url.pathname==="/api/payments"){
       const role=normalizeRoleId(actor.role_id);
-      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      if(!["role-cashier","role-retail-manager","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
       const body=await readJson(request);
       const payId=String(body.id||body.paymentId||`pay_${randomUUID().slice(0,8)}`);
       await database.query(
@@ -726,7 +733,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
 
     if(request.method==="GET"&&url.pathname==="/api/registers"){
       const role=normalizeRoleId(actor.role_id);
-      if(!["role-cashier","role-manager","role-admin","role-owner","role-ca","role-superadmin"].includes(role))return send(response,200,{cashRegisters:[],registerTransactions:[]});
+      if(!["role-cashier","role-retail-manager","role-manager","role-admin","role-owner","role-ca","role-superadmin"].includes(role))return send(response,200,{cashRegisters:[],registerTransactions:[]});
       const [regRes,txnRes]=await Promise.all([
         database.query("SELECT * FROM anchor_local_cash_registers WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100",[actor.tenant_id]),
         database.query("SELECT * FROM anchor_local_register_transactions WHERE tenant_id=$1 ORDER BY occurred_at DESC LIMIT 300",[actor.tenant_id])
@@ -736,7 +743,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
 
     if(request.method==="POST"&&url.pathname==="/api/registers"){
       const role=normalizeRoleId(actor.role_id);
-      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      if(!["role-cashier","role-retail-manager","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
       const body=await readJson(request);
       const id=String(body.id||`reg_${randomUUID().slice(0,8)}`);
       await database.query(
@@ -758,7 +765,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
     const regPatchMatch=url.pathname.match(/^\/api\/registers\/([A-Za-z0-9._:-]+)$/);
     if(request.method==="PATCH"&&regPatchMatch){
       const role=normalizeRoleId(actor.role_id);
-      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      if(!["role-cashier","role-retail-manager","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
       const id=regPatchMatch[1];
       const body=await readJson(request);
       const cur=await database.query("SELECT * FROM anchor_local_cash_registers WHERE tenant_id=$1 AND id=$2",[actor.tenant_id,id]);
@@ -780,7 +787,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
 
     if(request.method==="POST"&&url.pathname==="/api/register-transactions"){
       const role=normalizeRoleId(actor.role_id);
-      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      if(!["role-cashier","role-retail-manager","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
       const body=await readJson(request);
       const id=String(body.id||`rtxn_${randomUUID().slice(0,8)}`);
       await database.query(
@@ -995,6 +1002,94 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const jobs=await database.transaction(client=>enqueueTicketPrintJobs(client,{tenantId:actor.tenant_id,order:ord,tickets:filtered,reprint:true}));
       if(jobs.length)emit(actor.tenant_id,"PRINT_JOB_QUEUED",{orderId,count:jobs.length});
       return send(response,201,{jobs});
+    }
+
+    // --- Cloud Replica Sync Status & Manual Trigger (/sync UI) ---
+    if(request.method==="GET"&&url.pathname==="/api/sync/status"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      const cfg=readSyncConfig();
+      const stateRes=await database.query("SELECT table_name,last_synced_at::text AS last_synced_at,last_row_count,total_synced,last_error,updated_at FROM anchor_local_sync_state");
+      const stateMap=new Map(stateRes.rows.map(r=>[r.table_name,r]));
+      const tables=[];
+      let totalPending=0;
+      let errorCount=0;
+      let lastSyncedAt=null;
+      for(const spec of SYNC_TABLES){
+        const st=stateMap.get(spec.table)||null;
+        const cntRes=await database.query(`SELECT COUNT(*)::int AS cnt FROM "${spec.table}"`);
+        const localCount=cntRes.rows[0]?.cnt||0;
+        let pendingCount=0;
+        if(localCount>0){
+          if(st?.last_synced_at&&spec.cursorCol){
+            const pRes=await database.query(`SELECT COUNT(*)::int AS cnt FROM "${spec.table}" WHERE "${spec.cursorCol}" > $1`,[st.last_synced_at]);
+            pendingCount=pRes.rows[0]?.cnt||0;
+          }else if(!st?.last_synced_at){
+            pendingCount=localCount;
+          }
+        }
+        if(st?.last_synced_at&&(!lastSyncedAt||new Date(st.last_synced_at)>new Date(lastSyncedAt))){
+          lastSyncedAt=st.last_synced_at;
+        }
+        if(st?.last_error)errorCount++;
+        totalPending+=pendingCount;
+        const status=st?.last_error?"ERROR":pendingCount>0?"PENDING":localCount===0?"EMPTY":"SYNCED";
+        tables.push({
+          table:spec.table,
+          localCount,
+          pendingCount,
+          lastRowCount:st?.last_row_count||0,
+          totalSynced:Number(st?.total_synced||0),
+          lastSyncedAt:st?.last_synced_at||null,
+          lastError:st?.last_error||null,
+          status
+        });
+      }
+      tables.sort((a,b)=>{
+        const rank={ERROR:0,PENDING:1,SYNCED:2,EMPTY:3};
+        return (rank[a.status]-rank[b.status])||a.table.localeCompare(b.table);
+      });
+      return send(response,200,{
+        enabled:cfg.enabled,
+        configured:cfg.configured,
+        targetHost:cfg.targetHost,
+        intervalSeconds:cfg.intervalSeconds,
+        syncInProgress,
+        lastSyncedAt,
+        pendingRows:totalPending,
+        errorCount,
+        totalTables:SYNC_TABLES.length,
+        tables
+      });
+    }
+
+    if(request.method==="POST"&&url.pathname==="/api/sync/run"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      if(syncInProgress)return send(response,409,{error:"SYNC_ALREADY_RUNNING"});
+      const cfg=readSyncConfig();
+      if(!cfg.configured)return send(response,400,{error:"SYNC_NOT_CONFIGURED"});
+      const body=await readJson(request).catch(()=>({}));
+      const full=Boolean(body?.full);
+      syncInProgress=true;
+      emit(actor.tenant_id,"SYNC_UPDATED",{syncInProgress:true});
+      try{
+        const summary=await runSyncCycle({
+          database,
+          supabaseUrl:cfg.supabaseUrl,
+          secretKey:cfg.secretKey,
+          batchSize:cfg.batchSize,
+          full,
+          dryRun:false
+        });
+        emit(actor.tenant_id,"SYNC_UPDATED",{syncInProgress:false,rowsSynced:summary.rowsSynced,errors:summary.errors.length});
+        return send(response,200,{summary});
+      }catch(err){
+        emit(actor.tenant_id,"SYNC_UPDATED",{syncInProgress:false,error:err.message});
+        throw err;
+      }finally{
+        syncInProgress=false;
+      }
     }
 
     // --- Generic Allowlisted Domain Collection Endpoints (Phase 9 Parity) ---

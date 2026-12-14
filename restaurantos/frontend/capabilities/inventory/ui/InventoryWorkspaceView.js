@@ -18,10 +18,10 @@ import { CategoryRepository } from '../../../../../businessos/platform/repositor
 import { retailReplenishmentModel } from '../../../../../businessos/platform/retail/retailReplenishmentModel.js';
 import { barReplenishmentModel } from '../../../../../businessos/platform/bar/barReplenishmentModel.js';
 import { UOM_REGISTRY } from '../../../../../businessos/platform/uom/uomRegistry.js';
-import { LEGACY_LOCATION_ALIASES, consolidateLegacyLocations } from '../../../../../businessos/platform/inventory/storageLocationConfig.js';
+import { LEGACY_LOCATION_ALIASES, consolidateLegacyLocations, normalizeLocationCode } from '../../../../../businessos/platform/inventory/storageLocationConfig.js';
 import { auditInventoryMaster, cleanupInventoryMaster } from '../../../../../businessos/platform/inventory/inventoryAuditHelper.js';
 import { InventoryPackagingWorkspaceView } from './InventoryPackagingWorkspaceView.js';
-import { summarizePackagingStock, convertMeasurement } from '../../../../../businessos/platform/inventory/inventoryPackagingService.js';
+import { summarizePackagingStock, convertMeasurement, buildPackagingSummaries, resolveOpeningStockConversion } from '../../../../../businessos/platform/inventory/inventoryPackagingService.js';
 
 export class InventoryWorkspaceView {
   constructor(deps = {}) {
@@ -870,6 +870,17 @@ export class InventoryWorkspaceView {
       });
       const activeBalances = Array.from(balanceMap.values());
 
+      const retailMaxPackByItem = new Map();
+      const retailProducts = (this.dataGateway && typeof this.dataGateway.getCachedCollection === 'function')
+        ? (this.dataGateway.getCachedCollection('retail_products', tenantId) || [])
+        : [];
+      retailProducts.forEach(p => {
+        const code = p.itemCode || p.item_code;
+        if (!code) return;
+        const ml = Number(p.packMl || p.data?.packMl || 0) || (String(p.bottleSize || '').match(/(\d+)\s*ml/i)?.[1] ? Number(String(p.bottleSize).match(/(\d+)\s*ml/i)[1]) : 0);
+        if (ml > (retailMaxPackByItem.get(code) || 0)) retailMaxPackByItem.set(code, ml);
+      });
+
       let stockLines = [];
       if (activeBalances.length > 0) {
         stockLines = activeBalances.map(b => {
@@ -886,35 +897,12 @@ export class InventoryWorkspaceView {
           if (qty <= 0) status = 'OUT_OF_STOCK';
           else if (reorderLevel > 0 && qty <= reorderLevel) status = 'LOW_STOCK';
 
-          const packagingDefinitions = item.packagingDefinitions || item.packaging_definitions || item.data?.packagingDefinitions || item.data?.packaging_definitions || [];
-          // Show every active supplier pack as a labelled mathematical equivalent.
-          // The stock balance is aggregate canonical quantity; these are not physical
-          // sealed-case/bottle counts and must never be summed together.
-          const packagingSummaries = [];
-          if (Array.isArray(packagingDefinitions) && qty >= 0) {
-            packagingDefinitions.filter(d => d && Array.isArray(d.levels) && d.levels.length >= 2).forEach(definition => {
-              try {
-                const contentUnit = definition.contentUom || definition.levels[definition.levels.length - 1].unitCode;
-                const contentQty = convertMeasurement(qty, b.uom || b.baseUom || item.baseUom || item.base_uom || contentUnit, contentUnit);
-                const levels = summarizePackagingStock(definition, contentQty);
-                const supplier = definition.supplierCode || definition.supplierId || 'Generic';
-                const packCode = definition.levels[0].unitCode;
-                packagingSummaries.push({
-                  id: definition.id || supplier + '-' + packCode,
-                  supplier,
-                  packCode,
-                  summary: levels.map((level, index) => {
-                    const value = Number.isInteger(level.quantity) ? level.quantity.toLocaleString('en-IN') : Number(level.quantity.toFixed(3)).toLocaleString('en-IN');
-                    return value + ' ' + definition.levels[index].unitCode;
-                  }).join('  ·  '),
-                  contentUnit
-                });
-              } catch (error) { console.warn('[Inventory] Packaging display skipped:', error.message); }
-            });
-          }
+          const baseUom = b.uom || b.baseUom || b.base_uom || item.baseUom || item.base_uom || 'KG';
+          const packagingSummaries = buildPackagingSummaries(item, qty, baseUom);
           const packagingSummary = packagingSummaries.length
             ? packagingSummaries[0].summary
             : '';
+          const fallbackPackMl = Number(item.data?.bottleSizeMl || item.data?.packSizeMl || retailMaxPackByItem.get(itemCode) || 0);
 
           return {
             id: b.id || `${itemCode}_${locationCode}`,
@@ -926,7 +914,8 @@ export class InventoryWorkspaceView {
             quantity: qty,
             packagingSummary,
             packagingSummaries,
-            baseUom: b.baseUom || b.base_uom || item.baseUom || item.base_uom || 'KG',
+            fallbackPackMl,
+            baseUom,
             unitCost: unitCost,
             valuation: valuation,
             reorderLevel: reorderLevel,
@@ -940,22 +929,27 @@ export class InventoryWorkspaceView {
           const unitCost = parseFloat(i.unitValuation || i.unit_valuation || 0);
           const valuation = qty * unitCost;
           const reorderLevel = parseFloat(i.reorderLevel || i.reorder_level || 0);
+          const itemCode = i.itemCode || i.item_code;
+          const baseUom = i.baseUom || i.base_uom || 'KG';
+          const packagingSummaries = buildPackagingSummaries(i, qty, baseUom);
+          const fallbackPackMl = Number(i.data?.bottleSizeMl || i.data?.packSizeMl || retailMaxPackByItem.get(itemCode) || 0);
 
           let status = 'IN_STOCK';
           if (qty <= 0) status = 'OUT_OF_STOCK';
           else if (reorderLevel > 0 && qty <= reorderLevel) status = 'LOW_STOCK';
 
           return {
-            id: i.id || i.itemCode || i.item_code,
-            itemCode: i.itemCode || i.item_code,
+            id: i.id || itemCode,
+            itemCode,
             itemName: i.itemName || i.item_name,
             categoryCode: i.categoryCode || i.category_code || 'GENERAL',
             locationCode: i.defaultLocationCode || i.default_location_code || 'LOC-805',
             locationName: i.defaultLocationName || 'Main Warehouse',
             quantity: qty,
-            packagingSummary: '',
-            packagingSummaries: [],
-            baseUom: i.baseUom || i.base_uom || 'KG',
+            packagingSummary: packagingSummaries.length ? packagingSummaries[0].summary : '',
+            packagingSummaries,
+            fallbackPackMl,
+            baseUom,
             unitCost: unitCost,
             valuation: valuation,
             reorderLevel: reorderLevel,
@@ -988,7 +982,12 @@ export class InventoryWorkspaceView {
       const renderPackagingCell = line => {
         const variants = Array.isArray(line.packagingSummaries) ? line.packagingSummaries : [];
         const mode = this.livePackagingDisplayMode || 'COMPACT';
-        if (!variants.length) return '<div>' + line.quantity.toLocaleString('en-IN') + ' ' + line.baseUom + '</div>';
+        if (!variants.length) {
+          const eqHtml = (String(line.baseUom).toUpperCase() === 'LTR' && line.quantity > 0 && line.fallbackPackMl > 0)
+            ? `<div style="font-size:.72rem;color:var(--text-muted);margin-top:2px;">≈ ${(Math.round(((line.quantity * 1000) / line.fallbackPackMl) * 10) / 10).toLocaleString('en-IN')} × ${line.fallbackPackMl}ml</div>`
+            : '';
+          return '<div>' + line.quantity.toLocaleString('en-IN') + ' ' + line.baseUom + eqHtml + '</div>';
+        }
         const renderVariant = variant => '<div style="margin-top:3px;"><span style="font-weight:700;">' + variant.summary + '</span><span style="display:block;font-size:.66rem;color:var(--text-muted);">' + variant.supplier + ' pack reference</span></div>';
         const content = mode === 'EXPANDED'
           ? variants.map(renderVariant).join('')
@@ -2565,6 +2564,19 @@ export class InventoryWorkspaceView {
     });
     const pendingCount = rows.filter(r => this._isPendingRequest(r)).length;
     const colorFor = (s) => s === 'COMPLETED' ? 'var(--status-success)' : (s === 'REJECTED' || s === 'CANCELLED') ? 'var(--text-muted)' : 'var(--status-warning)';
+    const invByCode = new Map();
+    (this._getCollection('inventory', tenantId) || []).forEach(i => {
+      const c = i.itemCode || i.item_code;
+      if (c) invByCode.set(String(c).toUpperCase(), i);
+    });
+    const balByItemLoc = new Map();
+    (this._getCollection('stock_balances', tenantId) || []).forEach(b => {
+      const c = String(b.itemCode || b.item_code || '').toUpperCase();
+      const l = normalizeLocationCode(b.locationCode || b.location_code || '');
+      if (!c || !l) return;
+      const key = `${c}::${l}`;
+      balByItemLoc.set(key, (balByItemLoc.get(key) || 0) + (parseFloat(b.quantity ?? b.data?.quantity ?? 0) || 0));
+    });
 
     mount.innerHTML = `
       <div class="animate-fade-in" style="display:flex; flex-direction:column; gap:18px;">
@@ -2584,7 +2596,7 @@ export class InventoryWorkspaceView {
               <th style="padding:10px;">Consumer</th>
               <th style="padding:10px;">Item</th>
               <th style="padding:10px; text-align:right;">Requested</th>
-              <th style="padding:10px; text-align:right;">On hand at request</th>
+              <th style="padding:10px; text-align:right;">Main / Consumer On-Hand</th>
               <th style="padding:10px;">Raised</th>
               <th style="padding:10px;">Status</th>
               <th style="padding:10px;">Action</th>
@@ -2599,12 +2611,27 @@ export class InventoryWorkspaceView {
                 const onHand = r.onHandAtRequest != null ? r.onHandAtRequest : r.on_hand_at_request;
                 const pend = this._isPendingRequest(r);
                 const rid = r.id || r.requestNumber || r.request_number || '';
+                const masterItem = invByCode.get(String(code).toUpperCase());
+                const pkgSummaries = (qty > 0 && masterItem) ? buildPackagingSummaries(masterItem, qty, uom) : [];
+                const packMl = Number(masterItem?.data?.bottleSizeMl || masterItem?.data?.packSizeMl || 0);
+                let packEq = '';
+                if (pkgSummaries.length > 0) {
+                  packEq = `≈ ${pkgSummaries[0].packOnlySummary}`;
+                } else if (String(uom).toUpperCase() === 'LTR' && qty > 0 && packMl > 0) {
+                  packEq = `≈ ${Math.round(((qty * 1000) / packMl) * 10) / 10} × ${packMl}ml`;
+                }
+                const mwhLive = balByItemLoc.get(`${String(code).toUpperCase()}::LOC-MWH`) || 0;
+                const targetNormLoc = normalizeLocationCode(c.loc || '');
+                const consumerLive = targetNormLoc ? (balByItemLoc.get(`${String(code).toUpperCase()}::${targetNormLoc}`) || 0) : 0;
                 return `<tr style="border-bottom:1px solid var(--border-subtle);">
                   <td style="padding:10px; font-family:monospace; font-size:0.78rem;">${r.requestNumber || r.request_number || rid}</td>
                   <td style="padding:10px;">${c.name}<div style="font-size:0.7rem;color:var(--text-muted);">→ ${c.loc}</div></td>
                   <td style="padding:10px;">${name} <span style="color:var(--text-muted);font-size:0.72rem;">(${code})</span></td>
-                  <td style="padding:10px; text-align:right; font-weight:700;">${qty} <span style="color:var(--text-muted);font-weight:500;font-size:0.72rem;">${uom}</span></td>
-                  <td style="padding:10px; text-align:right; color:var(--text-muted);">${onHand != null ? onHand : '—'}</td>
+                  <td style="padding:10px; text-align:right; font-weight:700;">${qty} <span style="color:var(--text-muted);font-weight:500;font-size:0.72rem;">${uom}</span>${packEq ? `<div style="font-size:0.72rem;color:var(--text-muted);font-weight:500;">${packEq}</div>` : ''}</td>
+                  <td style="padding:10px; text-align:right;">
+                    <div style="font-weight:700; color:${mwhLive >= qty ? 'var(--status-success)' : 'var(--status-danger)'};">MWH: ${mwhLive} ${uom}</div>
+                    <div style="font-size:0.72rem; color:var(--text-muted);">${c.loc}: ${consumerLive} ${uom} (at req: ${onHand != null ? onHand : '—'})</div>
+                  </td>
                   <td style="padding:10px; color:var(--text-muted); font-size:0.78rem;">${r.requestedAt || r.requested_at || r.createdAt ? new Date(r.requestedAt || r.requested_at || r.createdAt).toLocaleString('en-IN') : '—'}</td>
                   <td style="padding:10px; font-weight:700; color:${colorFor(r.status)};">${r.status || '—'}</td>
                   <td style="padding:10px;">${pend
@@ -5788,6 +5815,11 @@ export class InventoryWorkspaceView {
   // --- 9. FULL-SCREEN FORM: OPENING STOCK TRANSACTION ---
 
   renderOpeningStockFormScreen(mount, tenantId, items, locations, session) {
+    const sortedItems = [...items].sort((a, b) =>
+      String(a.itemName || a.item_name || '').localeCompare(String(b.itemName || b.item_name || ''))
+    );
+    const defaultLoc = locations.find(l => (l.locationCode || l.location_code) === 'LOC-MWH' || (l.locationCode || l.location_code) === 'LOC-805') || locations[0];
+
     mount.innerHTML = `
       <div class="card animate-fade-in" style="background:var(--bg-surface-1); padding:24px; border-radius:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; border-bottom:1px solid var(--border-subtle); padding-bottom:14px;">
@@ -5799,35 +5831,92 @@ export class InventoryWorkspaceView {
 
         <h3 style="margin-top:0; color:var(--accent-primary); font-size:1.5rem;">⚡ Post Initial Opening Stock</h3>
         <p style="color:var(--text-muted); font-size:0.85rem; margin-bottom:20px;">
-          Post baseline opening inventory to a storage location. Generates an immutable <strong>OPENING_BALANCE</strong> ledger entry.
+          Post baseline opening inventory in <strong>Cases, Bottles, Cans, Bags, or Base UOM</strong>. Automatically converts into canonical stock (LTR / KG / PCS) and creates an immutable <strong>OPENING_BALANCE</strong> ledger entry.
         </p>
 
-        <div style="display:flex; flex-direction:column; gap:16px; max-width:600px;">
+        <div style="display:flex; flex-direction:column; gap:16px; max-width:720px;">
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
             <div>
               <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Storage Location *</label>
               <select id="openstk-loc-sel" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2);">
-                ${locations.map(l => `<option value="${l.locationCode || l.location_code}">${l.locationName || l.location_name} (${l.locationCode || l.location_code})</option>`).join('')}
+                ${locations.map(l => {
+                  const code = l.locationCode || l.location_code;
+                  const sel = defaultLoc && code === (defaultLoc.locationCode || defaultLoc.location_code) ? 'selected' : '';
+                  return `<option value="${code}" ${sel}>${l.locationName || l.location_name} (${code})</option>`;
+                }).join('')}
               </select>
             </div>
             <div>
-              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Inventory Item *</label>
-              <select id="openstk-item-sel" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2);">
-                ${items.map(i => `<option value="${i.itemCode || i.item_code}">${i.itemName || i.item_name} (${i.itemCode || i.item_code})</option>`).join('')}
-              </select>
+              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Search Item (Quick Filter)</label>
+              <input type="text" id="openstk-item-search" placeholder="Type name or SKU (e.g. Budweiser, Rice)..." style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2);">
+            </div>
+          </div>
+
+          <div>
+            <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Inventory Item *</label>
+            <select id="openstk-item-sel" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2);">
+              ${sortedItems.map(i => {
+                const code = i.itemCode || i.item_code;
+                const uom = String(i.baseUom || i.base_uom || 'KG').toUpperCase();
+                return `<option value="${code}">${i.itemName || i.item_name} (${code}) · ${uom}</option>`;
+              }).join('')}
+            </select>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1.3fr 0.7fr; gap:16px;">
+            <div>
+              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Entry Unit / Pack *</label>
+              <select id="openstk-pack-mode" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2);"></select>
+            </div>
+            <div>
+              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Quantity *</label>
+              <input type="number" id="openstk-qty" value="1" min="0.01" step="0.01" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
+            </div>
+          </div>
+
+          <div id="openstk-custom-pack-box" style="display:none; padding:12px 14px; border-radius:8px; border:1px dashed var(--border-subtle); background:var(--bg-surface-2);">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <span style="font-size:0.8rem; font-weight:700; color:var(--text-secondary);">📦 Pack / Case Breakdown</span>
+              <div id="openstk-preset-chips" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 0.9fr; gap:10px;">
+              <div>
+                <label style="display:block; font-size:0.75rem; color:var(--text-muted); margin-bottom:4px;">Units per Case/Pack</label>
+                <input type="number" id="openstk-pack-units" value="12" min="1" step="1" style="width:100%; padding:8px; border-radius:6px; border:1px solid var(--border-subtle);">
+              </div>
+              <div>
+                <label style="display:block; font-size:0.75rem; color:var(--text-muted); margin-bottom:4px;">Size per Unit</label>
+                <input type="number" id="openstk-unit-size" value="650" min="0.001" step="0.01" style="width:100%; padding:8px; border-radius:6px; border:1px solid var(--border-subtle);">
+              </div>
+              <div>
+                <label style="display:block; font-size:0.75rem; color:var(--text-muted); margin-bottom:4px;">Size UOM</label>
+                <select id="openstk-size-uom" style="width:100%; padding:8px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-1);">
+                  <option value="ML">ML</option>
+                  <option value="LTR">LTR</option>
+                  <option value="G">G</option>
+                  <option value="KG">KG</option>
+                  <option value="PCS">PCS</option>
+                </select>
+              </div>
             </div>
           </div>
 
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
             <div>
-              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Opening Quantity *</label>
-              <input type="number" id="openstk-qty" value="50" min="0.01" step="0.01" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
+              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Cost Basis *</label>
+              <select id="openstk-cost-mode" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2);">
+                <option value="PER_PACK">Cost per Entered Pack / Case</option>
+                <option value="PER_UNIT">Cost per Single Bottle / Unit</option>
+                <option value="PER_BASE">Cost per Base UOM (LTR / KG / PCS)</option>
+              </select>
             </div>
             <div>
-              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Baseline Unit Cost (₹) *</label>
-              <input type="number" id="openstk-cost" value="100" min="0" step="0.01" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
+              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Unit Cost (₹) *</label>
+              <input type="number" id="openstk-cost" value="0" min="0" step="0.01" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
             </div>
           </div>
+
+          <div id="openstk-preview-banner" style="padding:12px 14px; border-radius:8px; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.35); font-size:0.84rem; color:var(--text-primary);"></div>
 
           <div>
             <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Audit Notes</label>
@@ -5844,19 +5933,179 @@ export class InventoryWorkspaceView {
       </div>
     `;
 
+    const itemSel = mount.querySelector('#openstk-item-sel');
+    const searchInp = mount.querySelector('#openstk-item-search');
+    const packModeSel = mount.querySelector('#openstk-pack-mode');
+    const customPackBox = mount.querySelector('#openstk-custom-pack-box');
+    const presetChipsEl = mount.querySelector('#openstk-preset-chips');
+    const packUnitsInp = mount.querySelector('#openstk-pack-units');
+    const unitSizeInp = mount.querySelector('#openstk-unit-size');
+    const sizeUomSel = mount.querySelector('#openstk-size-uom');
+    const qtyInp = mount.querySelector('#openstk-qty');
+    const costModeSel = mount.querySelector('#openstk-cost-mode');
+    const costInp = mount.querySelector('#openstk-cost');
+    const previewEl = mount.querySelector('#openstk-preview-banner');
+
+    const getSelectedItem = () => {
+      const code = itemSel.value;
+      return sortedItems.find(i => (i.itemCode || i.item_code) === code) || {};
+    };
+
+    const getPackParams = (item) => {
+      const baseUom = String(item.baseUom || item.base_uom || 'KG').toUpperCase();
+      const modeVal = packModeSel.value || 'BASE';
+      if (modeVal === 'BASE') {
+        return { baseUom, unitsPerPack: 1, unitSize: 1, unitSizeUom: baseUom, label: baseUom };
+      }
+      if (modeVal === 'CUSTOM') {
+        return {
+          baseUom,
+          unitsPerPack: parseFloat(packUnitsInp.value) || 1,
+          unitSize: parseFloat(unitSizeInp.value) || 1,
+          unitSizeUom: sizeUomSel.value || baseUom,
+          label: `${parseFloat(packUnitsInp.value) || 1} × ${parseFloat(unitSizeInp.value) || 1} ${sizeUomSel.value || baseUom}`
+        };
+      }
+      const defs = item.packagingDefinitions || item.packaging_definitions || item.data?.packagingDefinitions || item.data?.packaging_definitions || [];
+      const def = Array.isArray(defs) ? defs.find((d, idx) => (d.id || `def-${idx}`) === modeVal) : null;
+      if (def && Array.isArray(def.levels) && def.levels.length >= 2) {
+        const last = def.levels[def.levels.length - 1];
+        const unitsPerPack = def.levels.slice(1, -1).reduce((acc, l) => acc * (Number(l.childQuantity) || 1), 1);
+        const unitSize = Number(last.childQuantity) || 1;
+        const unitSizeUom = String(last.unitCode || baseUom).toUpperCase();
+        return { baseUom, unitsPerPack, unitSize, unitSizeUom, label: `${def.levels[0].unitCode} (${unitsPerPack} × ${unitSize}${unitSizeUom})` };
+      }
+      return { baseUom, unitsPerPack: 1, unitSize: 1, unitSizeUom: baseUom, label: baseUom };
+    };
+
+    const updatePreview = () => {
+      const item = getSelectedItem();
+      const p = getPackParams(item);
+      customPackBox.style.display = packModeSel.value === 'CUSTOM' ? 'block' : 'none';
+      try {
+        const conv = resolveOpeningStockConversion({
+          enteredQty: qtyInp.value,
+          enteredCost: costInp.value,
+          costMode: costModeSel.value,
+          ...p
+        });
+        const unitPart = p.unitsPerPack > 1 ? ` (${conv.totalUnits.toLocaleString('en-IN')} units)` : '';
+        previewEl.style.borderColor = 'rgba(16,185,129,0.35)';
+        previewEl.style.background = 'rgba(16,185,129,0.1)';
+        previewEl.innerHTML = `<strong>Will post:</strong> ${parseFloat(qtyInp.value) || 0} × ${p.label}${unitPart} = <strong>${conv.canonicalQty.toLocaleString('en-IN')} ${conv.baseUom}</strong> @ ₹${conv.canonicalUnitCost.toLocaleString('en-IN')} / ${conv.baseUom} · <strong>Total: ₹${conv.totalCost.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>`;
+      } catch (err) {
+        previewEl.style.borderColor = 'rgba(239,68,68,0.5)';
+        previewEl.style.background = 'rgba(239,68,68,0.1)';
+        previewEl.textContent = '⚠️ ' + err.message;
+      }
+    };
+
+    const refreshPackOptions = () => {
+      const item = getSelectedItem();
+      const baseUom = String(item.baseUom || item.base_uom || 'KG').toUpperCase();
+      const defs = item.packagingDefinitions || item.packaging_definitions || item.data?.packagingDefinitions || item.data?.packaging_definitions || [];
+      const opts = [];
+      if (Array.isArray(defs)) {
+        defs.filter(d => d && Array.isArray(d.levels) && d.levels.length >= 2).forEach((d, idx) => {
+          const desc = d.levels.map((l, i) => i === 0 ? l.unitCode : `${l.childQuantity} ${l.unitCode}`).join(' → ');
+          opts.push(`<option value="${d.id || `def-${idx}`}">📦 Saved Pack: ${desc}</option>`);
+        });
+      }
+      opts.push(`<option value="CUSTOM">🧮 Custom Case / Pack (e.g. 12 × 650ml, 24 × 500ml, 1 × 25kg)</option>`);
+      opts.push(`<option value="BASE">📏 Direct Base Unit (${baseUom})</option>`);
+      packModeSel.innerHTML = opts.join('');
+
+      if (baseUom === 'LTR') {
+        sizeUomSel.value = 'ML';
+        packUnitsInp.value = '12';
+        unitSizeInp.value = '650';
+        presetChipsEl.innerHTML = [
+          ['12 × 650ml', 12, 650, 'ML'],
+          ['24 × 500ml', 24, 500, 'ML'],
+          ['12 × 330ml', 12, 330, 'ML'],
+          ['24 × 330ml', 24, 330, 'ML'],
+          ['12 × 750ml', 12, 750, 'ML']
+        ].map(([lbl, u, s, uom]) => `<button type="button" class="btn-secondary openstk-preset" data-u="${u}" data-s="${s}" data-uom="${uom}" style="padding:3px 8px; font-size:0.72rem; border-radius:4px;">${lbl}</button>`).join('');
+      } else if (baseUom === 'KG') {
+        sizeUomSel.value = 'KG';
+        packUnitsInp.value = '1';
+        unitSizeInp.value = '25';
+        presetChipsEl.innerHTML = [
+          ['1 × 25kg', 1, 25, 'KG'],
+          ['1 × 10kg', 1, 10, 'KG'],
+          ['1 × 5kg', 1, 5, 'KG'],
+          ['10 × 500g', 10, 500, 'G']
+        ].map(([lbl, u, s, uom]) => `<button type="button" class="btn-secondary openstk-preset" data-u="${u}" data-s="${s}" data-uom="${uom}" style="padding:3px 8px; font-size:0.72rem; border-radius:4px;">${lbl}</button>`).join('');
+      } else {
+        sizeUomSel.value = 'PCS';
+        packUnitsInp.value = '12';
+        unitSizeInp.value = '1';
+        presetChipsEl.innerHTML = [
+          ['12 × 1pcs', 12, 1, 'PCS'],
+          ['24 × 1pcs', 24, 1, 'PCS'],
+          ['1 × 1pcs', 1, 1, 'PCS']
+        ].map(([lbl, u, s, uom]) => `<button type="button" class="btn-secondary openstk-preset" data-u="${u}" data-s="${s}" data-uom="${uom}" style="padding:3px 8px; font-size:0.72rem; border-radius:4px;">${lbl}</button>`).join('');
+      }
+      presetChipsEl.querySelectorAll('.openstk-preset').forEach(btn => {
+        btn.addEventListener('click', () => {
+          packUnitsInp.value = btn.dataset.u;
+          unitSizeInp.value = btn.dataset.s;
+          sizeUomSel.value = btn.dataset.uom;
+          updatePreview();
+        });
+      });
+      updatePreview();
+    };
+
+    searchInp.addEventListener('input', () => {
+      const q = searchInp.value.trim().toLowerCase();
+      const filtered = q
+        ? sortedItems.filter(i => `${i.itemName || i.item_name || ''} ${i.itemCode || i.item_code || ''}`.toLowerCase().includes(q))
+        : sortedItems;
+      itemSel.innerHTML = filtered.map(i => {
+        const code = i.itemCode || i.item_code;
+        const uom = String(i.baseUom || i.base_uom || 'KG').toUpperCase();
+        return `<option value="${code}">${i.itemName || i.item_name} (${code}) · ${uom}</option>`;
+      }).join('') || '<option value="">No matching items</option>';
+      refreshPackOptions();
+    });
+
+    itemSel.addEventListener('change', refreshPackOptions);
+    [packModeSel, packUnitsInp, unitSizeInp, sizeUomSel, qtyInp, costModeSel, costInp].forEach(el => {
+      el.addEventListener('input', updatePreview);
+      el.addEventListener('change', updatePreview);
+    });
+    refreshPackOptions();
+
     mount.querySelector('#btn-openstk-save').addEventListener('click', async () => {
       const locCode = mount.querySelector('#openstk-loc-sel').value;
-      const itemCode = mount.querySelector('#openstk-item-sel').value;
-      const qty = parseFloat(mount.querySelector('#openstk-qty').value) || 0;
-      const unitCost = parseFloat(mount.querySelector('#openstk-cost').value) || 0;
+      const itemCode = itemSel.value;
+      const enteredQty = parseFloat(qtyInp.value) || 0;
+      const enteredCost = parseFloat(costInp.value) || 0;
       const notes = mount.querySelector('#openstk-notes').value.trim();
 
-      if (qty <= 0) {
-        alert('❌ Please enter a valid opening stock quantity.');
+      if (!itemCode || enteredQty <= 0) {
+        alert('❌ Please select an item and enter a valid opening stock quantity.');
         return;
       }
 
-      const itemObj = items.find(i => (i.itemCode || i.item_code) === itemCode) || {};
+      const itemObj = getSelectedItem();
+      const packParams = getPackParams(itemObj);
+      let conv;
+      try {
+        conv = resolveOpeningStockConversion({
+          enteredQty,
+          enteredCost,
+          costMode: costModeSel.value,
+          ...packParams
+        });
+      } catch (err) {
+        alert('❌ ' + err.message);
+        return;
+      }
+      const qty = conv.canonicalQty;
+      const unitCost = conv.canonicalUnitCost;
+      const baseUom = conv.baseUom;
       const gw = this._getDataGateway();
 
       if (gw) {
@@ -5864,12 +6113,19 @@ export class InventoryWorkspaceView {
         const existingBalance = balances.find(b => (b.itemCode === itemCode || b.item_code === itemCode) && (b.locationCode === locCode || b.location_code === locCode));
 
         if (existingBalance) {
-          const newQty = (parseFloat(existingBalance.quantity) || 0) + qty;
-          const newValuation = newQty * unitCost;
+          const prevQty = parseFloat(existingBalance.quantity) || 0;
+          const prevVal = parseFloat(existingBalance.valuation) || (prevQty * (parseFloat(existingBalance.unitCost || existingBalance.unit_cost) || 0));
+          const newQty = Number((prevQty + qty).toFixed(4));
+          const newValuation = Number((prevVal + conv.totalCost).toFixed(2));
+          const weightedCost = newQty > 0 ? Number((newValuation / newQty).toFixed(4)) : unitCost;
           await gw.update('stock_balances', existingBalance.id, {
             ...existingBalance,
+            uom: baseUom,
+            baseUom,
+            base_uom: baseUom,
             quantity: newQty,
-            unitCost,
+            unitCost: weightedCost,
+            unit_cost: weightedCost,
             valuation: newValuation,
             lastUpdatedAt: new Date().toISOString()
           });
@@ -5882,40 +6138,44 @@ export class InventoryWorkspaceView {
             item_code: itemCode,
             locationCode: locCode,
             location_code: locCode,
+            uom: baseUom,
+            baseUom,
+            base_uom: baseUom,
             quantity: qty,
             unitCost,
             unit_cost: unitCost,
-            valuation: qty * unitCost,
+            valuation: conv.totalCost,
             lastUpdatedAt: new Date().toISOString()
           });
         }
 
-        // Post OPENING_BALANCE movement ledger
-        await gw.create('inventory_movements', {
-          id: `mov-${Date.now()}`,
-          movementId: `MOV-${Date.now().toString().substring(7)}`,
+        await gw.create('stock_transactions', {
+          id: `txn-open-${Date.now()}`,
           tenantId,
           tenant_id: tenantId,
-          inventoryItemId: itemCode,
           itemCode,
           item_code: itemCode,
           locationCode: locCode,
           location_code: locCode,
-          movementType: 'OPENING_BALANCE',
-          movement_type: 'OPENING_BALANCE',
-          quantity: qty,
+          transactionType: 'OPENING_BALANCE',
+          transaction_type: 'OPENING_BALANCE',
+          baseQuantity: qty,
+          base_quantity: qty,
+          baseUom,
+          base_uom: baseUom,
           unitCost,
           unit_cost: unitCost,
-          totalCost: qty * unitCost,
-          sourceType: 'OPENING',
-          sourceId: 'OPENING-STOCK-AUDIT',
+          totalCost: conv.totalCost,
+          total_cost: conv.totalCost,
+          referenceType: 'OPENING_STOCK',
+          referenceId: 'OPENING-STOCK-AUDIT',
           performedBy: (session && session.userName) || 'Inventory Manager',
-          notes: notes || 'Initial Opening Stock Baseline',
+          notes: `${notes || 'Initial Opening Stock'} [${enteredQty} × ${packParams.label} = ${qty} ${baseUom}]`,
           createdAt: new Date().toISOString()
         });
       }
 
-      alert(`🎉 Opening Stock posted for "${itemObj.itemName || itemCode}" (${qty} @ ₹${unitCost}) at ${locCode}!`);
+      alert(`🎉 Opening Stock posted for "${itemObj.itemName || itemCode}": ${enteredQty} × ${packParams.label} (${qty} ${baseUom}) @ ₹${unitCost}/${baseUom} at ${locCode}!`);
       this.activeSubView = 'inv-live-stock';
       const targetMount = this.rootMount || document.querySelector('#workspace-root-mount') || mount;
       this.render(targetMount, session);
@@ -7774,12 +8034,24 @@ export class InventoryWorkspaceView {
 
   // --- SUPPLIER CATALOGUE WORKFLOWS & MODALS ---
 
-  renderAddSupplierCatalogueModal(tenantId = 'tenant-demo', session = null, parentMount = null) {
+  renderAddSupplierCatalogueModal(tenantId = 'tenant-demo', session = null, parentMount = null, existingEntry = null) {
     const existingModal = document.querySelector('#add-sup-cat-modal-overlay');
     if (existingModal) existingModal.remove();
 
     const suppliers = supplierImportController._getCollection('suppliers', tenantId);
     const items = this._getCollection('inventory', tenantId);
+    const isEdit = !!existingEntry;
+    const exSup = existingEntry ? (existingEntry.supplierCode || existingEntry.supplier_code || '') : '';
+    const exItem = existingEntry ? (existingEntry.itemCode || existingEntry.item_code || '') : '';
+    const exSku = existingEntry ? (existingEntry.supplierSku || existingEntry.supplier_sku || '') : '';
+    const exDesc = existingEntry ? (existingEntry.supplierItemName || existingEntry.supplier_item_name || '') : '';
+    const exUom = existingEntry ? (existingEntry.purchaseUom || existingEntry.purchase_uom || existingEntry.uom || '') : '';
+    const exPackQty = existingEntry ? (existingEntry.packQuantity ?? existingEntry.pack_quantity ?? 1) : '';
+    const exPackUom = existingEntry ? (existingEntry.packUom || existingEntry.pack_uom || exUom || '') : '';
+    const exPrice = existingEntry ? (existingEntry.unitPrice ?? existingEntry.unit_price ?? existingEntry.catalogueUnitPrice ?? '') : '';
+    const exGst = existingEntry && (existingEntry.gstRate != null || existingEntry.gst_rate != null) ? (existingEntry.gstRate ?? existingEntry.gst_rate) : '';
+    const exMoq = existingEntry ? (existingEntry.moq ?? 1) : '1';
+    const exPref = existingEntry ? !!(existingEntry.preferred || existingEntry.isPreferred) : true;
 
     const overlay = document.createElement('div');
     overlay.id = 'add-sup-cat-modal-overlay';
@@ -7794,7 +8066,7 @@ export class InventoryWorkspaceView {
       <div style="background:var(--bg-surface-1); border:1px solid var(--border-subtle); border-radius:12px; width:560px; max-width:92vw; overflow:hidden; box-shadow:0 20px 40px rgba(0,0,0,0.4);">
         <div style="padding:20px 24px; background:var(--bg-surface-2); border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
           <div>
-            <h3 style="margin:0; color:var(--accent-primary); font-size:1.2rem;">📦 Add Supplier Catalogue Item</h3>
+            <h3 style="margin:0; color:var(--accent-primary); font-size:1.2rem;">${isEdit ? '✏️ Edit Supplier Catalogue Item' : '📦 Add Supplier Catalogue Item'}</h3>
             <p style="color:var(--text-muted); font-size:0.8rem; margin:2px 0 0 0;">Map Supplier to Anchor Inventory Master Item with Commercial Terms</p>
           </div>
           <button type="button" id="btn-close-add-sup-cat" style="background:none; border:none; color:var(--text-muted); font-size:1.4rem; cursor:pointer;">×</button>
@@ -7803,63 +8075,69 @@ export class InventoryWorkspaceView {
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">Supplier *</label>
-              <select id="sel-new-cat-sup" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);">
-                ${suppliers.map(s => `<option value="${s.supplierCode || s.supplier_code}">${s.supplierName || s.supplier_name} (${s.supplierCode || s.supplier_code})</option>`).join('')}
+              <select id="sel-new-cat-sup" ${isEdit ? 'disabled' : ''} style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);">
+                ${suppliers.map(s => {
+                  const sc = s.supplierCode || s.supplier_code;
+                  return `<option value="${sc}" ${sc === exSup ? 'selected' : ''}>${s.supplierName || s.supplier_name} (${sc})</option>`;
+                }).join('')}
               </select>
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">Anchor Inventory Item *</label>
-              <select id="sel-new-cat-item" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);">
-                ${items.map(i => `<option value="${i.itemCode || i.item_code}">${i.itemName || i.item_name} (${i.itemCode || i.item_code})</option>`).join('')}
+              <select id="sel-new-cat-item" ${isEdit ? 'disabled' : ''} style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);">
+                ${items.map(i => {
+                  const ic = i.itemCode || i.item_code;
+                  return `<option value="${ic}" ${ic === exItem ? 'selected' : ''}>${i.itemName || i.item_name} (${ic})</option>`;
+                }).join('')}
               </select>
             </div>
           </div>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">Supplier SKU</label>
-              <input type="text" id="inp-new-cat-sku" placeholder="e.g. ON-50" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main); font-family:monospace;" />
+              <input type="text" id="inp-new-cat-sku" value="${exSku}" placeholder="e.g. ON-50" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main); font-family:monospace;" />
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">Supplier Item Description</label>
-              <input type="text" id="inp-new-cat-desc" placeholder="e.g. Fresh Farm Onion" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+              <input type="text" id="inp-new-cat-desc" value="${exDesc}" placeholder="e.g. Fresh Farm Onion" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
             </div>
           </div>
           <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">Purchase UOM *</label>
-              <input type="text" id="inp-new-cat-uom" placeholder="e.g. BAG, BOX" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+              <input type="text" id="inp-new-cat-uom" value="${exUom}" placeholder="e.g. BAG, BOX, LTR, CAN" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">Pack Qty *</label>
-              <input type="number" id="inp-new-cat-pack-qty" placeholder="e.g. 50" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+              <input type="number" id="inp-new-cat-pack-qty" value="${exPackQty}" placeholder="e.g. 50" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">Pack UOM *</label>
-              <input type="text" id="inp-new-cat-pack-uom" placeholder="e.g. KG, ML" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+              <input type="text" id="inp-new-cat-pack-uom" value="${exPackUom}" placeholder="e.g. KG, ML, LTR, CAN" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
             </div>
           </div>
           <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">Unit Price (₹) *</label>
-              <input type="number" id="inp-new-cat-price" placeholder="e.g. 2000" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+              <input type="number" id="inp-new-cat-price" value="${exPrice}" placeholder="e.g. 2000" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">GST Rate (%)</label>
-              <input type="number" id="inp-new-cat-gst" placeholder="e.g. 5 (or blank)" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+              <input type="number" id="inp-new-cat-gst" value="${exGst}" placeholder="e.g. 5 (or blank)" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">MOQ (Units)</label>
-              <input type="number" id="inp-new-cat-moq" placeholder="1" value="1" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+              <input type="number" id="inp-new-cat-moq" value="${exMoq}" placeholder="1" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
             </div>
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
-            <input type="checkbox" id="chk-new-cat-preferred" checked style="width:16px; height:16px; cursor:pointer;" />
+            <input type="checkbox" id="chk-new-cat-preferred" ${exPref ? 'checked' : ''} style="width:16px; height:16px; cursor:pointer;" />
             <label for="chk-new-cat-preferred" style="font-weight:600; cursor:pointer;">Set as Preferred Supplier for this Inventory Item (Max 1 per Item)</label>
           </div>
         </div>
         <div style="padding:16px 24px; background:var(--bg-surface-2); border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px;">
           <button type="button" id="btn-cancel-add-sup-cat" class="btn-secondary" style="padding:8px 16px; cursor:pointer;">Cancel</button>
-          <button type="button" id="btn-save-new-sup-cat" class="btn-primary" style="padding:8px 20px; font-weight:700; background:var(--accent-primary); color:#fff; border:none; border-radius:6px; cursor:pointer;">Create Catalogue Mapping</button>
+          <button type="button" id="btn-save-new-sup-cat" class="btn-primary" style="padding:8px 20px; font-weight:700; background:var(--accent-primary); color:#fff; border:none; border-radius:6px; cursor:pointer;">${isEdit ? 'Save Catalogue Changes' : 'Create Catalogue Mapping'}</button>
         </div>
       </div>
     `;
@@ -8029,6 +8307,7 @@ export class InventoryWorkspaceView {
         </div>
 
         <div style="padding:16px 24px; background:var(--bg-surface-2); border-top:1px solid var(--border-subtle); display:flex; gap:10px;">
+          <button type="button" id="btn-edit-sup-cat-drawer" class="btn-primary" style="flex:1; padding:8px; font-weight:700; background:var(--accent-primary); color:#fff; border:none; border-radius:6px; cursor:pointer;">✏️ Edit Catalogue Entry</button>
           <button type="button" id="btn-close-sup-cat-drawer-bottom" class="btn-secondary" style="flex:1; padding:8px; cursor:pointer;">Close</button>
         </div>
       </div>
@@ -8039,6 +8318,10 @@ export class InventoryWorkspaceView {
     const closeFn = () => overlay.remove();
     overlay.querySelector('#btn-close-sup-cat-drawer').addEventListener('click', closeFn);
     overlay.querySelector('#btn-close-sup-cat-drawer-bottom').addEventListener('click', closeFn);
+    overlay.querySelector('#btn-edit-sup-cat-drawer').addEventListener('click', () => {
+      overlay.remove();
+      this.renderAddSupplierCatalogueModal(tenantId, session, parentMount, itemCat);
+    });
   }
 
   handleSupplierCatalogueExport(tenantId = 'tenant-demo') {

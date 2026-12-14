@@ -42,6 +42,10 @@ export async function listCollection(db, tenantId, name) {
     inventory_uoms: "anchor_local_inventory_uoms",
     storage_locations: "anchor_local_storage_locations",
     suppliers: "anchor_local_suppliers",
+    inventory: "anchor_local_inventory",
+    recipes: "anchor_local_recipes",
+    recipe_ingredients: "anchor_local_recipe_ingredients",
+    stock_balances: "anchor_local_stock_balances",
     purchase_orders: "anchor_local_purchase_orders",
     goods_receipt_notes: "anchor_local_goods_receipt_notes",
     stock_transactions: "anchor_local_stock_transactions",
@@ -53,8 +57,8 @@ export async function listCollection(db, tenantId, name) {
   if (!tbl) return [];
   const orderCol = name === "shift_registers"
     ? "opened_at DESC"
-    : (["inventory_categories", "inventory_uoms", "storage_locations", "suppliers", "devices", "system_config", "tax_configurations"].includes(name)
-      ? "id"
+    : (["inventory_categories", "inventory_uoms", "storage_locations", "suppliers", "inventory", "recipes", "recipe_ingredients", "stock_balances", "devices", "system_config", "tax_configurations"].includes(name)
+      ? (name === "inventory" ? "item_code" : "id")
       : "created_at DESC");
   const r = await db.query(`SELECT * FROM ${tbl} WHERE tenant_id=$1 ORDER BY ${orderCol} LIMIT 500`, [tenantId]);
   return r.rows;
@@ -183,6 +187,10 @@ export async function upsertCollectionRecord(db, tenantId, actorId, name, idArg,
     }
     case "inventory": {
       const code = String(body.itemCode || body.item_code || id);
+      const innerData = (body.data && typeof body.data === "object") ? { ...body.data } : {};
+      delete innerData.data;
+      const flatData = { ...innerData, ...body, itemCode: code };
+      delete flatData.data;
       await db.query(
         `INSERT INTO anchor_local_inventory (uuid,tenant_id,item_code,item_name,item_type,category_code,base_uom,opening_stock,reorder_level,unit_valuation,default_location_code,default_supplier_code,status,data,updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,NOW())
@@ -191,9 +199,9 @@ export async function upsertCollectionRecord(db, tenantId, actorId, name, idArg,
           body.categoryCode || body.category_code || null, body.baseUom || body.base_uom || "KG",
           Number(body.openingStock || body.opening_stock || 0), Number(body.reorderLevel || body.reorder_level || 0),
           Number(body.unitValuation || body.unit_valuation || 0), body.defaultLocationCode || null, body.defaultSupplierCode || null,
-          String(body.status || "ACTIVE"), JSON.stringify({ ...body, itemCode: code })]
+          String(body.status || "ACTIVE"), JSON.stringify(flatData)]
       );
-      return { ...body, id, itemCode: code };
+      return { ...flatData, id: body.id || id, uuid: body.uuid || id, itemCode: code };
     }
     case "stock_balances": {
       const loc = String(body.locationCode || body.location_code || "LOC-MWH");

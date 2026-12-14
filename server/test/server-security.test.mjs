@@ -81,3 +81,17 @@ test("printer admin UI /printers is served with CSP headers", async (t) => {
   const html = await res.text();
   assert.match(html, /ANCHOR LAN PRINTERS/);
 });
+
+test("cloud sync UI /sync is served with CSP headers", async (t) => {
+  const database = { ping: async () => true };
+  const server = createHttpServer({ database });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const address = server.address();
+
+  const res = await fetch(`http://127.0.0.1:${address.port}/sync`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type") || "", /text\/html/);
+  const html = await res.text();
+  assert.match(html, /ANCHOR CLOUD SYNC/);
+});

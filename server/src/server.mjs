@@ -56,7 +56,11 @@ export function createHttpServer({ database, realtime = createRealtimeHub(), sta
       "/printers": ["../printers/index.html", "text/html; charset=utf-8"],
       "/printers/": ["../printers/index.html", "text/html; charset=utf-8"],
       "/printers/app.js": ["../printers/app.js", "text/javascript; charset=utf-8"],
-      "/printers/styles.css": ["../printers/styles.css", "text/css; charset=utf-8"]
+      "/printers/styles.css": ["../printers/styles.css", "text/css; charset=utf-8"],
+      "/sync": ["../sync/index.html", "text/html; charset=utf-8"],
+      "/sync/": ["../sync/index.html", "text/html; charset=utf-8"],
+      "/sync/app.js": ["../sync/app.js", "text/javascript; charset=utf-8"],
+      "/sync/styles.css": ["../sync/styles.css", "text/css; charset=utf-8"]
     };
     if (request.method === "GET" && staticFiles[url.pathname]) {
       try {

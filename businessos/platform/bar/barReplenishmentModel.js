@@ -23,7 +23,7 @@ import { offlineStore } from '../offline_store/offlineStore.js';
 import { platformEventBus } from '../events/platformEvents.js';
 import { StockTransferRepository } from '../repositories/stockTransferRepository.js';
 import { BAR_SKU_MAP, getBarPackSizeMl } from './barConsumptionMapping.js';
-import { CANONICAL_LOCATIONS } from '../inventory/storageLocationConfig.js';
+import { CANONICAL_LOCATIONS, normalizeLocationCode } from '../inventory/storageLocationConfig.js';
 
 export const BAR_STORE_LOCATION = CANONICAL_LOCATIONS.BAR;
 export const MAIN_WAREHOUSE_LOCATION = CANONICAL_LOCATIONS.MAIN;
@@ -328,14 +328,15 @@ export class BarReplenishmentModel {
     const baseUom = masterItem ? (masterItem.baseUom || masterItem.base_uom || 'LTR') : 'LTR';
     const reorderSnapshot = masterItem ? parseFloat(masterItem.reorder_level !== undefined ? masterItem.reorder_level : (masterItem.data?.reorderLevel || 0)) : 0;
 
-    // 2. Resolve current on-hand balance at LOC-314 (Snapshot)
+    // 2. Resolve current on-hand balance at Bar Store (LOC-BAR / legacy LOC-314)
     const balances = this._getCollection('stock_balances', targetTenantId);
-    const locBal = balances.find(b => 
-      (b.itemCode || b.item_code || b.id) === codeUpper && 
-      (b.locationCode || b.location_code) === BAR_STORE_LOCATION &&
-      (!targetTenantId || b.tenantId === targetTenantId || b.tenant_id === targetTenantId)
-    );
-    const onHandSnapshot = locBal ? parseFloat(locBal.quantity !== undefined ? locBal.quantity : (locBal.data?.quantity || 0)) : 0.0;
+    const onHandSnapshot = balances
+      .filter(b =>
+        String(b.itemCode || b.item_code || b.id || '').toUpperCase().trim() === codeUpper &&
+        normalizeLocationCode(b.locationCode || b.location_code) === normalizeLocationCode(BAR_STORE_LOCATION) &&
+        (!targetTenantId || b.tenantId === targetTenantId || b.tenant_id === targetTenantId)
+      )
+      .reduce((sum, b) => sum + (parseFloat(b.quantity !== undefined ? b.quantity : (b.data?.quantity || 0)) || 0), 0);
 
     // 3. Generate Request Entity with immutable-at-creation operational snapshots
     const existingReqs = this._getCollection('inventory_requests', targetTenantId);

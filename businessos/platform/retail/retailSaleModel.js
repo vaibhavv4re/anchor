@@ -84,13 +84,15 @@ class RetailSaleModel {
    */
   _persistBalance(bal, itemCode, newQty, unitCost, tenantId, source) {
     const valuation = Math.round(newQty * (unitCost || 0) * 100) / 100;
+    const uom = (bal && (bal.uom || bal.baseUom || bal.base_uom || bal.data?.uom || bal.data?.baseUom)) || null;
     const patch = {
       id: (bal && bal.id) || `sb-${itemCode}-${RETAIL_LOCATION}`,
       tenantId, tenant_id: tenantId,
       itemCode, item_code: itemCode,
       locationCode: RETAIL_LOCATION, location_code: RETAIL_LOCATION,
+      ...(uom ? { uom, baseUom: uom, base_uom: uom } : {}),
       quantity: newQty, currentStock: newQty, unitCost: unitCost || 0, valuation,
-      data: { itemCode, locationCode: RETAIL_LOCATION, quantity: newQty, valuation, unitCost: unitCost || 0 },
+      data: { itemCode, locationCode: RETAIL_LOCATION, ...(uom ? { uom, baseUom: uom } : {}), quantity: newQty, valuation, unitCost: unitCost || 0 },
       updatedAt: new Date().toISOString()
     };
     const dg = this._getDataGateway();
@@ -174,6 +176,33 @@ class RetailSaleModel {
 
   // ---- Cart normalization + tax -------------------------------------------
 
+  _parsePackMl(product, raw = {}) {
+    const direct = Number(raw.packMl ?? product?.packMl ?? product?.data?.packMl ?? 0);
+    if (direct > 0) return direct;
+    const sizeStr = String(raw.bottleSize || product?.bottleSize || product?.bottle_size || product?.name || '');
+    const ml = sizeStr.match(/(\d+(?:\.\d+)?)\s*ml/i);
+    if (ml) return Math.round(Number(ml[1]));
+    const ltr = sizeStr.match(/(\d+(?:\.\d+)?)\s*(?:l|ltr)\b/i);
+    if (ltr) return Math.round(Number(ltr[1]) * 1000);
+    return 0;
+  }
+
+  _resolveBaseUom(itemCode, product, raw = {}, tenantId) {
+    const explicit = raw.baseUom || product?.baseUom || product?.base_uom || product?.data?.baseUom;
+    if (explicit) return String(explicit).toUpperCase();
+    const inv = (offlineStore.getCollection('inventory') || []).find(i =>
+      (i.itemCode || i.item_code) === itemCode && (!tenantId || !i.tenantId || i.tenantId === tenantId || i.tenant_id === tenantId)
+    );
+    return String(inv?.baseUom || inv?.base_uom || CONSUME_UOM).toUpperCase();
+  }
+
+  _computeDeductionQty(quantity, baseUom, packMl) {
+    if (baseUom === 'LTR' && packMl > 0) {
+      return Math.round(quantity * (packMl / 1000) * 1000) / 1000;
+    }
+    return Math.round(quantity * 1000) / 1000;
+  }
+
   _normalizeLines(rawLines = [], tenantId) {
     const out = [];
     for (const raw of rawLines) {
@@ -189,11 +218,17 @@ class RetailSaleModel {
       const unitPrice = parseFloat(raw.price != null ? raw.price : (raw.unitPrice)) ||
         (product ? parseFloat(product.sellingPrice) || 0 : 0);
       const itemCode = raw.itemCode || (product && product.itemCode) || raw.productCode || '';
+      const packMl = this._parsePackMl(product, raw);
+      const baseUom = this._resolveBaseUom(itemCode, product, raw, tenantId);
+      const deductionQty = this._computeDeductionQty(quantity, baseUom, packMl);
       out.push({
         productCode: raw.productCode || (product && product.productCode) || '',
         itemCode,
         name: raw.name || (product && product.name) || itemCode || 'Retail Item',
         quantity,
+        packMl,
+        baseUom,
+        deductionQty,
         price: unitPrice,
         lineTotal: Math.round(unitPrice * quantity * 100) / 100,
         taxCategory: raw.taxCategory || (product && product.taxCategory) || 'ALCOHOL_WINE',
@@ -231,7 +266,10 @@ class RetailSaleModel {
   /** Pre-checkout guard: throw INSUFFICIENT_STOCK before any write if short at LOC-RETAIL. */
   _assertStockAvailable(lines, tenantId) {
     const need = new Map();
-    lines.forEach(l => need.set(l.itemCode, (need.get(l.itemCode) || 0) + l.quantity));
+    lines.forEach(l => {
+      const deduct = l.deductionQty != null ? l.deductionQty : l.quantity;
+      need.set(l.itemCode, Math.round(((need.get(l.itemCode) || 0) + deduct) * 1000) / 1000);
+    });
     const balByItem = new Map();
     this._getBalance(lines, tenantId).forEach(b => {
       balByItem.set(b.itemCode, (balByItem.get(b.itemCode) || 0) + b.quantity);
@@ -250,13 +288,14 @@ class RetailSaleModel {
     const balances = offlineStore.getCollection('stock_balances') || [];
     const movement = [];
     for (const line of lines) {
+      const deduct = line.deductionQty != null ? line.deductionQty : line.quantity;
       const idx = balances.findIndex(b =>
         (b.itemCode || b.item_code) === line.itemCode &&
         (b.locationCode || b.location_code) === RETAIL_LOCATION);
       const bal = idx >= 0 ? balances[idx] : null;
       const curQty = bal ? (parseFloat(bal.quantity != null ? bal.quantity : (bal.data && bal.data.quantity)) || 0) : 0;
       const unitCost = bal ? (parseFloat(bal.unitCost || bal.unit_cost || (bal.data && bal.data.unitCost)) || 0) : 0;
-      const newQty = Math.round((curQty - line.quantity) * 1000) / 1000;
+      const newQty = Math.round((curQty - deduct) * 1000) / 1000;
 
       const txn = {
         id: `txn-retail-${line.itemCode}-${Math.random().toString(36).substring(2, 8)}`,
@@ -275,10 +314,10 @@ class RetailSaleModel {
         itemName: line.name,
         locationCode: RETAIL_LOCATION,
         location_code: RETAIL_LOCATION,
-        quantity: -Math.abs(line.quantity),
-        uom: (bal && (bal.uom || bal.base_uom)) || CONSUME_UOM,
+        quantity: -Math.abs(deduct),
+        uom: (bal && (bal.uom || bal.base_uom)) || line.baseUom || CONSUME_UOM,
         unitCost,
-        totalCost: Math.round(line.quantity * unitCost * 100) / 100,
+        totalCost: Math.round(deduct * unitCost * 100) / 100,
         performedBy,
         correlationId,
         correlation_id: correlationId,
@@ -301,7 +340,7 @@ class RetailSaleModel {
         this._persistBalance(bal, line.itemCode, newQty, unitCost, tenantId, 'RETAIL_SALE_CONSUMPTION');
       }
 
-      movement.push({ itemCode: line.itemCode, quantity: line.quantity, prevQty: curQty, newQty, unitCost, balanceId: bal && bal.id });
+      movement.push({ itemCode: line.itemCode, quantity: deduct, prevQty: curQty, newQty, unitCost, balanceId: bal && bal.id });
     }
     return movement;
   }
@@ -609,11 +648,18 @@ class RetailSaleModel {
     const sold = (sale.lines || []).map(l => ({
       itemCode: l.itemCode, productCode: l.productCode, name: l.name,
       price: parseFloat(l.price) || 0,
+      packMl: l.packMl || 0,
+      baseUom: l.baseUom || CONSUME_UOM,
       quantity: parseFloat(l.quantity) || 0,
       alreadyRefunded: parseFloat(l.refundedQuantity) || 0
     }));
     const remaining = (l) => Math.round(Math.max(0, l.quantity - l.alreadyRefunded) * 1000) / 1000;
-    const mk = (l, qty) => ({ ...l, quantity: qty, lineTotal: Math.round(l.price * qty * 100) / 100 });
+    const mk = (l, qty) => ({
+      ...l,
+      quantity: qty,
+      deductionQty: this._computeDeductionQty(qty, l.baseUom, l.packMl),
+      lineTotal: Math.round(l.price * qty * 100) / 100
+    });
 
     if (!requested || !requested.length) {
       return sold.filter(l => remaining(l) > 0).map(l => mk(l, remaining(l)));
@@ -635,13 +681,14 @@ class RetailSaleModel {
   _reverseStock({ lines, tenantId, saleNumber, correlationId, occurredAt, performedBy }) {
     const balances = offlineStore.getCollection('stock_balances') || [];
     for (const line of lines) {
+      const restockQty = line.deductionQty != null ? line.deductionQty : line.quantity;
       const idx = balances.findIndex(b =>
         (b.itemCode || b.item_code) === line.itemCode &&
         (b.locationCode || b.location_code) === RETAIL_LOCATION);
       const bal = idx >= 0 ? balances[idx] : null;
       const curQty = bal ? (parseFloat(bal.quantity != null ? bal.quantity : (bal.data && bal.data.quantity)) || 0) : 0;
       const unitCost = bal ? (parseFloat(bal.unitCost || bal.unit_cost || (bal.data && bal.data.unitCost)) || 0) : 0;
-      const newQty = Math.round((curQty + line.quantity) * 1000) / 1000;
+      const newQty = Math.round((curQty + restockQty) * 1000) / 1000;
 
       const txn = {
         id: `txn-retail-rev-${line.itemCode}-${Math.random().toString(36).substring(2, 8)}`,
@@ -653,9 +700,9 @@ class RetailSaleModel {
         referenceId: saleNumber, reference_id: saleNumber,
         itemCode: line.itemCode, item_code: line.itemCode, itemName: line.name,
         locationCode: RETAIL_LOCATION, location_code: RETAIL_LOCATION,
-        quantity: Math.abs(line.quantity),
-        uom: (bal && (bal.uom || bal.base_uom)) || CONSUME_UOM,
-        unitCost, totalCost: Math.round(line.quantity * unitCost * 100) / 100,
+        quantity: Math.abs(restockQty),
+        uom: (bal && (bal.uom || bal.base_uom)) || line.baseUom || CONSUME_UOM,
+        unitCost, totalCost: Math.round(restockQty * unitCost * 100) / 100,
         performedBy, correlationId, correlation_id: correlationId,
         occurredAt, createdAt: new Date().toISOString()
       };

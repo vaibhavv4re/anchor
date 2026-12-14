@@ -865,12 +865,12 @@ export class BarDisplaySystemView {
 
             const itemCode = String(it.itemCode || it.itemId || '').toUpperCase();
             const catUpper = String(it.category || '').toUpperCase();
-            
-            const isRecipeModeItem = BAR_COCKTAIL_CODES.has(itemCode) || 
-              catUpper.includes('COCKTAIL') || 
+            const isExplicitCocktail = catUpper.includes('COCKTAIL') ||
               catUpper.includes('MOCKTAIL') ||
-              String(it.name || it.itemName || '').toLowerCase().includes('cocktail') || 
+              String(it.name || it.itemName || '').toLowerCase().includes('cocktail') ||
               String(it.name || it.itemName || '').toLowerCase().includes('mocktail');
+            const isSpiritOrBeerCat = /(WHISKY|WHISKEY|SCOTCH|BOURBON|VODKA|GIN|RUM|TEQUILA|BRANDY|COGNAC|BEER|WINE|LIQUEUR|SHOT|BREEZER)/i.test(catUpper);
+            const isRecipeModeItem = isExplicitCocktail || (!isSpiritOrBeerCat && BAR_COCKTAIL_CODES.has(itemCode));
             const isMissingRecipe = isRecipeModeItem && !this._hasActiveRecipeForLine(it);
 
             const isLineReady = itemStatus === 'READY';
@@ -1194,9 +1194,12 @@ export class BarDisplaySystemView {
 
   renderDrinkSpecModal(item) {
     const itemCode = String(item.itemCode || '').toUpperCase();
-    const isMissing = BAR_COCKTAIL_CODES.has(itemCode) || 
-      String(item.category || '').toUpperCase().includes('COCKTAIL') ||
-      String(item.name || '').toLowerCase().includes('cocktail');
+    const catUpper = String(item.category || '').toUpperCase();
+    const isSpiritOrBeerCat = /(WHISKY|WHISKEY|SCOTCH|BOURBON|VODKA|GIN|RUM|TEQUILA|BRANDY|COGNAC|BEER|WINE|LIQUEUR|SHOT|BREEZER)/i.test(catUpper);
+    const isMissing = catUpper.includes('COCKTAIL') ||
+      catUpper.includes('MOCKTAIL') ||
+      String(item.name || '').toLowerCase().includes('cocktail') ||
+      (!isSpiritOrBeerCat && BAR_COCKTAIL_CODES.has(itemCode));
 
     // Query active approved recipe from recipeModel
     const recipe = recipeModel.getActiveRecipeForMenuItem(item.itemId || item.itemCode);
