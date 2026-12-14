@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCashierOrderChecklistHtml } from '../restaurantos/frontend/capabilities/billing/ui/CashierOrderChecklistPrint.js';
+import { buildCashierOrderChecklistHtml, collectActiveChecklistItems } from '../restaurantos/frontend/capabilities/billing/ui/CashierOrderChecklistPrint.js';
 
 test('checklist is non-financial and includes all order statuses and quantities', () => {
   const html = buildCashierOrderChecklistHtml({
@@ -37,4 +37,19 @@ test('checklist escapes item text and handles an empty order', () => {
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /&lt;script&gt;/);
   assert.match(html, /No active ordered items found/);
+});
+
+test('active item collection keeps all service states and excludes only cancelled or voided lines', () => {
+  const items = collectActiveChecklistItems([
+    { status: 'CONFIRMED', items: [
+      { name: 'Queued Dish', quantity: 1, itemStatus: 'QUEUED' },
+      { name: 'Cooking Dish', quantity: 2, itemStatus: 'PREPARING' },
+      { name: 'Ready Dish', quantity: 1, itemStatus: 'READY' },
+      { name: 'Served Dish', quantity: 3, itemStatus: 'SERVED' },
+      { name: 'Cancelled Dish', quantity: 1, itemStatus: 'CANCELLED' },
+      { name: 'Voided Dish', quantity: 1, itemStatus: 'VOIDED' }
+    ]},
+    { status: 'CANCELLED', items: [{ name: 'Cancelled Order Item', quantity: 1 }] }
+  ]);
+  assert.deepEqual(items.map(item => item.name), ['Queued Dish', 'Cooking Dish', 'Ready Dish', 'Served Dish']);
 });
