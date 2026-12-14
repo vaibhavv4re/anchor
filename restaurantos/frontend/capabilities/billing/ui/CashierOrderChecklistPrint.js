@@ -76,18 +76,13 @@ export function buildCashierOrderChecklistHtml({ tableLabel = '—', sessionId =
 }
 
 /**
- * Print every active ordered line for the session. Served/preparing/queued
- * states are all included; only cancelled and voided lines are excluded.
+ * Collect every active ordered line. Preparation/service state is deliberately
+ * not a filter: QUEUED, PREPARING, READY and SERVED items all remain on the list.
  */
-export async function printCashierOrderChecklist(sessionId) {
-  if (!sessionId) throw new Error('A session is required to print the order checklist.');
-  const projection = sessionProjectionService.getSessionProjection(sessionId);
-  if (!projection) throw new Error('Session details could not be found for this checklist.');
-
-  const orders = orderModel.getOrdersForSession(sessionId) || [];
-  let items = [];
-  orders.forEach(order => {
-    if (REMOVED.has(String(order.status || order.orderStatus || '').toUpperCase())) return;
+export function collectActiveChecklistItems(orders = []) {
+  const items = [];
+  (Array.isArray(orders) ? orders : []).forEach(order => {
+    if (!order || REMOVED.has(String(order.status || order.orderStatus || '').toUpperCase())) return;
     (Array.isArray(order.items) ? order.items : []).forEach(item => {
       const status = getItemStatus(item, order);
       if (REMOVED.has(status)) return;
@@ -100,6 +95,20 @@ export async function printCashierOrderChecklist(sessionId) {
       });
     });
   });
+  return items;
+}
+
+/**
+ * Print every active ordered line for the session. Served/preparing/queued
+ * states are all included; only cancelled and voided lines are excluded.
+ */
+export async function printCashierOrderChecklist(sessionId) {
+  if (!sessionId) throw new Error('A session is required to print the order checklist.');
+  const projection = sessionProjectionService.getSessionProjection(sessionId);
+  if (!projection) throw new Error('Session details could not be found for this checklist.');
+
+  const orders = orderModel.getOrdersForSession(sessionId) || [];
+  let items = collectActiveChecklistItems(orders);
 
   // Use the projection's already-filtered live order list when old sessions
   // have no raw order rows (e.g. ticket-only recovery or legacy records).
