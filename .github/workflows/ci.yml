@@ -63,6 +63,9 @@ jobs:
       - name: Provisional customer copy fiscal breakdown tests
         run: npm run test:customer-copy-fiscal
 
+      - name: Cashier order verification checklist tests
+        run: npm run test:cashier-order-checklist
+
       - name: Recalled bill waiter editing regression tests
         run: npm run test:recalled-bill-editing
 

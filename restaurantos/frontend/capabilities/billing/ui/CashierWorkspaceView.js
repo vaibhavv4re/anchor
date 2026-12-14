@@ -23,6 +23,7 @@ import { printHtmlDocument } from '../../../shared/printing/standardPrint.js';
 import { sessionAuditModel } from '../../../../../businessos/platform/session/sessionAuditModel.js';
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
 import { TaxInvoicePrintModal } from './TaxInvoicePrintModal.js';
+import { printCashierOrderChecklist } from './CashierOrderChecklistPrint.js';
 import { accountingProjectionService } from '../../../../../businessos/platform/accounting/accountingProjectionService.js';
 import { CashRegisterPanel } from '../../common/ui/CashRegisterPanel.js';
 import { CashierEmergencyBillModal } from './CashierEmergencyBillModal.js';
@@ -811,6 +812,9 @@ export class CashierWorkspaceView {
               </button>
             </div>
             <div style="display:flex; gap:10px;">
+              <button id="btn-cashier-print-checklist" class="btn-secondary" style="padding:10px 16px; font-weight:700;">
+                ☑️ Print Checklist
+              </button>
               <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 16px; font-weight:700;">
                 🖨️ Print Customer Copy
               </button>
@@ -1707,6 +1711,26 @@ export class CashierWorkspaceView {
 
         alert(`✅ Settlement of ₹${pAmt} recorded for ${invNumber}!\n\nDiscrepancy resolution sent to CA for review.`);
         this.updateContent();
+      });
+    }
+
+    // Print the non-financial order verification checklist independently of the customer copy.
+    const checklistBtn = this.container.querySelector('#btn-cashier-print-checklist');
+    if (checklistBtn) {
+      checklistBtn.addEventListener('click', async () => {
+        if (!this.selectedSessionId) return;
+        checklistBtn.disabled = true;
+        const originalLabel = checklistBtn.textContent;
+        checklistBtn.textContent = 'Preparing checklist…';
+        try {
+          await printCashierOrderChecklist(this.selectedSessionId);
+        } catch (error) {
+          console.warn('[CashierWorkspaceView] checklist print failed:', error);
+          alert(error && error.message ? error.message : 'Unable to print the order checklist.');
+        } finally {
+          checklistBtn.disabled = false;
+          checklistBtn.textContent = originalLabel;
+        }
       });
     }
 

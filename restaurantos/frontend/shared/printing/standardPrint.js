@@ -99,6 +99,25 @@ export async function printHtmlDocument({ title = 'Anchor document', bodyHtml = 
       #${PRINT_ROOT_ID} .invoice-print-doc table { width:100%; table-layout:fixed; }
       #${PRINT_ROOT_ID} .invoice-print-doc th, #${PRINT_ROOT_ID} .invoice-print-doc td { overflow-wrap:anywhere; }
       #${PRINT_ROOT_ID} .invoice-print-doc strong, #${PRINT_ROOT_ID} .invoice-print-doc b { font-weight:400 !important; }
+      #${PRINT_ROOT_ID} .anchor-order-checklist { width:72mm; max-width:100%; margin:0 auto; padding:2mm 1mm; color:#000; background:#fff; font:11px/1.3 Arial,sans-serif; }
+      #${PRINT_ROOT_ID} .checklist-header { text-align:center; border-bottom:1px dashed #000; padding-bottom:7px; margin-bottom:7px; }
+      #${PRINT_ROOT_ID} .checklist-brand { font-size:20px; font-weight:900; letter-spacing:2px; }
+      #${PRINT_ROOT_ID} .checklist-header h1 { font-size:13px; margin:3px 0; }
+      #${PRINT_ROOT_ID} .checklist-warning { font-size:10px; font-weight:800; letter-spacing:.5px; }
+      #${PRINT_ROOT_ID} .checklist-meta { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:5px 0; border-bottom:1px dashed #777; font-size:9px; overflow-wrap:anywhere; }
+      #${PRINT_ROOT_ID} .checklist-section-title { font-size:10px; font-weight:800; margin:8px 0 3px; }
+      #${PRINT_ROOT_ID} .checklist-items { list-style:none; padding:0; margin:0; }
+      #${PRINT_ROOT_ID} .checklist-line { padding:6px 0; border-bottom:1px dashed #999; break-inside:avoid; }
+      #${PRINT_ROOT_ID} .checklist-main { display:flex; align-items:flex-start; gap:5px; }
+      #${PRINT_ROOT_ID} .checklist-qty { min-width:27px; font-weight:800; }
+      #${PRINT_ROOT_ID} .checklist-name { flex:1; overflow-wrap:anywhere; font-weight:700; }
+      #${PRINT_ROOT_ID} .checklist-box { font-size:16px; line-height:1; }
+      #${PRINT_ROOT_ID} .checklist-detail, #${PRINT_ROOT_ID} .checklist-status { margin:3px 20px 0 32px; font-size:9px; overflow-wrap:anywhere; }
+      #${PRINT_ROOT_ID} .checklist-status { text-transform:uppercase; color:#333; }
+      #${PRINT_ROOT_ID} .checklist-empty { padding:10px 0; }
+      #${PRINT_ROOT_ID} .checklist-verification { border-top:1px dashed #000; margin-top:10px; padding-top:7px; font-size:10px; }
+      #${PRINT_ROOT_ID} .checklist-writein { margin-top:10px; }
+      #${PRINT_ROOT_ID} .anchor-order-checklist footer { text-align:center; border-top:1px dashed #000; margin-top:10px; padding-top:6px; font-size:8px; font-weight:700; }
       #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:900"], #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:800"], #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:700"] { font-weight:400 !important; }
       #${PRINT_ROOT_ID} [data-print-doc] { break-inside:avoid; }
     }
