@@ -31,12 +31,14 @@ test('checklist is non-financial and includes all order statuses and quantities'
 });
 
 test('checklist escapes item text and handles an empty order', () => {
-  const html = buildCashierOrderChecklistHtml({
+  const escaped = buildCashierOrderChecklistHtml({
     items: [{ name: '<script>alert(1)</script>', quantity: 1 }]
   });
-  assert.doesNotMatch(html, /<script>/);
-  assert.match(html, /&lt;script&gt;/);
-  assert.match(html, /No active ordered items found/);
+  assert.doesNotMatch(escaped, /<script>/);
+  assert.match(escaped, /&lt;script&gt;/);
+
+  const empty = buildCashierOrderChecklistHtml({ items: [] });
+  assert.match(empty, /No active ordered items found/);
 });
 
 test('active item collection keeps all service states and excludes only cancelled or voided lines', () => {
