@@ -25,6 +25,7 @@
     "test:table-and-split-invoice": "node --experimental-default-type=module --test tests/tableAndSplitInvoiceRegression.test.js",
     "test:invoice-auto-split": "node --experimental-default-type=module scratch/test-invoice-auto-split.js",
     "test:customer-copy-fiscal": "node --experimental-default-type=module --test tests/provisionalCustomerCopyFiscalBreakdown.test.js",
+    "test:cashier-order-checklist": "node --experimental-default-type=module --test tests/cashierOrderChecklistPrint.test.js",
     "test:recalled-bill-editing": "node --experimental-default-type=module --test tests/recalledBillWaiterEditing.test.js",
     "test:cashier-empty-session": "node --experimental-default-type=module --test tests/cashierEmergencyAndEmptySession.test.js",
     "test:cashier-invoice-integrity": "node --experimental-default-type=module --test tests/cashierInvoiceIntegrity.test.js",
