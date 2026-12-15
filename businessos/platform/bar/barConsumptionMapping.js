@@ -197,8 +197,8 @@ export function resolveBarConsumption(menuItem, variant = null, options = {}) {
   }
 
   // 2. DIRECT SKU MAPPING (POUR or UNIT)
-  // Dynamic link on menu item / variant takes precedence over compiled BAR_SKU_MAP
-  const mappedSku = menuItem.linkedInventorySku || menuItem.linked_inventory_sku || variant?.linkedInventorySku || variant?.linked_inventory_sku || menuItem.inventoryItemCode || BAR_SKU_MAP[itemCode];
+  // Variant-level link takes precedence over parent menu-item link (e.g. 500ml Can vs 650ml Bottle, 180ml/375ml vs 750ml)
+  const mappedSku = variant?.linkedInventorySku || variant?.linked_inventory_sku || menuItem.linkedInventorySku || menuItem.linked_inventory_sku || menuItem.inventoryItemCode || BAR_SKU_MAP[itemCode];
   if (!mappedSku) {
     return {
       success: false,

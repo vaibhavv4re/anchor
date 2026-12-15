@@ -38,7 +38,10 @@ export async function consumeInventoryForReadyTicket(client, { tenantId, ticket,
   let exceptions = 0;
   const now = new Date().toISOString();
 
+  const ticketInProgress = ["QUEUED", "PREPARING"].includes(String(ticket?.status || "").toUpperCase());
   for (const line of items) {
+    const lineStatus = String(line.itemStatus || line.status || "").toUpperCase();
+    if (ticketInProgress && lineStatus !== "READY" && lineStatus !== "SERVED") continue;
     const lineKey = line.id || line.lineItemId || line.itemCode || "line";
     const operationId = `cons_${tenantId}_${ticket.order_id}_${lineKey}`;
     const existingOp = await client.query(
@@ -133,7 +136,8 @@ export async function consumeInventoryForReadyTicket(client, { tenantId, ticket,
       await client.query(
         `INSERT INTO anchor_local_stock_transactions
          (id, tenant_id, operation_id, transaction_type, status, reference_type, reference_id, reference_line_id, item_code, item_name, location_code, quantity, uom, unit_cost, total_cost, performed_by, occurred_at)
-         VALUES ($1,$2,$3,'SALE_CONSUMPTION','POSTED','ORDER_LINE',$4,$5,$6,$7,$8,$9,$10,0,0,$11,$12)`,
+         VALUES ($1,$2,$3,'SALE_CONSUMPTION','POSTED','ORDER_LINE',$4,$5,$6,$7,$8,$9,$10,0,0,$11,$12)
+         ON CONFLICT DO NOTHING`,
         [txnId, tenantId, operationId, String(ticket.order_id), String(line.id), d.itemCode, d.itemName, d.locationCode, -Math.abs(d.quantity), d.uom, actorId, now]
       );
       await client.query(

@@ -7,6 +7,7 @@ import { loadConfig } from "./config.mjs";
 import { createDatabase } from "./database.mjs";
 import { createLocalApi } from "./localApi.mjs";
 import { createRealtimeHub } from "./realtime.mjs";
+import { errorLogService } from "./services/errorLogService.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const ALLOWED_STATIC_EXTS = new Map([
@@ -60,7 +61,11 @@ export function createHttpServer({ database, realtime = createRealtimeHub(), sta
       "/sync": ["../sync/index.html", "text/html; charset=utf-8"],
       "/sync/": ["../sync/index.html", "text/html; charset=utf-8"],
       "/sync/app.js": ["../sync/app.js", "text/javascript; charset=utf-8"],
-      "/sync/styles.css": ["../sync/styles.css", "text/css; charset=utf-8"]
+      "/sync/styles.css": ["../sync/styles.css", "text/css; charset=utf-8"],
+      "/logs": ["../logs/index.html", "text/html; charset=utf-8"],
+      "/logs/": ["../logs/index.html", "text/html; charset=utf-8"],
+      "/logs/app.js": ["../logs/app.js", "text/javascript; charset=utf-8"],
+      "/logs/styles.css": ["../sync/styles.css", "text/css; charset=utf-8"]
     };
     if (request.method === "GET" && staticFiles[url.pathname]) {
       try {
@@ -114,7 +119,20 @@ export function createHttpServer({ database, realtime = createRealtimeHub(), sta
       try { return await api.route(request,response,url); }
       catch(error) {
         const status=Number.isInteger(error.status)?error.status:500;
-        if(status>=500) console.error("[anchor-lan] request failed:",error);
+        if(status>=500) {
+          console.error("[anchor-lan] request failed:",error);
+          errorLogService.record({
+            level:"ERROR", source:"SERVER", code:error.code||"INTERNAL_ERROR",
+            message:error.message||"Internal server error",
+            method:request.method, path:url.pathname, status, error
+          });
+        } else if(status===400||status===404||status===409) {
+          errorLogService.record({
+            level:"WARN", source:"SERVER", code:error.message||`HTTP_${status}`,
+            message:`${request.method} ${url.pathname} -> ${status} ${error.message||""}`.trim(),
+            method:request.method, path:url.pathname, status, error
+          });
+        }
         return sendJson(response,status,{error:status>=500?"INTERNAL_ERROR":error.message});
       }
     }
@@ -145,6 +163,13 @@ async function main(){
     server.close(async()=>{await database.close();process.exit(0);});
     setTimeout(()=>process.exit(1),10000).unref();
   };
+  process.on("unhandledRejection",(reason)=>{
+    const err = reason instanceof Error ? reason : new Error(String(reason));
+    errorLogService.record({ level:"ERROR", source:"PROCESS", code:"UNHANDLED_REJECTION", message:err.message, error:err });
+  });
+  process.on("uncaughtExceptionMonitor",(err)=>{
+    errorLogService.record({ level:"ERROR", source:"PROCESS", code:"UNCAUGHT_EXCEPTION", message:err?.message||String(err), error:err });
+  });
   process.on("SIGINT",()=>shutdown("SIGINT"));
   process.on("SIGTERM",()=>shutdown("SIGTERM"));
 }

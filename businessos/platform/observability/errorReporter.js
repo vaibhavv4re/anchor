@@ -24,6 +24,43 @@
  */
 import { telemetryCollector } from './telemetryCollector.js';
 
+function _sendToLanLog(err, context, level = 'WARN') {
+  try {
+    if (typeof window === 'undefined' || typeof fetch !== 'function' || typeof sessionStorage === 'undefined') return;
+    if (context && String(context.path || context.url || '').includes('/api/client-logs')) return;
+    const raw = sessionStorage.getItem('ros_session');
+    if (!raw) return;
+    const sess = JSON.parse(raw);
+    const token = sess && (sess.token || sess.accessToken);
+    if (!token) return;
+    fetch('/api/client-logs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        level,
+        code: String((context && (context.code || context.scope)) || err?.code || 'CLIENT_ERROR'),
+        message: err?.message || String(err),
+        stack: err?.stack || null,
+        url: window.location ? window.location.pathname + window.location.hash : null,
+        context: context || {}
+      })
+    }).catch(() => {});
+  } catch { /* reporting must never throw */ }
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !window.__anchorLogsHooked) {
+  window.__anchorLogsHooked = true;
+  window.addEventListener('error', (event) => {
+    const err = event?.error || new Error(event?.message || 'Uncaught window error');
+    _sendToLanLog(err, { scope: 'window.onerror', filename: event?.filename, lineno: event?.lineno, colno: event?.colno }, 'ERROR');
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event?.reason;
+    const err = reason instanceof Error ? reason : new Error(String(reason?.message || reason || 'Unhandled promise rejection'));
+    _sendToLanLog(err, { scope: 'window.unhandledrejection' }, 'ERROR');
+  });
+}
+
 function _reportTelemetry(err, context) {
   try {
     if (telemetryCollector && typeof telemetryCollector.recordError === 'function') {
@@ -67,6 +104,7 @@ export function reportNonFatal(error, context = {}) {
     }
     // Always keep the local console trail too (dev + tests).
     console.warn('[reportNonFatal]', err.message, context && context.scope ? `scope=${context.scope}` : '');
+    _sendToLanLog(err, context, context && context.level ? context.level : 'WARN');
     // Additive observability capture (Stage: Control Center). Best-effort only.
     _reportTelemetry(err, context);
   } catch (_) {

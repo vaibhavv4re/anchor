@@ -9,6 +9,20 @@ import { listCollection, upsertCollectionRecord, deleteCollectionRecord, SUPPORT
 import { readSyncConfig } from "./syncConfig.mjs";
 import { SYNC_TABLES } from "./syncManifest.mjs";
 import { runSyncCycle } from "./syncWorker.mjs";
+import { errorLogService } from "./services/errorLogService.mjs";
+
+const clientLogRate = new Map();
+function allowClientLog(key) {
+  const now = Date.now();
+  const entry = clientLogRate.get(key);
+  if (!entry || now - entry.start > 60000) {
+    clientLogRate.set(key, { start: now, count: 1 });
+    return true;
+  }
+  if (entry.count >= 30) return false;
+  entry.count++;
+  return true;
+}
 
 const SESSION_HOURS = 12;
 const loginAttempts = new Map();
@@ -251,8 +265,9 @@ export function createLocalApi(database, { realtime = null } = {}) {
                ON CONFLICT (id) DO UPDATE SET station=EXCLUDED.station,payload=EXCLUDED.payload,status=EXCLUDED.status,updated_at=NOW()`,
               [String(tid),actor.tenant_id,orderId,station,JSON.stringify(tk),tkStatus]
             );
-            if(tkStatus==="READY"||tkStatus==="SERVED"){
-              await consumeInventoryForReadyTicket(client,{tenantId:actor.tenant_id,ticket:{id:String(tid),order_id:orderId,station,payload:tk},actorId:actor.staff_id});
+            const hasReadyItem=Array.isArray(tk.items)&&tk.items.some(it=>{const st=String(it?.itemStatus||it?.status||"").toUpperCase();return st==="READY"||st==="SERVED";});
+            if(tkStatus==="READY"||tkStatus==="SERVED"||hasReadyItem){
+              await consumeInventoryForReadyTicket(client,{tenantId:actor.tenant_id,ticket:{id:String(tid),order_id:orderId,station,status:tkStatus,payload:tk},actorId:actor.staff_id});
             }
           }
           if(keepIds.length>0){
@@ -1083,13 +1098,54 @@ export function createLocalApi(database, { realtime = null } = {}) {
           dryRun:false
         });
         emit(actor.tenant_id,"SYNC_UPDATED",{syncInProgress:false,rowsSynced:summary.rowsSynced,errors:summary.errors.length});
+        if(Array.isArray(summary.errors)&&summary.errors.length){
+          for(const e of summary.errors){
+            errorLogService.record({level:"ERROR",source:"SYNC",code:"SYNC_TABLE_ERROR",message:`${e.table}: ${e.error}`,actorId:actor.staff_id,tenantId:actor.tenant_id,context:e});
+          }
+        }
         return send(response,200,{summary});
       }catch(err){
+        errorLogService.record({level:"ERROR",source:"SYNC",code:err.code||"SYNC_FAILED",message:err.message,actorId:actor.staff_id,tenantId:actor.tenant_id,error:err});
         emit(actor.tenant_id,"SYNC_UPDATED",{syncInProgress:false,error:err.message});
         throw err;
       }finally{
         syncInProgress=false;
       }
+    }
+
+    // --- Centralized Developer Error & Warning Console (/logs, Admin-only) ---
+    if(request.method==="POST"&&url.pathname==="/api/client-logs"){
+      const rateKey=`${actor.tenant_id}:${actor.staff_id}`;
+      if(!allowClientLog(rateKey))return send(response,429,{error:"RATE_LIMITED"});
+      const body=await readJson(request).catch(()=>({}));
+      const entry=errorLogService.record({
+        level:String(body?.level||"ERROR").toUpperCase()==="WARN"?"WARN":"ERROR",
+        source:"CLIENT",
+        code:String(body?.code||"CLIENT_ERROR"),
+        message:String(body?.message||"Client error"),
+        path:body?.url||body?.path||null,
+        actorId:actor.staff_id,
+        tenantId:actor.tenant_id,
+        stack:body?.stack||null,
+        context:{role:normalizeRoleId(actor.role_id),...(body?.context&&typeof body.context==="object"?body.context:{})}
+      });
+      return send(response,201,{id:entry.id});
+    }
+
+    if(request.method==="GET"&&url.pathname==="/api/admin/logs"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-admin","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      const level=url.searchParams.get("level")||"ALL";
+      const source=url.searchParams.get("source")||"ALL";
+      const q=url.searchParams.get("q")||"";
+      const limit=Number(url.searchParams.get("limit")||200);
+      return send(response,200,errorLogService.query({level,source,q,limit}));
+    }
+
+    if(request.method==="DELETE"&&url.pathname==="/api/admin/logs"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-admin","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      return send(response,200,errorLogService.clear());
     }
 
     // --- Generic Allowlisted Domain Collection Endpoints (Phase 9 Parity) ---

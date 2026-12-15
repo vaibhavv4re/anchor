@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Anchor LAN · Developer Logs</title>
+  <link rel="stylesheet" href="/logs/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">🪵</span>
+        <div>
+          <strong>ANCHOR DEVELOPER LOGS</strong>
+          <small id="conn-pill" class="conn-pill off">● Signed out</small>
+        </div>
+      </div>
+      <div class="nav-actions">
+        <a href="/app" class="btn-ghost">Desktop App</a>
+        <a href="/printers" class="btn-ghost">Printers</a>
+        <a href="/sync" class="btn-ghost">Cloud Sync</a>
+        <button type="button" id="btn-logout" class="btn-ghost danger" hidden>Sign out</button>
+      </div>
+    </header>
+
+    <section id="login-view" class="login-wrap">
+      <div class="card login-card">
+        <h1>Admin Logs Sign In</h1>
+        <p class="muted">Admin or Superadmin PIN required.</p>
+        <form id="login-form">
+          <input id="pin-input" type="password" inputmode="numeric" maxlength="8" placeholder="Enter PIN" autocomplete="off" required>
+          <button type="submit" class="btn-primary">Sign In</button>
+        </form>
+        <p id="login-err" class="err-msg"></p>
+      </div>
+    </section>
+
+    <main id="main-view" class="content" hidden>
+      <div class="kpi-grid">
+        <div class="card kpi">
+          <span class="kpi-label">Buffered Events</span>
+          <strong id="kpi-total" class="kpi-val">—</strong>
+          <small id="kpi-ring-cap" class="muted">Ring buffer: 500 max</small>
+        </div>
+        <div class="card kpi">
+          <span class="kpi-label">Errors</span>
+          <strong id="kpi-errors" class="kpi-val">—</strong>
+          <small class="muted">Server 500 / Process / Client</small>
+        </div>
+        <div class="card kpi">
+          <span class="kpi-label">Warnings</span>
+          <strong id="kpi-warns" class="kpi-val">—</strong>
+          <small class="muted">4xx / Non-fatal reports</small>
+        </div>
+        <div class="card kpi">
+          <span class="kpi-label">Disk JSONL</span>
+          <strong id="kpi-disk" class="kpi-val">—</strong>
+          <small id="kpi-dir" class="muted">—</small>
+        </div>
+      </div>
+
+      <div class="card toolbar">
+        <div>
+          <h2>Centralized Error &amp; Warning Feed</h2>
+          <p class="muted">Rotating 14-day JSONL on disk + 500-entry ring buffer · Zero database overhead</p>
+        </div>
+        <div class="toolbar-actions" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <select id="flt-level" style="padding:7px 10px; border-radius:6px; background:#0f172a; color:#f8fafc; border:1px solid #334155;">
+            <option value="ALL">All Levels</option>
+            <option value="ERROR">Errors Only</option>
+            <option value="WARN">Warnings Only</option>
+          </select>
+          <select id="flt-source" style="padding:7px 10px; border-radius:6px; background:#0f172a; color:#f8fafc; border:1px solid #334155;">
+            <option value="ALL">All Sources</option>
+            <option value="SERVER">SERVER</option>
+            <option value="CLIENT">CLIENT</option>
+            <option value="SYNC">SYNC</option>
+            <option value="PROCESS">PROCESS</option>
+          </select>
+          <input id="flt-search" type="search" placeholder="Search code, route, constraint..." style="padding:7px 10px; border-radius:6px; background:#0f172a; color:#f8fafc; border:1px solid #334155; min-width:210px;">
+          <button type="button" id="btn-refresh" class="btn-secondary">Refresh</button>
+          <button type="button" id="btn-download" class="btn-secondary">Download JSONL</button>
+          <button type="button" id="btn-clear" class="btn-ghost danger">Clear Buffer</button>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <table class="sync-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Level</th>
+              <th>Source</th>
+              <th>Code / Route</th>
+              <th>Message</th>
+            </tr>
+          </thead>
+          <tbody id="logs-tbody">
+            <tr><td colspan="5" class="muted center">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div id="detail-card" class="card" hidden style="padding:18px; margin-top:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:10px;">
+          <strong id="detail-title">Log Detail</strong>
+          <div style="display:flex; gap:8px;">
+            <button type="button" id="btn-copy-json" class="btn-secondary">📋 Copy Debug JSON</button>
+            <button type="button" id="btn-close-detail" class="btn-ghost">Close</button>
+          </div>
+        </div>
+        <pre id="detail-pre" style="margin:0; padding:12px; border-radius:8px; background:#020617; color:#e2e8f0; font-size:0.78rem; overflow:auto; max-height:360px; white-space:pre-wrap;"></pre>
+      </div>
+    </main>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+  <script src="/logs/app.js"></script>
+</body>
+</html>

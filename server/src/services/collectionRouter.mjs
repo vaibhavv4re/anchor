@@ -221,7 +221,7 @@ export async function upsertCollectionRecord(db, tenantId, actorId, name, idArg,
       await db.query(
         `INSERT INTO anchor_local_stock_transactions
          (id,tenant_id,operation_id,transaction_type,status,reference_type,reference_id,item_code,item_name,location_code,quantity,uom,unit_cost,total_cost,performed_by,correlation_id,notes,data,occurred_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19) ON CONFLICT (id) DO NOTHING`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19) ON CONFLICT DO NOTHING`,
         [id, tenantId, body.operationId || `op_${id}`, String(body.transactionType || body.txnType || body.txn_type || "ADJUSTMENT"),
           String(body.status || "POSTED"), String(body.referenceType || "MANUAL"), String(body.referenceId || id),
           String(body.itemCode || body.item_code || "UNKNOWN"), body.itemName || body.item_name || null,

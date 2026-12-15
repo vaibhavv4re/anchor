@@ -147,7 +147,8 @@ export class InventoryConsumptionService {
 
     // 1. Determine domain: Bar vs Kitchen
     const itemId = item.itemId || item.itemCode || item.id;
-    const menuItems = offlineStore.getCollection('kitchen_menu_items', tId) || [];
+    const cachedMenus = (dg && typeof dg.getCachedCollection === 'function') ? dg.getCachedCollection('kitchen_menu_items', tId) : null;
+    const menuItems = (Array.isArray(cachedMenus) && cachedMenus.length) ? cachedMenus : (offlineStore.getCollection('kitchen_menu_items', tId) || []);
     const menuItem = menuItems.find(m => m.id === itemId || m.itemCode === itemId || m.item_code === itemId) || null;
 
     const itemCodeUpper = String(item.itemCode || item.itemId || menuItem?.itemCode || '').toUpperCase().trim();
