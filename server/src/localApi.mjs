@@ -10,6 +10,7 @@ import { readSyncConfig } from "./syncConfig.mjs";
 import { SYNC_TABLES } from "./syncManifest.mjs";
 import { runSyncCycle } from "./syncWorker.mjs";
 import { errorLogService } from "./services/errorLogService.mjs";
+import { buildDailyChopdiReport } from "./services/chopdiService.mjs";
 
 const clientLogRate = new Map();
 function allowClientLog(key) {
@@ -1334,6 +1335,16 @@ export function createLocalApi(database, { realtime = null } = {}) {
         database.query("SELECT id,tenant_id,location_code,item_code,quantity,unit_cost,valuation,data,updated_at FROM anchor_local_stock_balances WHERE tenant_id=$1",[actor.tenant_id])
       ]);
       return send(response,200,{inventory:invRes.rows,recipes:recRes.rows,recipeIngredients:riRes.rows,stockBalances:sbRes.rows});
+    }
+
+    if(request.method==="GET"&&url.pathname==="/api/inventory/chopdi"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-inventory","role-inventory-manager","role-manager","role-admin","role-owner","role-superadmin","role-ca","role-bartender","role-retail-manager"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const date=url.searchParams.get("date")||undefined;
+      const report=await buildDailyChopdiReport(database,{tenantId:actor.tenant_id,date});
+      return send(response,200,report);
     }
 
     if(request.method==="GET"&&url.pathname==="/api/orders"){

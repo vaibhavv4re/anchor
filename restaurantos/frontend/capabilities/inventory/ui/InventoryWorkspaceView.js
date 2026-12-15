@@ -22,6 +22,7 @@ import { LEGACY_LOCATION_ALIASES, consolidateLegacyLocations, normalizeLocationC
 import { auditInventoryMaster, cleanupInventoryMaster } from '../../../../../businessos/platform/inventory/inventoryAuditHelper.js';
 import { InventoryPackagingWorkspaceView } from './InventoryPackagingWorkspaceView.js';
 import { summarizePackagingStock, convertMeasurement, buildPackagingSummaries, resolveOpeningStockConversion } from '../../../../../businessos/platform/inventory/inventoryPackagingService.js';
+import { runtimeConfig } from '../../../../../businessos/platform/cloud/runtimeConfig.js';
 
 export class InventoryWorkspaceView {
   constructor(deps = {}) {
@@ -338,6 +339,7 @@ export class InventoryWorkspaceView {
               <button class="btn-secondary nav-inv-btn ${activeTab === 'inv-adjustments' || activeTab === 'inv-adjustments-create' ? 'active' : ''}" data-tab="inv-adjustments" style="text-align:left; font-size:0.85rem; padding:8px 10px; border-radius:4px; cursor:pointer;">📊 Stock Adjustments (${stockAdjustments.length})</button>
               <button class="btn-secondary nav-inv-btn ${activeTab === 'inv-counts' || activeTab === 'inv-counts-create' ? 'active' : ''}" data-tab="inv-counts" style="text-align:left; font-size:0.85rem; padding:8px 10px; border-radius:4px; cursor:pointer;">📋 Stock Count (${stockCounts.length})</button>
               <button class="btn-secondary nav-inv-btn ${activeTab === 'inv-alerts' ? 'active' : ''}" data-tab="inv-alerts" style="text-align:left; font-size:0.85rem; padding:8px 10px; border-radius:4px; cursor:pointer;">⚠️ Low Stock Alerts ${lowStockItems.length > 0 ? `<span class="badge badge-danger" style="font-size:0.7rem; padding:1px 5px; margin-left:3px;">${lowStockItems.length}</span>` : ''}</button>
+              <button class="btn-secondary nav-inv-btn ${activeTab === 'inv-chopdi' ? 'active' : ''}" data-tab="inv-chopdi" style="text-align:left; font-size:0.85rem; padding:8px 10px; border-radius:4px; cursor:pointer;">📒 Excise Chopdi (Daily)</button>
 
               <div style="font-size:0.65rem; color:var(--text-muted); font-weight:700; text-transform:uppercase; margin:12px 0 2px 4px;">PROCUREMENT</div>
               <button class="btn-secondary nav-inv-btn ${activeTab === 'inv-supplier-catalogue' || activeTab === 'inv-catalogue' ? 'active' : ''}" data-tab="inv-supplier-catalogue" style="text-align:left; font-size:0.85rem; padding:8px 10px; border-radius:4px; cursor:pointer;">📦 Supplier Catalogue</button>
@@ -389,6 +391,11 @@ export class InventoryWorkspaceView {
 
     if (tabKey === 'inv-counts-create') {
       this.renderStockCountFormScreen(mount, tenantId, items, locations, balances, session);
+      return;
+    }
+
+    if (tabKey === 'inv-chopdi') {
+      await this.renderExciseChopdiScreen(mount, tenantId, session);
       return;
     }
 
@@ -8261,13 +8268,6 @@ export class InventoryWorkspaceView {
               <div style="font-weight:700; color:var(--text-main); margin-top:2px;"><span class="badge badge-info">${uom}</span></div>
             </div>
             <div>
-              <div style="font-size:0.7rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">STRUCTURED PACK</div>
-              <div style="font-weight:700; color:var(--text-main); margin-top:2px;">${packQty} ${packUom} / ${uom}</div>
-            </div>
-          </div>
-
-          <!-- COMMERCIAL TERMS -->
-          <div style="background:var(--bg-surface-2); padding:14px; border-radius:6px; border-left:4px solid var(--status-success); display:flex; flex-direction:column; gap:8px;">
             <div style="font-weight:700; color:var(--status-success); font-size:0.8rem;">COMMERCIAL TERMS</div>
             <div style="display:flex; justify-content:space-between;">
               <span style="color:var(--text-muted);">Catalogue Unit Price:</span>
@@ -9032,6 +9032,210 @@ export class InventoryWorkspaceView {
 
       overlay.remove();
       if (parentMount) await this.render(parentMount, session);
+    });
+  }
+
+  async renderExciseChopdiScreen(mount, tenantId, session) {
+    const shiftDate = (iso, deltaDays) => {
+      const d = new Date(`${iso}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + deltaDays);
+      return d.toISOString().slice(0, 10);
+    };
+    const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    if (!this.chopdiDate) this.chopdiDate = todayIst;
+    if (!this.chopdiSection) this.chopdiSection = 'BOTH';
+    if (this.chopdiSearch == null) this.chopdiSearch = '';
+
+    mount.innerHTML = `<div class="card" style="padding:24px;">⏳ Loading Maharashtra Excise Chopdi for <strong>${this.chopdiDate}</strong>...</div>`;
+
+    let token = '';
+    try {
+      const gw = this._getDataGateway();
+      token = (gw && typeof gw.adapter?.getToken === 'function' ? gw.adapter.getToken() : '')
+        || (gw && typeof gw.remoteAdapter?.getToken === 'function' ? gw.remoteAdapter.getToken() : '')
+        || (typeof runtimeConfig?.getAccessToken === 'function' ? runtimeConfig.getAccessToken() : '')
+        || (session && (session.token || session.accessToken))
+        || '';
+    } catch (_) {}
+
+    let report;
+    try {
+      const res = await fetch(`/api/inventory/chopdi?date=${encodeURIComponent(this.chopdiDate)}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      if (!res.ok) throw new Error(`HTTP_${res.status}`);
+      report = await res.json();
+    } catch (err) {
+      mount.innerHTML = `<div class="card" style="padding:24px; border-left:4px solid var(--status-danger);"><h3 style="margin:0 0 8px;">⚠️ Unable to load Excise Chopdi</h3><p style="color:var(--text-muted); margin:0;">${err.message}</p></div>`;
+      return;
+    }
+
+    const cols = ['30', '60', '90', '180', '200', '275', '330', '375', '500', '650', '750', 'OTHER'];
+    const filterRows = (rows) => {
+      const q = (this.chopdiSearch || '').trim().toLowerCase();
+      if (!q) return rows;
+      return rows.filter(r => `${r.itemCode} ${r.brandName} ${r.category}`.toLowerCase().includes(q));
+    };
+
+    const renderSection = (title, icon, secData) => {
+      const rows = filterRows(secData?.rows || []);
+      const totals = cols.reduce((acc, k) => {
+        acc[k] = rows.reduce((s, r) => s + (Number(r.sizes?.[k]) || 0), 0);
+        return acc;
+      }, {});
+      const cell = (n) => n > 0
+        ? `<span style="font-weight:800; color:var(--accent-primary);">${n}</span>`
+        : `<span style="color:var(--text-muted); opacity:0.4;">0</span>`;
+
+      return `
+        <div class="card" style="background:var(--bg-surface-1); border:1px solid var(--border-subtle); border-radius:10px; overflow:hidden;">
+          <div style="padding:14px 18px; background:var(--bg-surface-2); border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div>
+              <h4 style="margin:0; font-size:1.05rem;">${icon} ${title}</h4>
+              <div style="font-size:0.78rem; color:var(--text-muted);">${rows.length} active brands · Read-only daily excise register (${report.date})</div>
+            </div>
+            <span class="badge badge-info">🔒 Read-Only Ledger</span>
+          </div>
+          <div style="overflow-x:auto;">
+            <table style="width:100%; border-collapse:collapse; font-size:0.8rem;">
+              <thead>
+                <tr style="background:var(--bg-surface-2); color:var(--text-muted); text-align:right; border-bottom:1px solid var(--border-subtle);">
+                  <th style="padding:8px 10px; text-align:left;">SKU</th>
+                  <th style="padding:8px 10px; text-align:left; min-width:170px;">Brand &amp; Item</th>
+                  <th style="padding:8px 8px; text-align:center;">UOM</th>
+                  <th style="padding:8px 8px;">Opening</th>
+                  <th style="padding:8px 8px;">Received</th>
+                  ${cols.map(k => `<th style="padding:8px 6px;">${k === 'OTHER' ? 'Other' : `${k}ml`}</th>`).join('')}
+                  <th style="padding:8px 8px;">Sold</th>
+                  <th style="padding:8px 10px;">Closing</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows.length ? rows.map(r => `
+                  <tr style="border-bottom:1px solid var(--border-subtle); text-align:right;">
+                    <td style="padding:8px 10px; text-align:left; font-family:monospace; color:var(--text-muted);">${r.itemCode}</td>
+                    <td style="padding:8px 10px; text-align:left; font-weight:700;">${r.brandName}</td>
+                    <td style="padding:8px 8px; text-align:center;"><span class="badge badge-secondary">${r.baseUom}</span></td>
+                    <td style="padding:8px 8px;">${r.opening}</td>
+                    <td style="padding:8px 8px; color:var(--status-success);">${r.received > 0 ? `+${r.received}` : '0'}</td>
+                    ${cols.map(k => `<td style="padding:8px 6px;">${cell(Number(r.sizes?.[k]) || 0)}</td>`).join('')}
+                    <td style="padding:8px 8px; font-weight:800; color:var(--status-warning);">${r.soldQty}</td>
+                    <td style="padding:8px 10px; font-weight:800; color:var(--status-info);">${r.closing}</td>
+                  </tr>
+                `).join('') : `<tr><td colspan="${7 + cols.length}" style="padding:20px; text-align:center; color:var(--text-muted);">No liquor movement or stock for this section on ${report.date}.</td></tr>`}
+              </tbody>
+              ${rows.length ? `
+                <tfoot>
+                  <tr style="background:var(--bg-surface-2); font-weight:800; text-align:right; border-top:2px solid var(--border-subtle);">
+                    <td colspan="5" style="padding:9px 10px; text-align:left;">TOTAL UNITS SOLD BY SIZE</td>
+                    ${cols.map(k => `<td style="padding:9px 6px;">${totals[k] || 0}</td>`).join('')}
+                    <td colspan="2" style="padding:9px 10px;"></td>
+                  </tr>
+                </tfoot>
+              ` : ''}
+            </table>
+          </div>
+        </div>
+      `;
+    };
+
+    const showBar = this.chopdiSection === 'BOTH' || this.chopdiSection === 'BAR';
+    const showRetail = this.chopdiSection === 'BOTH' || this.chopdiSection === 'RETAIL';
+
+    mount.innerHTML = `
+      <div class="animate-fade-in" style="display:flex; flex-direction:column; gap:18px;">
+        <div class="card" style="background:var(--bg-surface-1); padding:20px 22px; border-radius:10px; border:1px solid var(--border-subtle);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <div>
+              <h3 style="margin:0; font-size:1.35rem; color:var(--accent-primary);">📒 Maharashtra Excise Chopdi (Daily Liquor Register)</h3>
+              <p style="margin:4px 0 0; font-size:0.84rem; color:var(--text-muted);">
+                Read-only daily brand-wise &amp; peg/bottle-wise consumption register for <strong>Bar (LOC-BAR)</strong> and <strong>Retail (LOC-RETAIL)</strong>.
+              </p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <button type="button" id="chopdi-prev" class="btn-secondary" style="padding:7px 12px;">◀ Prev Day</button>
+              <input type="date" id="chopdi-date" value="${report.date}" max="${todayIst}" style="padding:7px 10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2); color:var(--text-main);">
+              <button type="button" id="chopdi-next" class="btn-secondary" style="padding:7px 12px;" ${report.date >= todayIst ? 'disabled' : ''}>Next Day ▶</button>
+              <button type="button" id="chopdi-today" class="btn-secondary" style="padding:7px 12px;">Today</button>
+            </div>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:14px; padding-top:14px; border-top:1px solid var(--border-subtle);">
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <select id="chopdi-section" style="padding:7px 10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2); color:var(--text-main);">
+                <option value="BOTH" ${this.chopdiSection === 'BOTH' ? 'selected' : ''}>Both Bar &amp; Retail</option>
+                <option value="BAR" ${this.chopdiSection === 'BAR' ? 'selected' : ''}>🍸 Bar Only (LOC-BAR)</option>
+                <option value="RETAIL" ${this.chopdiSection === 'RETAIL' ? 'selected' : ''}>🍷 Retail Only (LOC-RETAIL)</option>
+              </select>
+              <input type="search" id="chopdi-search" value="${this.chopdiSearch}" placeholder="Filter brand or SKU..." style="padding:7px 10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2); color:var(--text-main); min-width:210px;">
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button type="button" id="chopdi-csv" class="btn-primary" style="padding:8px 14px; font-weight:700;">📥 Download CSV</button>
+              <button type="button" id="chopdi-print" class="btn-secondary" style="padding:8px 14px; font-weight:700;">🖨️ Print Register</button>
+            </div>
+          </div>
+        </div>
+
+        ${showBar ? renderSection('Bar Section (LOC-BAR · FL-III)', '🍸', report.bar) : ''}
+        ${showRetail ? renderSection('Retail Section (LOC-RETAIL · Wine Shoppe)', '🍷', report.retail) : ''}
+      </div>
+    `;
+
+    const reload = () => this.renderExciseChopdiScreen(mount, tenantId, session);
+    mount.querySelector('#chopdi-prev')?.addEventListener('click', () => { this.chopdiDate = shiftDate(report.date, -1); reload(); });
+    mount.querySelector('#chopdi-next')?.addEventListener('click', () => { const n = shiftDate(report.date, 1); if (n <= todayIst) { this.chopdiDate = n; reload(); } });
+    mount.querySelector('#chopdi-today')?.addEventListener('click', () => { this.chopdiDate = todayIst; reload(); });
+    mount.querySelector('#chopdi-date')?.addEventListener('change', (e) => { if (e.target.value) { this.chopdiDate = e.target.value; reload(); } });
+    mount.querySelector('#chopdi-section')?.addEventListener('change', (e) => { this.chopdiSection = e.target.value; reload(); });
+    mount.querySelector('#chopdi-search')?.addEventListener('input', (e) => {
+      const pos = e.target.selectionStart;
+      this.chopdiSearch = e.target.value;
+      reload().then(() => {
+        const inp = mount.querySelector('#chopdi-search');
+        if (inp) { inp.focus(); try { inp.setSelectionRange(pos, pos); } catch (_) {} }
+      });
+    });
+
+    mount.querySelector('#chopdi-csv')?.addEventListener('click', () => {
+      const header = ['Section', 'Date', 'SKU', 'Brand', 'UOM', 'Opening', 'Received', ...cols.map(c => c === 'OTHER' ? 'Other' : `${c}ml`), 'Total Sold', 'Closing'];
+      const escCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = [header.map(escCsv).join(',')];
+      const pushRows = (secName, rows) => {
+        for (const r of filterRows(rows || [])) {
+          lines.push([
+            secName, report.date, r.itemCode, r.brandName, r.baseUom, r.opening, r.received,
+            ...cols.map(k => r.sizes?.[k] || 0), r.soldQty, r.closing
+          ].map(escCsv).join(','));
+        }
+      };
+      if (showBar) pushRows('BAR (LOC-BAR)', report.bar?.rows);
+      if (showRetail) pushRows('RETAIL (LOC-RETAIL)', report.retail?.rows);
+      this._triggerDownload(lines.join('\n'), `Anchor_Excise_Chopdi_${report.date}.csv`);
+    });
+
+    mount.querySelector('#chopdi-print')?.addEventListener('click', () => {
+      const win = window.open('', '_blank', 'width=1100,height=800');
+      if (!win) { alert('Allow popups to print the Chopdi register.'); return; }
+      const doc = win.document;
+      doc.open();
+      doc.write('<!doctype html><html><head><title>Anchor Excise Chopdi</title></head><body></body></html>');
+      doc.close();
+      const style = doc.createElement('style');
+      style.textContent = 'body{font-family:system-ui,sans-serif;padding:18px;color:#111}h2,h3{margin:0 0 8px}table{width:100%;border-collapse:collapse;font-size:11px;margin-bottom:20px}th,td{border:1px solid #ccc;padding:4px 6px;text-align:right}th:nth-child(1),td:nth-child(1),th:nth-child(2),td:nth-child(2){text-align:left}thead{background:#f1f5f9}';
+      doc.head.appendChild(style);
+      const wrap = doc.createElement('div');
+      const h2 = doc.createElement('h2');
+      h2.textContent = `Anchor — Maharashtra Excise Chopdi (${report.date})`;
+      wrap.appendChild(h2);
+      mount.querySelectorAll('table').forEach((tbl, idx) => {
+        const h3 = doc.createElement('h3');
+        h3.textContent = idx === 0 && showBar ? 'Bar Section (LOC-BAR)' : 'Retail Section (LOC-RETAIL)';
+        wrap.appendChild(h3);
+        wrap.appendChild(tbl.cloneNode(true));
+      });
+      doc.body.appendChild(wrap);
+      win.focus();
+      win.print();
     });
   }
 }
