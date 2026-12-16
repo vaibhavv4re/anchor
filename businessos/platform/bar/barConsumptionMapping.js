@@ -275,7 +275,10 @@ export function resolveBarConsumption(menuItem, variant = null, options = {}) {
     if (['PCS', 'NOS', 'PC', 'CAN', 'BOTTLE', 'BTL', 'UNIT'].includes(baseUom)) {
       deductionQtyPerServing = 1;
     } else {
-      const packMl = getBarPackSizeMl(mappedSku, invItem);
+      const variantMl = variant?.servingSize && (!variant.servingUnit || String(variant.servingUnit).toUpperCase() === 'ML')
+        ? Number(variant.servingSize)
+        : 0;
+      const packMl = variantMl > 0 ? variantMl : getBarPackSizeMl(mappedSku, invItem);
       deductionQtyPerServing = packMl / 1000.0;
     }
   }

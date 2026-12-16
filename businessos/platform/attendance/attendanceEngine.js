@@ -12,6 +12,9 @@
 
 import { platformEventBus, PlatformEventTypes } from '../events/platformEvents.js';
 import { offlineStore } from '../offline_store/offlineStore.js';
+import { normalizeRoleId } from '../authorization/roleCatalog.js';
+
+const ATTENDANCE_MANAGER_ROLES = new Set(['role-superadmin', 'role-admin', 'role-owner', 'role-manager']);
 
 class AttendanceEngine {
   constructor(deps = {}) {
@@ -44,7 +47,7 @@ class AttendanceEngine {
   }
 
   async handleAutoClockIn(payload) {
-    const { employeeId, employeeName, workspace, deviceId, tenantId, timestamp } = payload;
+    const { employeeId, employeeName, roleId, workspace, deviceId, tenantId, timestamp } = payload;
     if (!employeeId) return;
 
     const gw = this._gateway();
@@ -65,15 +68,25 @@ class AttendanceEngine {
       status: 'ACTIVE_SHIFT'
     };
 
-    if (gw && typeof gw.create === 'function') {
-      await gw.create('attendance', record);
+    const isLanMode = typeof window !== 'undefined' && String(window.__APP_ENV__?.LAN_MODE || '').toLowerCase() === 'true';
+    const isRestrictedLanRole = Boolean(isLanMode && roleId && !ATTENDANCE_MANAGER_ROLES.has(normalizeRoleId(roleId)));
+    if (!isRestrictedLanRole && gw && typeof gw.create === 'function') {
+      try {
+        await gw.create('attendance', record);
+      } catch (err) {
+        if (err?.status === 403 || /FORBIDDEN/i.test(String(err?.message || ''))) {
+          offlineStore.appendItem('attendance', record);
+        } else {
+          console.warn('[AttendanceEngine] Auto clock-in failed:', err?.message || err);
+        }
+      }
     } else {
       offlineStore.appendItem('attendance', record);
     }
   }
 
   async handleAutoClockOut(payload) {
-    const { employeeId, tenantId, timestamp, shiftDurationMs } = payload;
+    const { employeeId, roleId, tenantId, timestamp, shiftDurationMs } = payload;
     if (!employeeId) return;
 
     const gw = this._gateway();
@@ -94,9 +107,19 @@ class AttendanceEngine {
       status: 'COMPLETED'
     };
 
+    const isLanMode = typeof window !== 'undefined' && String(window.__APP_ENV__?.LAN_MODE || '').toLowerCase() === 'true';
+    const isRestrictedLanRole = Boolean(isLanMode && roleId && !ATTENDANCE_MANAGER_ROLES.has(normalizeRoleId(roleId)));
     if (openShift) {
-      if (gw && typeof gw.update === 'function') {
-        await gw.update('attendance', openShift.id, patch);
+      if (!isRestrictedLanRole && gw && typeof gw.update === 'function') {
+        try {
+          await gw.update('attendance', openShift.id, patch);
+        } catch (err) {
+          if (err?.status === 403 || /FORBIDDEN/i.test(String(err?.message || ''))) {
+            offlineStore.updateItem('attendance', openShift.id, patch);
+          } else {
+            console.warn('[AttendanceEngine] Auto clock-out failed:', err?.message || err);
+          }
+        }
       } else {
         const updated = (offlineStore.getCollection('attendance') || []).map(r => r.id === openShift.id ? { ...r, ...patch } : r);
         offlineStore.setCollection('attendance', updated);

@@ -375,6 +375,7 @@ export class AuthEngine {
       this.platformEventBus.publish(PlatformEventTypes.EMPLOYEE_LOGGED_OUT, {
         employeeId: s.employeeId,
         employeeName: s.employeeName,
+        roleId: s.roleId,
         tenantId: s.tenantId,
         timestamp: new Date().toISOString(),
         shiftDurationMs: s.authenticatedAt ? (Date.now() - new Date(s.authenticatedAt).getTime()) : 0
@@ -541,6 +542,7 @@ export class AuthEngine {
     this.platformEventBus.publish(PlatformEventTypes.EMPLOYEE_AUTHENTICATED, {
       employeeId: session.employeeId,
       employeeName: session.employeeName,
+      roleId: session.roleId,
       workspace: session.workspace,
       deviceId: session.deviceId,
       tenantId: session.tenantId,

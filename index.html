@@ -42,7 +42,7 @@
     ./restaurantos/frontend/vendor/xlsx.full.min.js and repoint this src to
     eliminate the runtime CDN dependency entirely for a fully offline build.
   -->
-  <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script defer src="./restaurantos/frontend/vendor/xlsx.full.min.js"></script>
 </head>
 <body>
 
@@ -58,14 +58,6 @@
   <!-- PWA: register the app-shell service worker after boot so it can never
        delay first paint. Failure is non-fatal (plain browser-tab use still
        works; only offline shell caching is lost). -->
-  <script>
-    window.addEventListener('load', () => {
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('/sw.js').catch((err) => {
-          console.warn('[PWA] Service worker registration failed (app still runs):', err);
-        });
-      }
-    });
-  </script>
+  <script type="module" src="./restaurantos/frontend/sw-register.js"></script>
 </body>
 </html>

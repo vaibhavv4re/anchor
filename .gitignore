@@ -45,3 +45,9 @@ Thumbs.db
 __pycache__/
 *.py[cod]
 *$py.class
+
+# Electron build artifacts
+/release/
+
+# Restaurant simulation reports
+/e2e/reports/

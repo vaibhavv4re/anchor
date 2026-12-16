@@ -193,8 +193,44 @@ Right before opening day, clear test sessions/orders/KOTs/BOTs/invoices/payments
 ### Daily Backups
 Safe to run while the server is live (compressed `.dump` + `.sha256` checksum, 14-day retention):
 ```powershell
+# Run from the repository root (D:\Projects\Anchor)
 powershell -ExecutionPolicy Bypass -File server\ops\backup-postgres.ps1
 ```
+All backups and checksums are written to:
+- `C:\ProgramData\AnchorLAN\backups\anchor_lan-YYYYMMDD-HHMMSS.dump`
+- `C:\ProgramData\AnchorLAN\backups\anchor_lan-YYYYMMDD-HHMMSS.dump.sha256`
+
+### Fresh PC Golden Copy (Exact Database Transfer)
+A fresh Anchor LAN installation starts with an empty schema (`001`–`017`) and does not pull menu or master data down from Supabase. To transfer all configured menu items, variants, inventory SKUs, recipes, retail products, suppliers, dining areas, tables, tax configurations, printers, and staff accounts onto a new Windows PC:
+
+1. **Current Verified Golden Backup (Source PC):**
+   - **Dump file:** `C:\ProgramData\AnchorLAN\backups\anchor_lan-20261216-154117.dump`
+   - **Checksum file:** `C:\ProgramData\AnchorLAN\backups\anchor_lan-20261216-154117.dump.sha256`
+   - **SHA-256:** `2799B217238DE40DB0C26841DC8CC5C1D5AC1ECF1421D1B5806A4842AA0B2C36`
+   - *(To take a fresh snapshot right before deployment, run `powershell -ExecutionPolicy Bypass -File server\ops\backup-postgres.ps1` from `D:\Projects\Anchor`.)*
+
+2. **Copy both files (`.dump` and `.dump.sha256`)** to `C:\ProgramData\AnchorLAN\backups\` on the target Windows PC.
+
+3. **Bootstrap & Restore on the Target PC (run from the repo root, e.g. `D:\Projects\Anchor`, as Administrator):**
+   ```powershell
+   # 1. Bootstrap PostgreSQL 16 + anchor_app + anchor_lan DB (first-time PC setup)
+   powershell -ExecutionPolicy Bypass -File server\ops\bootstrap-postgres.ps1 -PromptSuperuserPassword
+
+   # 2. Restore the Golden Copy (verifies SHA-256 + pg_restore --list, restores DB, checks migrations)
+   powershell -ExecutionPolicy Bypass -File server\ops\restore-postgres.ps1 -DumpFile "C:\ProgramData\AnchorLAN\backups\anchor_lan-20261216-154117.dump"
+   ```
+
+4. **(Optional) Clear test orders/bills while keeping all master data:**
+   ```powershell
+   # Dry-run first, then confirm:
+   node --env-file=server/.env server/ops/reset-test-transactions.mjs
+   node --env-file=server/.env server/ops/reset-test-transactions.mjs --confirm
+   ```
+
+5. **Verify health & readiness:**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File server\ops\diagnose-anchor-lan.ps1
+   ```
 
 ### Local Database Shell (`psql`)
 PostgreSQL binds strictly to `127.0.0.1:5432` (never exposed to LAN):
@@ -214,6 +250,7 @@ node --test server/test/*.test.mjs
 ---
 
 ## 3. Document History
+- **2026-12-16**: Documented **Fresh PC Golden Copy** backup/restore runbook and recorded verified local backup (`C:\ProgramData\AnchorLAN\backups\anchor_lan-20261216-154117.dump`).
 - **2026-12-12**: Reorganized into chronological Steps 1–9 with `✅ Verify` checkpoints; added Local HTTPS (`setup-local-https.ps1`, `TLS_CERT_PATH` / `TLS_KEY_PATH`), Firewall (`setup-firewall.ps1`), Startup (`start-anchor-lan.ps1`), Print Agent auto-start task (`install-print-agent-task.ps1` aligned to `-Pin`), `/printers` live agent discovery dropdowns, and `/captain` waiter-only tablet PWA.
 - **2026-12-11**: Added Go-Live test transaction cleanup (`server/ops/reset-test-transactions.mjs`).
 - **2026-12-10**: Added silent USB thermal printing setup (`008_printing_and_routing.sql`, `print-agent.ps1`).

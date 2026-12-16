@@ -969,10 +969,10 @@ export function createLocalApi(database, { realtime = null } = {}) {
       await database.query(
         `UPDATE anchor_local_cash_registers SET status=$1,cash_in=$2,cash_out=$3,refunds=$4,expected_closing=$5,physical_closing=$6,closed_at=$7,data=$8::jsonb WHERE tenant_id=$9 AND id=$10`,
         [
-          String(merged.status||prev.status),Number(merged.cashIn??merged.cash_in??prev.cash_in),
-          Number(merged.cashOut??merged.cash_out??prev.cash_out),Number(merged.refunds??prev.refunds),
-          Number(merged.expectedClosing??merged.expected_closing??prev.expected_closing),
-          Number(merged.physicalClosing??merged.physical_closing??prev.physical_closing),
+          String(merged.status||prev.status),Number(body.cashIn??body.cash_in??prev.cash_in),
+          Number(body.cashOut??body.cash_out??prev.cash_out),Number(body.refunds??prev.refunds),
+          Number(body.expectedClosing??body.expected_closing??prev.expected_closing),
+          Number(body.physicalClosing??body.physical_closing??prev.physical_closing),
           merged.closedAt??merged.closed_at??prev.closed_at,JSON.stringify(merged),actor.tenant_id,id
         ]
       );
@@ -1630,8 +1630,8 @@ export function createLocalApi(database, { realtime = null } = {}) {
       if(!["role-cashier","role-manager","role-admin","role-owner","role-ca"].includes(role))return send(response,403,{error:"FORBIDDEN"});
       const [payRes,invRes,allocRes,roundRes]=await Promise.all([
         database.query("SELECT payment_method,SUM(amount)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_payments WHERE tenant_id=$1 AND status='SETTLED' GROUP BY payment_method",[actor.tenant_id]),
-        database.query("SELECT bill_class,SUM(grand_total)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_invoices WHERE tenant_id=$1 AND status='ISSUED' GROUP BY bill_class",[actor.tenant_id]),
-        database.query("SELECT bill_class,allocation_type,SUM(allocated_amount)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_payment_allocations WHERE tenant_id=$1 GROUP BY bill_class,allocation_type",[actor.tenant_id]),
+        database.query("SELECT bill_class,SUM(grand_total)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_invoices i WHERE tenant_id=$1 AND status='ISSUED' AND NOT EXISTS (SELECT 1 FROM anchor_local_settlements s WHERE s.tenant_id=i.tenant_id AND s.session_id=i.session_id AND s.status='REVERSED') GROUP BY bill_class",[actor.tenant_id]),
+        database.query("SELECT a.bill_class,a.allocation_type,SUM(a.allocated_amount)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_payment_allocations a JOIN anchor_local_settlements s ON s.id=a.settlement_id WHERE a.tenant_id=$1 AND s.status='SETTLED' GROUP BY a.bill_class,a.allocation_type",[actor.tenant_id]),
         database.query("SELECT COALESCE(SUM(bill_total_before_rounding),0)::numeric(12,2) AS total_before_rounding, COALESCE(SUM(round_off_amount),0)::numeric(12,2) AS total_round_off, COALESCE(SUM(grand_total_payable),0)::numeric(12,2) AS total_payable, COUNT(*)::int AS settlement_count FROM anchor_local_settlements WHERE tenant_id=$1 AND status='SETTLED'",[actor.tenant_id])
       ]);
       return send(response,200,{

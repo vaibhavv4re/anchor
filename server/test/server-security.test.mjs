@@ -110,3 +110,49 @@ test("developer logs admin UI /logs is served with CSP headers", async (t) => {
   const html = await res.text();
   assert.match(html, /ANCHOR DEVELOPER LOGS/);
 });
+
+test("/app HTML serves vendored xlsx and local sw-register without inline or CDN scripts", async () => {
+  const database = { ping: async () => true };
+  const server = createHttpServer({ database });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address();
+    const base = `http://127.0.0.1:${port}`;
+    const appRes = await fetch(`${base}/app`);
+    assert.equal(appRes.status, 200);
+    assert.match(appRes.headers.get("content-security-policy") || "", /script-src 'self'/);
+    const html = await appRes.text();
+    assert.equal(/<script[^>]+src\s*=\s*["']https?:\/\//i.test(html), false);
+    const inlineScripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].filter((m) => m[1].trim().length > 0);
+    assert.equal(inlineScripts.length, 0);
+    assert.match(html, /restaurantos\/frontend\/vendor\/xlsx\.full\.min\.js/);
+    assert.match(html, /restaurantos\/frontend\/sw-register\.js/);
+
+    const xlsxRes = await fetch(`${base}/restaurantos/frontend/vendor/xlsx.full.min.js`);
+    assert.equal(xlsxRes.status, 200);
+    const swRegRes = await fetch(`${base}/restaurantos/frontend/sw-register.js`);
+    assert.equal(swRegRes.status, 200);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("DataGateway.hydrateCollections skips 403 unauthorized prefetch without throwing while getCollection stays fail-closed", async () => {
+  const { DataGateway } = await import("../../businessos/platform/data/dataGateway.js");
+  const dg = new DataGateway({});
+  dg.getCollection = async (col) => {
+    if (col === "purchase_orders") {
+      const err = new Error("FORBIDDEN");
+      err.status = 403;
+      throw err;
+    }
+    return [{ id: `${col}-1` }];
+  };
+
+  const hydrated = await dg.hydrateCollections(["invoices", "purchase_orders", "payments"], "t1");
+  assert.ok(Array.isArray(hydrated.invoices));
+  assert.equal("purchase_orders" in hydrated, false);
+  assert.ok(Array.isArray(hydrated.payments));
+
+  await assert.rejects(() => dg.getCollection("purchase_orders", "t1"), /FORBIDDEN/);
+});

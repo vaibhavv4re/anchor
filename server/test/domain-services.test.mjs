@@ -209,3 +209,27 @@ test("retailSaleModel converts packMl to LTR for liquor/beer and keeps PCS for u
   assert.equal(retailSaleModel._computeDeductionQty(3, "LTR", 500), 1.5);
   assert.equal(retailSaleModel._computeDeductionQty(2, "PCS", 275), 2);
 });
+
+test("resolveBarConsumption respects 330ml, 500ml, and 750ml variant.servingSize in UNIT mode against LTR SKU", async () => {
+  const { resolveBarConsumption } = await import("../../businessos/platform/bar/barConsumptionMapping.js");
+  const invMaster = [{ item_code: "BAR-CUSTOM-SKU", base_uom: "LTR" }];
+  const menuItem = {
+    item_code: "BAR-TEST",
+    item_name: "Test Beer / Spirit",
+    category: "BEER",
+    consumption_mode: "UNIT",
+    linked_inventory_sku: "BAR-CUSTOM-SKU"
+  };
+
+  for (const [ml, qty, expectedLtr] of [[330, 2, 0.66], [500, 1, 0.5], [750, 3, 2.25]]) {
+    const res = resolveBarConsumption(
+      menuItem,
+      { id: `v${ml}`, name: `${ml} ml`, servingSize: ml, servingUnit: "ML" },
+      { orderQty: qty, inventoryMaster: invMaster }
+    );
+    assert.equal(res.success, true, `${ml}ml should resolve cleanly`);
+    assert.equal(res.mode, "UNIT");
+    assert.equal(res.baseUom, "LTR");
+    assert.equal(res.totalDeduction, expectedLtr, `${ml}ml x ${qty} should deduct ${expectedLtr} LTR`);
+  }
+});

@@ -649,9 +649,18 @@ export class DataGateway {
     let hasSuccess = false;
     for (const col of collections) {
       if (col !== 'roles') {
-        const data = await this.getCollection(col, tenantId);
-        results[col] = data;
-        if (Array.isArray(data)) hasSuccess = true;
+        try {
+          const data = await this.getCollection(col, tenantId);
+          results[col] = data;
+          if (Array.isArray(data)) hasSuccess = true;
+        } catch (err) {
+          const msg = String(err?.message || err || '');
+          if (err?.status === 403 || err?.status === 401 || /FORBIDDEN|UNAUTHENTICATED/i.test(msg)) {
+            console.debug(`[DataGateway] Skipped unauthorized prefetch for "${col}": ${msg}`);
+          } else {
+            throw err;
+          }
+        }
       }
     }
     if (connectivityManager && typeof connectivityManager.notifySyncComplete === 'function') {

@@ -82,6 +82,10 @@ export function createHttpServer({ database, realtime = createRealtimeHub(), sta
       "/logs/app.js": ["../logs/app.js", "text/javascript; charset=utf-8"],
       "/logs/styles.css": ["../sync/styles.css", "text/css; charset=utf-8"]
     };
+    if (request.method === "GET" && url.pathname === "/favicon.ico") {
+      response.writeHead(204, { "Cache-Control": "public, max-age=86400" });
+      return response.end();
+    }
     if (request.method === "GET" && staticFiles[url.pathname]) {
       try {
         const [relativePath, contentType] = staticFiles[url.pathname];

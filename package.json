@@ -30,6 +30,10 @@
     "test:cashier-invoice-integrity": "node --experimental-default-type=module --test tests/cashierInvoiceIntegrity.test.js",
     "test:commercial-waiver": "node --experimental-default-type=module --test tests/commercialWaiverSettlement.test.js",
     "test:waiter-item-transfer": "node --experimental-default-type=module --test tests/waiterItemTransfer.test.js",
-    "test:invoice-correction": "node --experimental-default-type=module --test tests/invoiceCorrectionModel.test.js tests/invoiceCorrectionDocumentModel.test.js"
+    "test:invoice-correction": "node --experimental-default-type=module --test tests/invoiceCorrectionModel.test.js tests/invoiceCorrectionDocumentModel.test.js",
+    "test:restaurant:e2e": "node --env-file-if-exists=server/.env e2e/run.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0"
   }
 }

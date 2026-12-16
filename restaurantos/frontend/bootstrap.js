@@ -108,6 +108,70 @@ export function startModularApp(options = {}) {
       'tax_configurations'
     ];
 
+    const ROLE_RESTRICTED_HYDRATE = {
+      'role-cashier': new Set([
+        'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
+        'menu_catalog', 'inventory', 'storage_locations', 'stock_balances',
+        'inventory_categories', 'inventory_uoms', 'kitchen_menu_items', 'orders',
+        'table_sessions', 'bill_revisions', 'invoices', 'payments', 'session_audit_logs',
+        'retail_products', 'retail_sales', 'cash_registers', 'register_transactions',
+        'retail_categories', 'shift_registers', 'tax_configurations'
+      ]),
+      'role-waiter': new Set([
+        'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
+        'menu_catalog', 'kitchen_menu_items', 'inventory_categories', 'inventory_uoms',
+        'storage_locations', 'orders', 'table_sessions', 'bill_revisions', 'invoices',
+        'tax_configurations'
+      ]),
+      'role-chef': new Set([
+        'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
+        'menu_catalog', 'kitchen_menu_items', 'inventory', 'recipes', 'recipe_ingredients',
+        'stock_balances', 'production_batches', 'inventory_requests', 'stock_requisitions',
+        'inventory_categories', 'inventory_uoms', 'storage_locations', 'orders',
+        'table_sessions', 'tax_configurations'
+      ]),
+      'role-bartender': new Set([
+        'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
+        'menu_catalog', 'kitchen_menu_items', 'inventory', 'recipes', 'recipe_ingredients',
+        'stock_balances', 'production_batches', 'inventory_requests', 'stock_requisitions',
+        'inventory_categories', 'inventory_uoms', 'storage_locations', 'orders',
+        'table_sessions', 'tax_configurations'
+      ]),
+      'role-retail-manager': new Set([
+        'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
+        'inventory', 'storage_locations', 'stock_balances', 'inventory_requests',
+        'stock_requisitions', 'inventory_categories', 'inventory_uoms', 'retail_products',
+        'retail_sales', 'retail_categories', 'tax_configurations'
+      ]),
+      'role-inventory': new Set([
+        'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
+        'menu_catalog', 'inventory', 'suppliers', 'storage_locations', 'stock_balances',
+        'purchase_orders', 'goods_receipt_notes', 'inventory_requests', 'inventory_categories',
+        'inventory_uoms', 'stock_issues', 'stock_transfers', 'stock_adjustments',
+        'stock_counts', 'supplier_catalog', 'kitchen_menu_items', 'recipes',
+        'recipe_ingredients', 'production_batches', 'stock_transactions',
+        'stock_requisitions', 'retail_products', 'retail_categories', 'tax_configurations'
+      ]),
+      'role-ca': new Set([
+        'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
+        'menu_catalog', 'inventory', 'suppliers', 'storage_locations', 'stock_balances',
+        'purchase_orders', 'goods_receipt_notes', 'inventory_categories', 'inventory_uoms',
+        'supplier_catalog', 'kitchen_menu_items', 'recipes', 'recipe_ingredients',
+        'stock_transactions', 'table_sessions', 'bill_revisions', 'invoices', 'payments',
+        'session_audit_logs', 'retail_products', 'retail_sales', 'cash_registers',
+        'register_transactions', 'retail_categories', 'shift_registers', 'tax_configurations'
+      ])
+    };
+
+    const getHydrateSetForRole = (roleId) => {
+      const normalized = String(roleId || '').trim().toLowerCase();
+      if (!normalized || ['role-manager', 'role-admin', 'role-owner', 'role-superadmin'].includes(normalized)) {
+        return HYDRATE_SET;
+      }
+      const allow = ROLE_RESTRICTED_HYDRATE[normalized];
+      return allow ? HYDRATE_SET.filter(col => allow.has(col)) : HYDRATE_SET.filter(col => ROLE_RESTRICTED_HYDRATE['role-waiter'].has(col));
+    };
+
     const dg = appGraph.platform.dataGateway;
     if (dg && typeof dg.hydrateCollections === 'function') {
       // Collections readable with the public anon key even pre-login (read-only
@@ -118,7 +182,7 @@ export function startModularApp(options = {}) {
         'suppliers', 'tax_configurations'
       ];
 
-      const hydrate = (tenantId) => dg.hydrateCollections(HYDRATE_SET, tenantId || 'tenant_h0qc7wf')
+      const hydrate = (tenantId, roleId = null) => dg.hydrateCollections(getHydrateSetForRole(roleId), tenantId || 'tenant_h0qc7wf')
         .then(res => {
           console.log('☁️ [DataGateway] Pre-hydrated domain collections from cloud:', Object.keys(res));
           if (lanMode && appGraph.platform.eventBus) {
@@ -136,11 +200,12 @@ export function startModularApp(options = {}) {
       // Otherwise only pull the anon-readable config so the shell has menu/tax
       // structure, and DEFER the business hydrate to auth:session_started.
       if (restoredToken) {
-        hydrate('tenant_h0qc7wf');
+        const restoredSession = appGraph.platform.authEngine?.getCurrentSession?.();
+        hydrate(restoredSession?.tenantId || 'tenant_h0qc7wf', restoredSession?.roleId || null);
         if (lanMode && appGraph.platform.realtime && typeof appGraph.platform.realtime.connect === 'function') {
           appGraph.platform.realtime.connect();
         }
-      } else {
+      } else if (!lanMode) {
         hydrateConfig('tenant_h0qc7wf');
       }
 
@@ -150,7 +215,7 @@ export function startModularApp(options = {}) {
       if (appGraph.platform.eventBus && typeof appGraph.platform.eventBus.subscribe === 'function') {
         appGraph.platform.eventBus.subscribe('auth:session_started', (envelope) => {
           const session = (envelope && envelope.payload) ? envelope.payload : envelope;
-          hydrate(session && session.tenantId);
+          hydrate(session && session.tenantId, session && session.roleId);
           if (appGraph.platform.realtime && typeof appGraph.platform.realtime.connect === 'function') {
             appGraph.platform.realtime.connect({ force: true });
           }
