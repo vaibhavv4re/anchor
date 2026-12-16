@@ -1,5 +1,16 @@
-// Auto-generated from local anchor_lan PostgreSQL schema.
-// Excludes anchor_local_sessions, anchor_idempotency_keys, anchor_local_sync_state, anchor_schema_migrations, and staff.pin_hash.
+// Explicit replication manifest for local anchor_lan -> Supabase cloud replica.
+// Excludes authentication secrets, device credentials, sessions, and local sync/realtime infra.
+
+export const EXCLUDED_FROM_REPLICATION = [
+  "anchor_local_sessions",
+  "anchor_local_device_sessions",
+  "anchor_local_print_agents",
+  "anchor_idempotency_keys",
+  "anchor_local_sync_state",
+  "anchor_local_sync_outbox",
+  "anchor_local_realtime_events",
+  "anchor_schema_migrations"
+];
 
 export const SYNC_TABLES = [
   {
@@ -167,6 +178,14 @@ export const SYNC_TABLES = [
     "omitCols": []
   },
   {
+    "table": "anchor_local_payment_allocations",
+    "pk": [
+      "id"
+    ],
+    "cursorCol": "created_at",
+    "omitCols": []
+  },
+  {
     "table": "anchor_local_payments",
     "pk": [
       "id"
@@ -269,6 +288,14 @@ export const SYNC_TABLES = [
       "id"
     ],
     "cursorCol": "created_at",
+    "omitCols": []
+  },
+  {
+    "table": "anchor_local_settlements",
+    "pk": [
+      "id"
+    ],
+    "cursorCol": "updated_at",
     "omitCols": []
   },
   {
@@ -426,3 +453,5 @@ export const SYNC_TABLES = [
     "omitCols": []
   }
 ];
+
+export const SYNC_TABLE_MAP = new Map(SYNC_TABLES.map((entry) => [entry.table, entry]));

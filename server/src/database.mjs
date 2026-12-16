@@ -17,7 +17,8 @@ export const ORDERED_FILE_MIGRATIONS = [
   "013_settlement_fingerprint",
   "014_settlement_round_off",
   "015_inventory_integrity",
-  "016_printing_reliability"
+  "016_printing_reliability",
+  "017_realtime_and_sync_outbox"
 ];
 
 export async function runMigrationsWithClient(client, readSqlFile = (name) => readFile(new URL(`./migrations/${name}.sql`, import.meta.url), "utf8")) {
@@ -83,6 +84,22 @@ export function createDatabase(databaseUrl) {
         await client.query("ROLLBACK");
         throw error;
       } finally { client.release(); }
+    },
+    async withAdvisoryLock(lockKey, work) {
+      const client = await pool.connect();
+      let acquired = false;
+      try {
+        const res = await client.query("SELECT pg_try_advisory_lock($1) AS acquired", [lockKey]);
+        acquired = Boolean(res.rows[0]?.acquired);
+        if (!acquired) return { acquired: false, result: null };
+        const result = await work(client);
+        return { acquired: true, result };
+      } finally {
+        if (acquired) {
+          await client.query("SELECT pg_advisory_unlock($1)", [lockKey]).catch(() => {});
+        }
+        client.release();
+      }
     },
     async ping() {
       const result = await pool.query("SELECT 1 AS ok");

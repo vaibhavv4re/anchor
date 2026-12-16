@@ -28,7 +28,7 @@ import { canAccessCollection } from "./security/collectionPermissions.mjs";
 import { transitionTicketState } from "./services/ticketStateService.mjs";
 import { readSyncConfig } from "./syncConfig.mjs";
 import { SYNC_TABLES } from "./syncManifest.mjs";
-import { runSyncCycle } from "./syncWorker.mjs";
+import { runSyncCycle, runOutboxSyncCycle } from "./syncWorker.mjs";
 import { errorLogService } from "./services/errorLogService.mjs";
 import { buildDailyChopdiReport } from "./services/chopdiService.mjs";
 
@@ -76,6 +76,9 @@ export function buildOrderFingerprint(sessionId, lines) {
 }
 
 export function createLocalApi(database, { realtime = null } = {}) {
+  if (realtime && typeof realtime.attachDatabase === "function") {
+    realtime.attachDatabase(database);
+  }
   const printAgents = new Map();
   let syncInProgress = false;
   const AGENT_ONLINE_WINDOW_MS = 35000;
@@ -89,6 +92,10 @@ export function createLocalApi(database, { realtime = null } = {}) {
     const header = request.headers.authorization || "";
     let token = header.startsWith("Bearer ") ? header.slice(7) : "";
     if (!token && url && url.pathname === "/api/events/stream") {
+      const ticket = String(url.searchParams.get("ticket") || "");
+      if (ticket) {
+        return realtime?.consumeStreamTicket?.(ticket) || null;
+      }
       token = String(url.searchParams.get("token") || "");
     }
     if (!token || token.length > 256) return null;
@@ -232,9 +239,21 @@ export function createLocalApi(database, { realtime = null } = {}) {
         return send(response,403,{error:"DEVICE_SCOPE_FORBIDDEN",path:url.pathname});
       }
     }
+    if(request.method==="POST"&&url.pathname==="/api/events/ticket"){
+      if(!realtime||typeof realtime.issueStreamTicket!=="function")return send(response,503,{error:"REALTIME_UNAVAILABLE"});
+      const issued=realtime.issueStreamTicket({
+        tenantId:actor.tenant_id,
+        staffId:actor.staff_id,
+        roleId:actor.role_id,
+        principalType:actor.principal_type||"STAFF"
+      });
+      return send(response,201,issued);
+    }
+
     if(request.method==="GET"&&url.pathname==="/api/events/stream"){
       if(!realtime)return send(response,503,{error:"REALTIME_UNAVAILABLE"});
-      realtime.subscribe(actor.tenant_id,actor.staff_id,response);
+      const lastEventId=request.headers["last-event-id"]||url.searchParams.get("lastEventId")||null;
+      realtime.subscribe(actor.tenant_id,actor.staff_id,response,{lastEventId});
       return;
     }
     if(request.method==="POST"&&url.pathname==="/api/auth/logout"){
@@ -1393,29 +1412,52 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const cfg=readSyncConfig();
       const stateRes=await database.query("SELECT table_name,last_synced_at::text AS last_synced_at,last_row_count,total_synced,last_error,updated_at FROM anchor_local_sync_state");
       const stateMap=new Map(stateRes.rows.map(r=>[r.table_name,r]));
+      let outboxSummary={queueDepth:0,oldestUnackedAt:null,oldestUnackedAgeSeconds:0,failedCount:0};
+      const outboxByTable=new Map();
+      try{
+        const obAgg=await database.query(
+          `SELECT COUNT(*)::int AS queue_depth,
+                  MIN(created_at)::text AS oldest_unacked_at,
+                  COALESCE(EXTRACT(EPOCH FROM (NOW() - MIN(created_at)))::int, 0) AS oldest_age_seconds,
+                  COUNT(*) FILTER (WHERE last_error IS NOT NULL)::int AS failed_count
+           FROM anchor_local_sync_outbox
+           WHERE acked_at IS NULL`
+        );
+        const aggRow=obAgg.rows[0]||{};
+        outboxSummary={
+          queueDepth:Number(aggRow.queue_depth||0),
+          oldestUnackedAt:aggRow.oldest_unacked_at||null,
+          oldestUnackedAgeSeconds:Number(aggRow.oldest_age_seconds||0),
+          failedCount:Number(aggRow.failed_count||0)
+        };
+        const obTbl=await database.query(
+          `SELECT table_name, COUNT(*)::int AS pending_count,
+                  MAX(last_error) AS last_error
+           FROM anchor_local_sync_outbox
+           WHERE acked_at IS NULL
+           GROUP BY table_name`
+        );
+        for(const r of obTbl.rows){
+          outboxByTable.set(r.table_name,{pendingCount:Number(r.pending_count||0),lastError:r.last_error||null});
+        }
+      }catch{}
       const tables=[];
       let totalPending=0;
       let errorCount=0;
       let lastSyncedAt=null;
       for(const spec of SYNC_TABLES){
         const st=stateMap.get(spec.table)||null;
+        const ob=outboxByTable.get(spec.table)||null;
         const cntRes=await database.query(`SELECT COUNT(*)::int AS cnt FROM "${spec.table}"`);
         const localCount=cntRes.rows[0]?.cnt||0;
-        let pendingCount=0;
-        if(localCount>0){
-          if(st?.last_synced_at&&spec.cursorCol){
-            const pRes=await database.query(`SELECT COUNT(*)::int AS cnt FROM "${spec.table}" WHERE "${spec.cursorCol}" > $1`,[st.last_synced_at]);
-            pendingCount=pRes.rows[0]?.cnt||0;
-          }else if(!st?.last_synced_at){
-            pendingCount=localCount;
-          }
-        }
+        const pendingCount=ob?ob.pendingCount:0;
         if(st?.last_synced_at&&(!lastSyncedAt||new Date(st.last_synced_at)>new Date(lastSyncedAt))){
           lastSyncedAt=st.last_synced_at;
         }
-        if(st?.last_error)errorCount++;
+        const effectiveError=ob?.lastError||st?.last_error||null;
+        if(effectiveError)errorCount++;
         totalPending+=pendingCount;
-        const status=st?.last_error?"ERROR":pendingCount>0?"PENDING":localCount===0?"EMPTY":"SYNCED";
+        const status=effectiveError?"ERROR":pendingCount>0?"PENDING":localCount===0?"EMPTY":"SYNCED";
         tables.push({
           table:spec.table,
           localCount,
@@ -1423,7 +1465,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
           lastRowCount:st?.last_row_count||0,
           totalSynced:Number(st?.total_synced||0),
           lastSyncedAt:st?.last_synced_at||null,
-          lastError:st?.last_error||null,
+          lastError:effectiveError,
           status
         });
       }
@@ -1439,6 +1481,10 @@ export function createLocalApi(database, { realtime = null } = {}) {
         syncInProgress,
         lastSyncedAt,
         pendingRows:totalPending,
+        outboxQueueDepth:outboxSummary.queueDepth,
+        oldestUnackedAt:outboxSummary.oldestUnackedAt,
+        oldestUnackedAgeSeconds:outboxSummary.oldestUnackedAgeSeconds,
+        failedOutboxCount:outboxSummary.failedCount,
         errorCount,
         totalTables:SYNC_TABLES.length,
         tables
@@ -1456,14 +1502,22 @@ export function createLocalApi(database, { realtime = null } = {}) {
       syncInProgress=true;
       emit(actor.tenant_id,"SYNC_UPDATED",{syncInProgress:true});
       try{
-        const summary=await runSyncCycle({
-          database,
-          supabaseUrl:cfg.supabaseUrl,
-          secretKey:cfg.secretKey,
-          batchSize:cfg.batchSize,
-          full,
-          dryRun:false
-        });
+        const summary=full
+          ? await runSyncCycle({
+              database,
+              supabaseUrl:cfg.supabaseUrl,
+              secretKey:cfg.secretKey,
+              batchSize:cfg.batchSize,
+              full:true,
+              dryRun:false
+            })
+          : await runOutboxSyncCycle({
+              database,
+              supabaseUrl:cfg.supabaseUrl,
+              secretKey:cfg.secretKey,
+              batchSize:cfg.batchSize,
+              dryRun:false
+            });
         emit(actor.tenant_id,"SYNC_UPDATED",{syncInProgress:false,rowsSynced:summary.rowsSynced,errors:summary.errors.length});
         if(Array.isArray(summary.errors)&&summary.errors.length){
           for(const e of summary.errors){
