@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
-  Opens Windows Firewall inbound TCP port 4100 for Anchor LAN API on Private networks.
-  Must be run from an elevated (Administrator) PowerShell prompt.
+  Manages Windows Firewall inbound TCP port 4100 for Anchor LAN API on Private networks,
+  restricted strictly to LocalSubnet. Must be run as Administrator.
 #>
 param(
   [int]$Port = 4100,
-  [string]$RuleName = "Anchor LAN API (TCP 4100)"
+  [string]$RuleName = "Anchor LAN API (TCP 4100)",
+  [switch]$Disable
 )
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -19,12 +20,18 @@ if ($existing) {
   Remove-NetFirewallRule -DisplayName $RuleName | Out-Null
 }
 
+if ($Disable) {
+  Write-Host "Firewall rule '$RuleName' removed (loopback-only mode)." -ForegroundColor Yellow
+  exit 0
+}
+
 New-NetFirewallRule `
   -DisplayName $RuleName `
   -Direction Inbound `
   -Protocol TCP `
   -LocalPort $Port `
+  -RemoteAddress LocalSubnet `
   -Action Allow `
   -Profile Private | Out-Null
 
-Write-Host "Firewall rule '$RuleName' enabled for Private network on TCP $Port." -ForegroundColor Green
+Write-Host "Firewall rule '$RuleName' enabled for Private network (LocalSubnet only) on TCP $Port." -ForegroundColor Green

@@ -42,6 +42,21 @@ export function createHttpServer({ database, realtime = createRealtimeHub(), sta
         return sendJson(response,503,{status:"not_ready",checks:{postgres:false},mode:"local-only"});
       }
     }
+    if (request.method === "GET" && url.pathname === "/health/compatibility") {
+      let schemaVersion = null;
+      try {
+        const r = await database.query("SELECT version FROM anchor_schema_migrations ORDER BY version DESC LIMIT 1");
+        schemaVersion = r.rows?.[0]?.version || null;
+      } catch {}
+      return sendJson(response, 200, {
+        serverVersion: "0.1.0",
+        schemaVersion,
+        minAgentVersion: "1.0.0",
+        minClientVersion: "1.0.0",
+        host: process.env.HOST || "127.0.0.1",
+        port: Number(process.env.PORT || 4100)
+      });
+    }
     const staticFiles = {
       "/": ["../public/index.html", "text/html; charset=utf-8"],
       "/lan": ["../public/index.html", "text/html; charset=utf-8"],

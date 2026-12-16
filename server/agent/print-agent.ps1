@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ServerUrl = $ServerUrl.TrimEnd('/')
+$AgentVersion = '1.1.0'
 
 if (-not (Test-Path $CredPath)) {
   throw "Device credential file not found at '$CredPath'. Run install-print-agent-task.ps1 to provision this print agent."
@@ -87,7 +88,7 @@ public class AnchorRawPrinter {
 "@
 
 function Get-LanToken {
-  $body = @{ deviceId = $DeviceId; deviceSecret = $DeviceSecret } | ConvertTo-Json -Compress
+  $body = @{ deviceId = $DeviceId; deviceSecret = $DeviceSecret; agentVersion = $AgentVersion } | ConvertTo-Json -Compress
   $res = Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/print-agents/auth" -ContentType 'application/json' -Body $body
   if ($res.device -and $res.device.agentId) {
     $script:AgentId = [string]$res.device.agentId
@@ -95,7 +96,7 @@ function Get-LanToken {
   return $res.token
 }
 
-Write-Host "[anchor-print-agent] DeviceId=$DeviceId AgentId=$AgentId Server=$ServerUrl"
+Write-Host "[anchor-print-agent] v$AgentVersion DeviceId=$DeviceId AgentId=$AgentId Server=$ServerUrl"
 Write-Host "[anchor-print-agent] Local Windows printers installed on this PC:"
 try {
   Get-Printer | Select-Object Name, PortName, DriverName | Format-Table -AutoSize
@@ -116,6 +117,7 @@ function Send-AgentHeartbeat($authHeaders) {
     $names = Get-InstalledPrinterNames
     $hbBody = @{
       agentId = $AgentId
+      agentVersion = $AgentVersion
       hostname = $env:COMPUTERNAME
       printers = $names
     } | ConvertTo-Json -Compress
@@ -142,11 +144,30 @@ function Send-JobAckWithRetry($jobId, $ackPayload) {
   return $false
 }
 
-$script:token = Get-LanToken
+$script:token = $null
+$backoffSeconds = 2
+$maxBackoffSeconds = 30
 $lastHeartbeat = [DateTime]::MinValue
-Write-Host "[anchor-print-agent] Authenticated. Listening for silent KOT/BOT/Receipt print jobs..."
+Write-Host "[anchor-print-agent] Starting resilient poll loop..."
 
 while ($true) {
+  if (-not $script:token) {
+    try {
+      $script:token = Get-LanToken
+      $backoffSeconds = 2
+      Write-Host "[anchor-print-agent] Authenticated (v$AgentVersion). Listening for silent KOT/BOT/Receipt print jobs..."
+    } catch {
+      $statusCode = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode.value__ } else { 0 }
+      if ($statusCode -eq 426) {
+        Write-Warning "[anchor-print-agent] Agent version $AgentVersion is unsupported by server; upgrade required. Retrying in ${backoffSeconds}s..."
+      } else {
+        Write-Warning "[anchor-print-agent] Server unavailable at boot/reconnect ($($_.Exception.Message)). Retrying in ${backoffSeconds}s..."
+      }
+      Start-Sleep -Seconds $backoffSeconds
+      $backoffSeconds = [Math]::Min($maxBackoffSeconds, $backoffSeconds * 2)
+      continue
+    }
+  }
   try {
     $headers = @{ Authorization = "Bearer $script:token" }
     if (((Get-Date) - $lastHeartbeat).TotalSeconds -ge 15) {

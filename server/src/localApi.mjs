@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { hashPin, verifyPin, issueToken, tokenHash, generateDeviceSecret, hashSecret, verifySecret } from "./security.mjs";
 import { normalizeRoleId } from "../../businessos/platform/authorization/roleCatalog.js";
@@ -42,6 +43,20 @@ function allowClientLog(key) {
   if (entry.count >= 30) return false;
   entry.count++;
   return true;
+}
+
+const SERVER_PKG = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const SERVER_VERSION = String(SERVER_PKG.version || "0.1.0");
+const MIN_AGENT_VERSION = "1.0.0";
+const MIN_CLIENT_VERSION = "1.0.0";
+
+function compareSemver(a, b) {
+  const pa = String(a || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
 }
 
 const SESSION_HOURS = 12;
@@ -145,6 +160,15 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const body = await readJson(request);
       const deviceId = String(body.deviceId || body.device_id || "").trim();
       const deviceSecret = String(body.deviceSecret || body.secret || "");
+      const agentVersion = body.agentVersion ? String(body.agentVersion).trim().slice(0, 32) : null;
+      if (agentVersion && compareSemver(agentVersion, MIN_AGENT_VERSION) < 0) {
+        return send(response, 426, {
+          error: "AGENT_VERSION_UNSUPPORTED",
+          agentVersion,
+          minAgentVersion: MIN_AGENT_VERSION,
+          serverVersion: SERVER_VERSION
+        });
+      }
       if (!deviceId || deviceSecret.length < 16) {
         const attempt = loginAttempts.get(`dev:${ip}`); attempt.count++;
         return send(response, 400, { error: "INVALID_DEVICE_CREDENTIALS" });
@@ -193,7 +217,8 @@ export function createLocalApi(database, { realtime = null } = {}) {
       return send(response, 200, {
         token: issued.token,
         expiresInSeconds: SESSION_HOURS * 3600,
-        device: { id: dev.id, tenantId: dev.tenant_id, deviceId: dev.device_id, agentId: dev.agent_id, principalType: "PRINT_AGENT" }
+        device: { id: dev.id, tenantId: dev.tenant_id, deviceId: dev.device_id, agentId: dev.agent_id, principalType: "PRINT_AGENT" },
+        compatibility: { serverVersion: SERVER_VERSION, minAgentVersion: MIN_AGENT_VERSION }
       });
     }
 
@@ -1091,6 +1116,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const entry={
         tenantId:actor.tenant_id,
         agentId,
+        agentVersion:body.agentVersion?String(body.agentVersion).trim().slice(0,32):null,
         deviceId:isDevice?actor.device_id:null,
         hostname:String(body.hostname||agentId).trim().slice(0,80),
         printers,
@@ -1122,6 +1148,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
         const ageMs=Math.max(0,nowMs-a.lastSeenMs);
         agents.push({
           agentId:a.agentId,
+          agentVersion:a.agentVersion||null,
           deviceId:a.deviceId||null,
           hostname:a.hostname,
           printers:a.printers,
@@ -1815,6 +1842,40 @@ export function createLocalApi(database, { realtime = null } = {}) {
       }
       const report=await database.transaction(client=>reconcileInventoryLedger(client,{tenantId:actor.tenant_id}));
       return send(response,200,report);
+    }
+
+    if(request.method==="GET"&&url.pathname==="/api/system/diagnostics"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      let postgresOk=false;
+      let schemaVersion=null;
+      try{
+        postgresOk=await database.ping();
+        const mRes=await database.query("SELECT version FROM anchor_schema_migrations ORDER BY version DESC LIMIT 1");
+        schemaVersion=mRes.rows?.[0]?.version||null;
+      }catch{
+        postgresOk=false;
+      }
+      const nowMs=Date.now();
+      const onlineAgents=[];
+      for(const a of printAgents.values()){
+        if(a.tenantId===actor.tenant_id&&nowMs-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS){
+          onlineAgents.push({agentId:a.agentId,agentVersion:a.agentVersion||null,hostname:a.hostname});
+        }
+      }
+      return send(response,200,{
+        serverVersion:SERVER_VERSION,
+        schemaVersion,
+        minAgentVersion:MIN_AGENT_VERSION,
+        minClientVersion:MIN_CLIENT_VERSION,
+        host:process.env.HOST||"127.0.0.1",
+        port:Number(process.env.PORT||4100),
+        postgresOk,
+        onlinePrintAgents:onlineAgents,
+        recentErrorCount:errorLogService.query({limit:50}).total||0
+      });
     }
 
     if(request.method==="GET"&&url.pathname==="/api/orders"){
