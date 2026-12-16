@@ -12,7 +12,16 @@ import {
   recordApprovedAdjustment,
   reconcileInventoryLedger
 } from "./services/inventoryService.mjs";
-import { enqueueTicketPrintJobs, formatTestSlipEscPos, sendRawTcp9100 } from "./services/printService.mjs";
+import {
+  enqueueTicketPrintJobs,
+  formatTestSlipEscPos,
+  sendRawTcp9100,
+  claimPendingPrintJobs,
+  retryPrintJob,
+  enqueueCashierReceiptPrintJobs,
+  dispatchRawTcpJob,
+  dispatchRawTcpJobsIfNeeded
+} from "./services/printService.mjs";
 import { listCollection, upsertCollectionRecord, deleteCollectionRecord, SUPPORTED_COLLECTIONS } from "./services/collectionRouter.mjs";
 import { canAccessCollection } from "./security/collectionPermissions.mjs";
 import { transitionTicketState } from "./services/ticketStateService.mjs";
@@ -315,6 +324,11 @@ export function createLocalApi(database, { realtime = null } = {}) {
         return payload;
       });
       if(!order.replayed){
+        if(Array.isArray(order.printJobs)&&order.printJobs.length){
+          await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:order.printJobs}).catch(err=>{
+            errorLogService.record({level:"WARN",source:"PRINT",code:"RAW_TCP_DISPATCH_ERROR",message:err.message,actorId:actor.staff_id,tenantId:actor.tenant_id,error:err});
+          });
+        }
         emit(actor.tenant_id,"ORDER_CONFIRMED",{orderId:order.id,sessionId:order.sessionId,ticketCount:order.tickets?.length||0});
         emit(actor.tenant_id,"TICKET_UPDATED",{action:"CREATED",orderId:order.id});
         if(Array.isArray(order.printJobs)&&order.printJobs.length){
@@ -372,6 +386,10 @@ export function createLocalApi(database, { realtime = null } = {}) {
               if(tkStatus==="READY"||tkStatus==="SERVED"||hasReadyItem){
                 await consumeInventoryForReadyTicket(client,{tenantId:actor.tenant_id,ticket:{id:String(tid),order_id:orderId,station,status:tkStatus,payload:tk},actorId:actor.staff_id});
               }
+              if(tkStatus==="QUEUED"){
+                const enq=await enqueueTicketPrintJobs(client,{tenantId:actor.tenant_id,order:{...nextPayload,id:orderId,waiterName:actor.name},tickets:[tk]});
+                if(enq.length)nextPayload.printJobs=[...(Array.isArray(nextPayload.printJobs)?nextPayload.printJobs:[]),...enq];
+              }
               const cancelledLineIds=Array.isArray(tk.items)
                 ?tk.items.filter(it=>String(it?.itemStatus||it?.status||"").toUpperCase()==="CANCELLED"||it?.cancelled).map(it=>String(it?.id||it?.lineItemId||"")).filter(Boolean)
                 :[];
@@ -402,6 +420,11 @@ export function createLocalApi(database, { realtime = null } = {}) {
         }
         return nextPayload;
       });
+      if(Array.isArray(updatedOrder.printJobs)&&updatedOrder.printJobs.length){
+        await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:updatedOrder.printJobs}).catch(err=>{
+          errorLogService.record({level:"WARN",source:"PRINT",code:"RAW_TCP_DISPATCH_ERROR",message:err.message,actorId:actor.staff_id,tenantId:actor.tenant_id,error:err});
+        });
+      }
       emit(actor.tenant_id,"ORDER_UPDATED",{orderId,sessionId:updatedOrder.sessionId,orderStatus:updatedOrder.orderStatus});
       emit(actor.tenant_id,"TICKET_UPDATED",{action:"ORDER_SYNCED",orderId});
       return send(response,200,{order:updatedOrder});
@@ -769,11 +792,34 @@ export function createLocalApi(database, { realtime = null } = {}) {
           registerId:body.registerId||body.register_id||null
         });
       });
+      let receiptPrint=null;
       if(!settled.replayed){
         emit(actor.tenant_id,"SESSION_SETTLED",{sessionId:settleMatch[1],settlementId:settled.settlementId});
         emit(actor.tenant_id,"FLOOR_UPDATED",{action:"PAYMENT_RECEIVED",sessionId:settleMatch[1]});
+        try{
+          const nowMs=Date.now();
+          const onlineAgents=new Set();
+          for(const a of printAgents.values()){
+            if(a.tenantId===actor.tenant_id&&nowMs-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS){
+              onlineAgents.add(String(a.agentId||"").trim().toLowerCase());
+            }
+          }
+          receiptPrint=await database.transaction(client=>enqueueCashierReceiptPrintJobs(client,{
+            tenantId:actor.tenant_id,
+            settlementId:settled.settlementId,
+            autoPrintOnly:true,
+            onlineAgents
+          }));
+          if(receiptPrint.jobs.length){
+            await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:receiptPrint.jobs});
+            emit(actor.tenant_id,"PRINT_JOB_QUEUED",{count:receiptPrint.jobs.length,station:"CASHIER",settlementId:settled.settlementId});
+          }
+        }catch(printErr){
+          errorLogService.record({level:"WARN",source:"PRINT",code:"SETTLE_RECEIPT_PRINT_ERROR",message:printErr.message,actorId:actor.staff_id,tenantId:actor.tenant_id,error:printErr});
+          receiptPrint={jobs:[],fallbackToBrowser:true,reason:printErr.message||"RECEIPT_PRINT_FAILED"};
+        }
       }
-      return send(response,settled.replayed?200:201,settled);
+      return send(response,settled.replayed?200:201,receiptPrint?{...settled,receiptPrint}:settled);
     }
 
     if(request.method==="GET"&&url.pathname==="/api/invoices"){
@@ -1094,7 +1140,8 @@ export function createLocalApi(database, { realtime = null } = {}) {
         database.query("SELECT * FROM anchor_local_printers WHERE tenant_id=$1 ORDER BY station,name",[actor.tenant_id]),
         database.query(
           `SELECT j.id,j.printer_id,p.name AS printer_name,p.target AS printer_target,p.agent_id,
-                  j.station,j.document_type,j.reference_id,j.status,j.attempts,j.last_error,j.created_at,j.printed_at
+                  j.station,j.document_type,j.reference_id,j.status,j.attempts,j.outcome_uncertain,
+                  j.claimed_by_device_id,j.lease_expires_at,j.spooler_accepted_at,j.last_error,j.created_at,j.printed_at
            FROM anchor_local_print_jobs j
            JOIN anchor_local_printers p ON p.id=j.printer_id
            WHERE j.tenant_id=$1 ORDER BY j.created_at DESC LIMIT 50`,
@@ -1183,25 +1230,12 @@ export function createLocalApi(database, { realtime = null } = {}) {
         return send(response,403,{error:"AGENT_MISMATCH"});
       }
       const effectiveAgentId=isDevice?String(actor.agent_id||"").trim():requestedAgentId;
-      const jobs=await database.transaction(async client=>{
-        const res=await client.query(
-          `SELECT j.id,j.printer_id,p.name AS printer_name,p.target,p.agent_id,j.station,j.document_type,j.reference_id,j.escpos_base64,j.attempts
-           FROM anchor_local_print_jobs j
-           JOIN anchor_local_printers p ON p.id=j.printer_id
-           WHERE j.tenant_id=$1 AND j.status='QUEUED' AND p.enabled=TRUE AND p.transport='WINDOWS_SPOOLER'
-             AND (
-               ($3=TRUE AND LOWER(COALESCE(p.agent_id,''))=LOWER($2))
-               OR ($3=FALSE AND ($2='' OR p.agent_id IS NULL OR p.agent_id='' OR LOWER(p.agent_id)=LOWER($2)))
-             )
-           ORDER BY j.created_at ASC LIMIT 20 FOR UPDATE OF j SKIP LOCKED`,
-          [actor.tenant_id,effectiveAgentId,isDevice]
-        );
-        if(res.rowCount){
-          const ids=res.rows.map(r=>r.id);
-          await client.query("UPDATE anchor_local_print_jobs SET status='DISPATCHED',attempts=attempts+1,updated_at=NOW() WHERE id=ANY($1::text[])",[ids]);
-        }
-        return res.rows;
-      });
+      const jobs=await database.transaction(client=>claimPendingPrintJobs(client,{
+        tenantId:actor.tenant_id,
+        agentId:effectiveAgentId,
+        deviceId:isDevice?actor.device_id:null,
+        isDevice
+      }));
       return send(response,200,{jobs});
     }
 
@@ -1209,7 +1243,9 @@ export function createLocalApi(database, { realtime = null } = {}) {
     if(request.method==="POST"&&jobAckMatch){
       const body=await readJson(request);
       const status=String(body.status||"").toUpperCase();
-      if(!["PRINTED","FAILED","QUEUED"].includes(status))return send(response,400,{error:"INVALID_JOB_STATUS"});
+      if(!["SPOOLER_ACCEPTED","PRINTED","FAILED","OUTCOME_UNCERTAIN","QUEUED"].includes(status)){
+        return send(response,400,{error:"INVALID_JOB_STATUS"});
+      }
       const jobId=jobAckMatch[1];
       const updatedJob=await database.transaction(async client=>{
         const found=await client.query(
@@ -1226,11 +1262,19 @@ export function createLocalApi(database, { realtime = null } = {}) {
             throw httpError(403,"PRINTER_NOT_ASSIGNED_TO_DEVICE");
           }
         }
+        const isSpoolAccepted=status==="SPOOLER_ACCEPTED"||status==="PRINTED";
+        const isUncertain=status==="OUTCOME_UNCERTAIN";
         const upd=await client.query(
           `UPDATE anchor_local_print_jobs
-           SET status=$1,last_error=$2,printed_at=CASE WHEN $1='PRINTED' THEN NOW() ELSE printed_at END,updated_at=NOW()
-           WHERE tenant_id=$3 AND id=$4 RETURNING id,printer_id,station,status,last_error`,
-          [status,body.error?String(body.error).slice(0,500):null,actor.tenant_id,jobId]
+           SET status=$1,
+               last_error=$2,
+               outcome_uncertain=$3,
+               lease_expires_at=NULL,
+               spooler_accepted_at=CASE WHEN $4=TRUE THEN COALESCE(spooler_accepted_at,NOW()) ELSE spooler_accepted_at END,
+               printed_at=CASE WHEN $1='PRINTED' THEN NOW() ELSE printed_at END,
+               updated_at=NOW()
+           WHERE tenant_id=$5 AND id=$6 RETURNING id,printer_id,station,status,outcome_uncertain,spooler_accepted_at,last_error`,
+          [status,body.error?String(body.error).slice(0,500):null,isUncertain,isSpoolAccepted,actor.tenant_id,jobId]
         );
         await client.query(
           "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'PRINT_JOB_ACK','print_job',$3,$4::jsonb)",
@@ -1243,6 +1287,10 @@ export function createLocalApi(database, { realtime = null } = {}) {
     }
 
     if(request.method==="POST"&&url.pathname==="/api/print-jobs/reprint"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
       const body=await readJson(request);
       const orderId=String(body.orderId||"").trim();
       if(!orderId)return send(response,400,{error:"ORDER_ID_REQUIRED"});
@@ -1251,9 +1299,64 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const ord=ordRes.rows[0].payload||{};
       const tickets=Array.isArray(ord.tickets)?ord.tickets:[];
       const filtered=body.ticketId?tickets.filter(t=>(t.ticketId||t.id)===body.ticketId):tickets;
-      const jobs=await database.transaction(client=>enqueueTicketPrintJobs(client,{tenantId:actor.tenant_id,order:ord,tickets:filtered,reprint:true}));
-      if(jobs.length)emit(actor.tenant_id,"PRINT_JOB_QUEUED",{orderId,count:jobs.length});
+      const jobs=await database.transaction(async client=>{
+        const enqueued=await enqueueTicketPrintJobs(client,{tenantId:actor.tenant_id,order:ord,tickets:filtered,reprint:true});
+        await client.query(
+          "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'PRINT_JOB_REPRINT','order',$3,$4::jsonb)",
+          [actor.tenant_id,actor.staff_id,orderId,JSON.stringify({ticketId:body.ticketId||null,jobCount:enqueued.length})]
+        );
+        return enqueued;
+      });
+      if(jobs.length){
+        await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs});
+        emit(actor.tenant_id,"PRINT_JOB_QUEUED",{orderId,count:jobs.length});
+      }
       return send(response,201,{jobs});
+    }
+
+    const jobRetryMatch=url.pathname.match(/^\/api\/print-jobs\/([A-Za-z0-9._:-]+)\/retry$/);
+    if(request.method==="POST"&&jobRetryMatch){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const body=await readJson(request);
+      const retried=await database.transaction(client=>retryPrintJob(client,{
+        tenantId:actor.tenant_id,
+        jobId:jobRetryMatch[1],
+        actorId:actor.staff_id,
+        reason:body.reason||"OPERATOR_RETRY"
+      }));
+      await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:[retried]});
+      emit(actor.tenant_id,"PRINT_JOB_QUEUED",{jobId:retried.id,station:retried.station});
+      return send(response,200,{job:retried});
+    }
+
+    if(request.method==="POST"&&url.pathname==="/api/print-jobs/receipt"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const body=await readJson(request);
+      const nowMs=Date.now();
+      const onlineAgents=new Set();
+      for(const a of printAgents.values()){
+        if(a.tenantId===actor.tenant_id&&nowMs-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS){
+          onlineAgents.add(String(a.agentId||"").trim().toLowerCase());
+        }
+      }
+      const result=await database.transaction(client=>enqueueCashierReceiptPrintJobs(client,{
+        tenantId:actor.tenant_id,
+        settlementId:body.settlementId||null,
+        sessionId:body.sessionId||null,
+        reprint:Boolean(body.reprint),
+        onlineAgents
+      }));
+      if(result.jobs.length){
+        await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:result.jobs});
+        emit(actor.tenant_id,"PRINT_JOB_QUEUED",{count:result.jobs.length,station:"CASHIER"});
+      }
+      return send(response,result.fallbackToBrowser?200:201,result);
     }
 
     // --- Cloud Replica Sync Status & Manual Trigger (/sync UI) ---

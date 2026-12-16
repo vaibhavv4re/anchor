@@ -76,11 +76,20 @@ test("enqueueTicketPrintJobs routes KOT/BOT to matching enabled printers idempot
   assert.equal(first[0].document_type, "KOT");
   assert.equal(first[1].document_type, "BOT");
 
-  // Duplicate initial enqueue with same orderId + station + printer is ignored
-  const second = await enqueueTicketPrintJobs(mockClient, {
+  // Duplicate initial enqueue with same ticketId + station + printer is ignored
+  const duplicate = await enqueueTicketPrintJobs(mockClient, {
     tenantId: "t1",
     order: { id: "ord-1", tableCode: "D-01", orderNumber: "ORD-1" },
-    tickets: [{ id: "kot-2", station: "KITCHEN", items: [{ itemName: "Dal", quantity: 1 }] }]
+    tickets: [{ id: "kot-1", station: "KITCHEN", items: [{ itemName: "Dal", quantity: 1 }] }]
   });
-  assert.equal(second.length, 0);
+  assert.equal(duplicate.length, 0);
+
+  // Adding a new ticket kot-2 to the same order and station IS enqueued
+  const addition = await enqueueTicketPrintJobs(mockClient, {
+    tenantId: "t1",
+    order: { id: "ord-1", tableCode: "D-01", orderNumber: "ORD-1" },
+    tickets: [{ id: "kot-2", station: "KITCHEN", items: [{ itemName: "Roti", quantity: 2 }] }]
+  });
+  assert.equal(addition.length, 1);
+  assert.equal(addition[0].document_type, "KOT");
 });

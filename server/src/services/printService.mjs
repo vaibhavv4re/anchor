@@ -108,9 +108,10 @@ export async function enqueueTicketPrintJobs(client, { tenantId, order = {}, tic
     const ticketId = String(ticket.ticketId || ticket.id || order.id || randomUUID());
 
     for (const printer of matchingPrinters) {
+      const revision = Number(ticket.revision || ticket.dispatchSequence || 1);
       const idempotencyKey = reprint
         ? `${ticketId}:${printer.id}:REPRINT:${randomUUID().slice(0, 8)}`
-        : `${order.id || ticketId}:${station}:${printer.id}:INITIAL`;
+        : `${ticketId}:${station}:${printer.id}:REV_${revision}`;
       const escposBase64 = formatTicketEscPos(ticket, {
         paperWidthMm: printer.paper_width_mm,
         copies: printer.copies,
@@ -120,20 +121,231 @@ export async function enqueueTicketPrintJobs(client, { tenantId, order = {}, tic
       const jobId = `pjob_${randomUUID().slice(0, 12)}`;
       const ins = await client.query(
         `INSERT INTO anchor_local_print_jobs
-         (id, tenant_id, printer_id, station, document_type, reference_id, idempotency_key, payload, escpos_base64, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, 'QUEUED')
+         (id, tenant_id, printer_id, station, document_type, reference_id, idempotency_key, payload, escpos_base64, status, dispatch_sequence)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, 'QUEUED', $10)
          ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
          RETURNING id, printer_id, station, document_type, reference_id, status`,
         [
           jobId, tenantId, printer.id, station, docType, ticketId, idempotencyKey,
-          JSON.stringify({ orderId: order.id || ticket.orderId || null, tableCode: ticket.tableCode || order.tableCode || null }),
-          escposBase64
+          JSON.stringify({ orderId: order.id || ticket.orderId || null, tableCode: ticket.tableCode || order.tableCode || null, revision }),
+          escposBase64,
+          revision
         ]
       );
-      if (ins.rowCount) created.push(ins.rows[0]);
+      if (ins.rowCount) {
+        created.push({
+          ...ins.rows[0],
+          transport: printer.transport,
+          target: printer.target
+        });
+      }
     }
   }
   return created;
+}
+
+export async function reclaimExpiredPrintLeases(client, { tenantId }) {
+  const res = await client.query(
+    `UPDATE anchor_local_print_jobs
+     SET status='OUTCOME_UNCERTAIN',
+         outcome_uncertain=TRUE,
+         last_error=COALESCE(last_error, 'PRINT_LEASE_EXPIRED_OUTCOME_UNCERTAIN'),
+         updated_at=NOW()
+     WHERE tenant_id=$1
+       AND status='DISPATCHED'
+       AND lease_expires_at IS NOT NULL
+       AND lease_expires_at < NOW()
+     RETURNING id, printer_id, station, status, attempts`,
+    [tenantId]
+  );
+  for (const row of res.rows) {
+    await client.query(
+      "INSERT INTO anchor_audit_events (tenant_id, actor_id, action, entity_type, entity_id, details) VALUES ($1, 'System', 'PRINT_JOB_LEASE_EXPIRED', 'print_job', $2, $3::jsonb)",
+      [tenantId, row.id, JSON.stringify({ printerId: row.printer_id, station: row.station, attempts: row.attempts })]
+    );
+  }
+  return res.rows;
+}
+
+export async function claimPendingPrintJobs(client, {
+  tenantId,
+  agentId = "",
+  deviceId = null,
+  isDevice = false,
+  leaseSeconds = 45,
+  limit = 20
+}) {
+  await reclaimExpiredPrintLeases(client, { tenantId });
+
+  const res = await client.query(
+    `SELECT j.id, j.printer_id, p.name AS printer_name, p.target, p.agent_id,
+            j.station, j.document_type, j.reference_id, j.escpos_base64, j.attempts, j.dispatch_sequence
+     FROM anchor_local_print_jobs j
+     JOIN anchor_local_printers p ON p.id=j.printer_id
+     WHERE j.tenant_id=$1 AND j.status='QUEUED' AND p.enabled=TRUE AND p.transport='WINDOWS_SPOOLER'
+       AND (
+         ($3=TRUE AND LOWER(COALESCE(p.agent_id,''))=LOWER($2))
+         OR ($3=FALSE AND ($2='' OR p.agent_id IS NULL OR p.agent_id='' OR LOWER(p.agent_id)=LOWER($2)))
+       )
+     ORDER BY j.created_at ASC LIMIT $4 FOR UPDATE OF j SKIP LOCKED`,
+    [tenantId, agentId, isDevice, limit]
+  );
+  if (res.rowCount) {
+    const ids = res.rows.map((r) => r.id);
+    const claimer = deviceId || agentId || "staff-poll";
+    await client.query(
+      `UPDATE anchor_local_print_jobs
+       SET status='DISPATCHED',
+           attempts=attempts+1,
+           claimed_by_device_id=$2,
+           lease_expires_at=NOW() + ($3 * INTERVAL '1 second'),
+           outcome_uncertain=FALSE,
+           updated_at=NOW()
+       WHERE tenant_id=$1 AND id=ANY($4::text[])`,
+      [tenantId, claimer, leaseSeconds, ids]
+    );
+  }
+  return res.rows;
+}
+
+export async function retryPrintJob(client, { tenantId, jobId, actorId, reason = "OPERATOR_RETRY" }) {
+  const cur = await client.query(
+    "SELECT id, status, printer_id, station, attempts, outcome_uncertain FROM anchor_local_print_jobs WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+    [tenantId, jobId]
+  );
+  if (!cur.rowCount) {
+    const e = new Error("PRINT_JOB_NOT_FOUND"); e.status = 404; throw e;
+  }
+  const job = cur.rows[0];
+  if (!["FAILED", "OUTCOME_UNCERTAIN"].includes(job.status)) {
+    const e = new Error("PRINT_JOB_NOT_RETRYABLE"); e.status = 409; throw e;
+  }
+  const upd = await client.query(
+    `UPDATE anchor_local_print_jobs
+     SET status='QUEUED',
+         outcome_uncertain=FALSE,
+         claimed_by_device_id=NULL,
+         lease_expires_at=NULL,
+         last_error=NULL,
+         dispatch_sequence=dispatch_sequence+1,
+         updated_at=NOW()
+     WHERE tenant_id=$1 AND id=$2
+     RETURNING id, printer_id, station, status, attempts, dispatch_sequence`,
+    [tenantId, jobId]
+  );
+  await client.query(
+    "INSERT INTO anchor_audit_events (tenant_id, actor_id, action, entity_type, entity_id, details) VALUES ($1,$2,'PRINT_JOB_RETRIED','print_job',$3,$4::jsonb)",
+    [tenantId, actorId, jobId, JSON.stringify({ previousStatus: job.status, reason })]
+  );
+  const pRes = await client.query(
+    "SELECT transport, target FROM anchor_local_printers WHERE tenant_id=$1 AND id=$2",
+    [tenantId, upd.rows[0].printer_id]
+  );
+  return {
+    ...upd.rows[0],
+    transport: pRes.rows?.[0]?.transport || null,
+    target: pRes.rows?.[0]?.target || null
+  };
+}
+
+export async function enqueueCashierReceiptPrintJobs(client, {
+  tenantId,
+  settlementId = null,
+  sessionId = null,
+  reprint = false,
+  autoPrintOnly = false,
+  onlineAgents = new Set()
+}) {
+  let sRow = null;
+  if (settlementId) {
+    const sRes = await client.query(
+      "SELECT * FROM anchor_local_settlements WHERE tenant_id=$1 AND id=$2",
+      [tenantId, settlementId]
+    );
+    sRow = sRes.rows[0] || null;
+  } else if (sessionId) {
+    const sRes = await client.query(
+      "SELECT * FROM anchor_local_settlements WHERE tenant_id=$1 AND session_id=$2 AND status='SETTLED' ORDER BY created_at DESC LIMIT 1",
+      [tenantId, sessionId]
+    );
+    sRow = sRes.rows[0] || null;
+  }
+  if (!sRow) {
+    const e = new Error("SETTLEMENT_NOT_FOUND"); e.status = 404; throw e;
+  }
+
+  const invRes = await client.query(
+    "SELECT id, invoice_number, bill_number, bill_class, grand_total, data FROM anchor_local_invoices WHERE tenant_id=$1 AND correlation_id=$2 ORDER BY bill_class",
+    [tenantId, sRow.correlation_id]
+  );
+  const payRes = await client.query(
+    "SELECT payment_method, amount, reference_no FROM anchor_local_payments WHERE tenant_id=$1 AND correlation_id=$2 ORDER BY created_at",
+    [tenantId, sRow.correlation_id]
+  );
+
+  const printersRes = await client.query(
+    `SELECT * FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ${autoPrintOnly ? "AND auto_print=TRUE" : ""}`,
+    [tenantId]
+  );
+  if (!printersRes.rowCount) {
+    return { jobs: [], fallbackToBrowser: true, reason: "NO_CASHIER_PRINTER_CONFIGURED" };
+  }
+
+  const invoices = invRes.rows;
+  const firstInv = invoices[0]?.data || {};
+  const receiptData = {
+    restaurantName: firstInv.restaurantName || "ANCHOR RESTAURANTOS",
+    title: "SETTLEMENT RECEIPT",
+    billNumber: firstInv.billNumber || invoices[0]?.bill_number || sRow.id,
+    invoiceNumber: invoices.map((i) => i.invoice_number).join(" + "),
+    tableCode: firstInv.tableCode || "-",
+    items: invoices.flatMap((i) => (Array.isArray(i.data?.items) ? i.data.items : [])),
+    billTotalBeforeRounding: Number(sRow.bill_total_before_rounding || sRow.grand_total),
+    roundOffAmount: Number(sRow.round_off_amount || 0),
+    grandTotalPayable: Number(sRow.grand_total_payable || sRow.grand_total),
+    payments: payRes.rows.map((p) => ({ paymentMethod: p.payment_method, amount: Number(p.amount) }))
+  };
+
+  const jobs = [];
+  let hasDeliverablePrinter = false;
+  for (const printer of printersRes.rows) {
+    if (printer.transport === "WINDOWS_SPOOLER") {
+      const assigned = String(printer.agent_id || "").trim().toLowerCase();
+      if (assigned && !onlineAgents.has(assigned)) {
+        continue;
+      }
+    }
+    hasDeliverablePrinter = true;
+    const escposBase64 = formatReceiptEscPos(receiptData, {
+      paperWidthMm: printer.paper_width_mm,
+      copies: printer.copies
+    });
+    const idemKey = reprint
+      ? `RECEIPT:${sRow.id}:${printer.id}:REPRINT:${randomUUID().slice(0, 8)}`
+      : `RECEIPT:${sRow.id}:${printer.id}:INITIAL`;
+    const jobId = `pjob_${randomUUID().slice(0, 12)}`;
+    const ins = await client.query(
+      `INSERT INTO anchor_local_print_jobs
+       (id, tenant_id, printer_id, station, document_type, reference_id, idempotency_key, payload, escpos_base64, status)
+       VALUES ($1,$2,$3,'CASHIER','BILL',$4,$5,$6::jsonb,$7,'QUEUED')
+       ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
+       RETURNING id, printer_id, station, document_type, reference_id, status`,
+      [
+        jobId, tenantId, printer.id, sRow.id, idemKey,
+        JSON.stringify({ settlementId: sRow.id, sessionId: sRow.session_id, invoiceNumber: receiptData.invoiceNumber }),
+        escposBase64
+      ]
+    );
+    if (ins.rowCount) {
+      jobs.push({ ...ins.rows[0], transport: printer.transport, target: printer.target });
+    }
+  }
+
+  return {
+    jobs,
+    fallbackToBrowser: !hasDeliverablePrinter,
+    reason: hasDeliverablePrinter ? null : "CASHIER_PRINT_AGENT_OFFLINE"
+  };
 }
 
 export function sendRawTcp9100(target, rawBuffer, timeoutMs = 4000) {
@@ -141,17 +353,75 @@ export function sendRawTcp9100(target, rawBuffer, timeoutMs = 4000) {
     const [host, portStr] = String(target || "").split(":");
     const port = parseInt(portStr || "9100", 10) || 9100;
     if (!host) return reject(new Error("INVALID_PRINTER_HOST"));
+    let transmitted = false;
     const socket = net.createConnection({ host, port });
     socket.setTimeout(timeoutMs);
     socket.once("connect", () => {
-      socket.end(rawBuffer, () => resolve({ ok: true }));
+      transmitted = true;
+      socket.end(rawBuffer, () => resolve({ ok: true, transmitted: true }));
     });
     socket.once("timeout", () => {
       socket.destroy();
-      reject(new Error(`TCP_TIMEOUT:${host}:${port}`));
+      const err = new Error(`TCP_TIMEOUT:${host}:${port}`);
+      err.transmitted = transmitted;
+      reject(err);
     });
-    socket.once("error", (err) => reject(err));
+    socket.once("error", (err) => {
+      err.transmitted = transmitted;
+      reject(err);
+    });
   });
+}
+
+export async function dispatchRawTcpJob(database, { tenantId, job, transportFn = sendRawTcp9100 }) {
+  try {
+    await transportFn(job.target, Buffer.from(job.escpos_base64 || "", "base64"));
+    const res = await database.query(
+      `UPDATE anchor_local_print_jobs
+       SET status='SPOOLER_ACCEPTED', spooler_accepted_at=NOW(), outcome_uncertain=FALSE, updated_at=NOW()
+       WHERE tenant_id=$1 AND id=$2 RETURNING id, printer_id, station, status`,
+      [tenantId, job.id]
+    );
+    return res.rows[0];
+  } catch (err) {
+    const nextStatus = err.transmitted ? "OUTCOME_UNCERTAIN" : "FAILED";
+    const res = await database.query(
+      `UPDATE anchor_local_print_jobs
+       SET status=$1, outcome_uncertain=$2, last_error=$3, updated_at=NOW()
+       WHERE tenant_id=$4 AND id=$5 RETURNING id, printer_id, station, status, outcome_uncertain, last_error`,
+      [nextStatus, Boolean(err.transmitted), String(err.message || "TCP_ERROR").slice(0, 500), tenantId, job.id]
+    );
+    return res.rows[0];
+  }
+}
+
+/**
+ * Safely dispatches only queued, non-uncertain RAW_TCP_9100 jobs belonging to the tenant.
+ * Never dispatches WINDOWS_SPOOLER jobs and never auto-resends OUTCOME_UNCERTAIN jobs.
+ */
+export async function dispatchRawTcpJobsIfNeeded(database, { tenantId, jobs = [], transportFn = sendRawTcp9100 }) {
+  const results = [];
+  if (!Array.isArray(jobs) || !jobs.length) return results;
+
+  for (const j of jobs) {
+    if (!j || !j.id) continue;
+    if (j.transport && j.transport !== "RAW_TCP_9100") continue;
+
+    const jobRes = await database.query(
+      `SELECT j.id, j.status, j.outcome_uncertain, j.escpos_base64, p.transport, p.target, p.enabled
+       FROM anchor_local_print_jobs j
+       JOIN anchor_local_printers p ON p.id=j.printer_id
+       WHERE j.tenant_id=$1 AND p.tenant_id=$1 AND j.id=$2`,
+      [tenantId, j.id]
+    );
+    if (!jobRes.rowCount) continue;
+    const row = jobRes.rows[0];
+    if (!row.enabled || row.transport !== "RAW_TCP_9100") continue;
+    if (row.status !== "QUEUED" || row.outcome_uncertain) continue;
+
+    results.push(await dispatchRawTcpJob(database, { tenantId, job: row, transportFn }));
+  }
+  return results;
 }
 
 export function formatReceiptEscPos(receipt = {}, { paperWidthMm = 80, copies = 1 } = {}) {

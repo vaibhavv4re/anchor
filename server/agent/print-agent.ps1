@@ -125,13 +125,30 @@ function Send-AgentHeartbeat($authHeaders) {
   }
 }
 
-$token = Get-LanToken
+function Send-JobAckWithRetry($jobId, $ackPayload) {
+  $ackJson = $ackPayload | ConvertTo-Json -Compress
+  for ($attempt = 1; $attempt -le 3; $attempt++) {
+    try {
+      $headers = @{ Authorization = "Bearer $script:token" }
+      Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/print-jobs/$jobId/ack" -Headers $headers -ContentType 'application/json' -Body $ackJson | Out-Null
+      return $true
+    } catch {
+      if ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 401) {
+        try { $script:token = Get-LanToken } catch {}
+      }
+      if ($attempt -lt 3) { Start-Sleep -Milliseconds (400 * $attempt) }
+    }
+  }
+  return $false
+}
+
+$script:token = Get-LanToken
 $lastHeartbeat = [DateTime]::MinValue
-Write-Host "[anchor-print-agent] Authenticated. Listening for silent KOT/BOT print jobs..."
+Write-Host "[anchor-print-agent] Authenticated. Listening for silent KOT/BOT/Receipt print jobs..."
 
 while ($true) {
   try {
-    $headers = @{ Authorization = "Bearer $token" }
+    $headers = @{ Authorization = "Bearer $script:token" }
     if (((Get-Date) - $lastHeartbeat).TotalSeconds -ge 15) {
       Send-AgentHeartbeat $headers
       $lastHeartbeat = Get-Date
@@ -143,20 +160,22 @@ while ($true) {
       try {
         $bytes = [Convert]::FromBase64String($job.escpos_base64)
         [AnchorRawPrinter]::SendBytes($job.target, $bytes, "Anchor-$($job.document_type)-$($job.id)")
-        $ackBody = @{ status = 'PRINTED' } | ConvertTo-Json -Compress
-        Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/print-jobs/$($job.id)/ack" -Headers $headers -ContentType 'application/json' -Body $ackBody | Out-Null
-        Write-Host "[anchor-print-agent] PRINTED $($job.id)"
+        $acked = Send-JobAckWithRetry $job.id @{ status = 'SPOOLER_ACCEPTED' }
+        if ($acked) {
+          Write-Host "[anchor-print-agent] SPOOLER_ACCEPTED $($job.id)"
+        } else {
+          Write-Warning "[anchor-print-agent] Spooled $($job.id) but ack failed after 3 retries"
+        }
       } catch {
         $errMsg = $_.Exception.Message
         Write-Warning "[anchor-print-agent] FAILED $($job.id): $errMsg"
-        $ackBody = @{ status = 'FAILED'; error = $errMsg } | ConvertTo-Json -Compress
-        Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/print-jobs/$($job.id)/ack" -Headers $headers -ContentType 'application/json' -Body $ackBody | Out-Null
+        Send-JobAckWithRetry $job.id @{ status = 'FAILED'; error = $errMsg } | Out-Null
       }
     }
   } catch {
     if ($_.Exception.Response -and $_.Exception.Response.StatusCode.value__ -eq 401) {
       Write-Warning "[anchor-print-agent] Session expired; re-authenticating..."
-      try { $token = Get-LanToken } catch { Start-Sleep -Seconds 3 }
+      try { $script:token = Get-LanToken } catch { Start-Sleep -Seconds 3 }
     } else {
       Write-Warning "[anchor-print-agent] Poll error: $($_.Exception.Message)"
     }
