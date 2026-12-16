@@ -11,7 +11,8 @@ export const ORDERED_FILE_MIGRATIONS = [
   "007_text_domain_ids",
   "008_printing_and_routing",
   "009_domain_parity_tables",
-  "010_sync_state"
+  "010_sync_state",
+  "011_print_agent_devices"
 ];
 
 export async function runMigrationsWithClient(client, readSqlFile = (name) => readFile(new URL(`./migrations/${name}.sql`, import.meta.url), "utf8")) {

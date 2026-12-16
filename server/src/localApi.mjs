@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { hashPin, verifyPin, issueToken, tokenHash } from "./security.mjs";
+import { hashPin, verifyPin, issueToken, tokenHash, generateDeviceSecret, hashSecret, verifySecret } from "./security.mjs";
 import { normalizeRoleId } from "../../businessos/platform/authorization/roleCatalog.js";
 import { resolveMenuVariant, resolveEffectiveUnitPrice } from "./services/menuPricingService.mjs";
 import { computeSessionBillPreview, generateBillRevision, settleSessionAndIssueInvoices } from "./services/billingService.mjs";
 import { consumeInventoryForReadyTicket } from "./services/inventoryService.mjs";
 import { enqueueTicketPrintJobs, formatTestSlipEscPos, sendRawTcp9100 } from "./services/printService.mjs";
 import { listCollection, upsertCollectionRecord, deleteCollectionRecord, SUPPORTED_COLLECTIONS } from "./services/collectionRouter.mjs";
+import { canAccessCollection } from "./security/collectionPermissions.mjs";
+import { transitionTicketState } from "./services/ticketStateService.mjs";
 import { readSyncConfig } from "./syncConfig.mjs";
 import { SYNC_TABLES } from "./syncManifest.mjs";
 import { runSyncCycle } from "./syncWorker.mjs";
@@ -58,14 +60,25 @@ export function createLocalApi(database, { realtime = null } = {}) {
       token = String(url.searchParams.get("token") || "");
     }
     if (!token || token.length > 256) return null;
+    const hashed = tokenHash(token);
     const result = await database.query(
-      `SELECT s.id AS session_id, s.tenant_id, s.staff_id, s.expires_at,
-              e.name, e.role_id, e.workspace
+      `SELECT 'STAFF' AS principal_type, s.id AS session_id, s.tenant_id, s.staff_id, s.expires_at,
+              e.name, e.role_id, e.workspace, NULL::text AS device_id, NULL::text AS agent_id
        FROM anchor_local_sessions s JOIN anchor_local_staff e
          ON e.id=s.staff_id AND e.tenant_id=s.tenant_id
        WHERE s.token_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>NOW()
-         AND e.status='ACTIVE'`, [tokenHash(token)]);
-    return result.rows[0] || null;
+         AND e.status='ACTIVE'`, [hashed]);
+    if (result.rows[0]) return result.rows[0];
+
+    const devRes = await database.query(
+      `SELECT 'PRINT_AGENT' AS principal_type, ds.id AS session_id, ds.tenant_id, d.id AS staff_id, ds.expires_at,
+              d.agent_id AS name, 'role-print-agent' AS role_id, 'printing' AS workspace,
+              d.device_id, d.agent_id
+       FROM anchor_local_device_sessions ds
+       JOIN anchor_local_print_agents d ON d.id=ds.device_record_id AND d.tenant_id=ds.tenant_id
+       WHERE ds.token_hash=$1 AND ds.revoked_at IS NULL AND ds.expires_at>NOW()
+         AND d.status='ACTIVE'`, [hashed]);
+    return devRes.rows[0] || null;
   }
 
   async function route(request, response, url) {
@@ -104,8 +117,79 @@ export function createLocalApi(database, { realtime = null } = {}) {
         staff:{id:match.id,tenantId:match.tenant_id,name:match.name,roleId:match.role_id,workspace:match.workspace}});
     }
 
+    if (request.method === "POST" && url.pathname === "/api/print-agents/auth") {
+      const ip = request.socket?.remoteAddress || "unknown";
+      const now = Date.now();
+      const prior = loginAttempts.get(`dev:${ip}`);
+      if (prior && now < prior.resetAt && prior.count >= MAX_LOGIN_ATTEMPTS) {
+        return send(response, 429, { error: "LOGIN_TEMPORARILY_BLOCKED" });
+      }
+      if (!prior || now >= prior.resetAt) loginAttempts.set(`dev:${ip}`, { count: 0, resetAt: now + LOGIN_WINDOW_MS });
+      const body = await readJson(request);
+      const deviceId = String(body.deviceId || body.device_id || "").trim();
+      const deviceSecret = String(body.deviceSecret || body.secret || "");
+      if (!deviceId || deviceSecret.length < 16) {
+        const attempt = loginAttempts.get(`dev:${ip}`); attempt.count++;
+        return send(response, 400, { error: "INVALID_DEVICE_CREDENTIALS" });
+      }
+      const res = await database.query(
+        "SELECT id, tenant_id, device_id, agent_id, credential_hash, status FROM anchor_local_print_agents WHERE device_id=$1",
+        [deviceId]
+      );
+      if (!res.rowCount) {
+        const attempt = loginAttempts.get(`dev:${ip}`); attempt.count++;
+        return send(response, 401, { error: "INVALID_DEVICE_CREDENTIALS" });
+      }
+      const dev = res.rows[0];
+      if (dev.status !== "ACTIVE") {
+        await database.query(
+          "INSERT INTO anchor_audit_events (tenant_id,actor_id,action,entity_type,entity_id,details) VALUES ($1,$2,'PRINT_AGENT_AUTH_REJECTED','print_agent',$3,$4::jsonb)",
+          [dev.tenant_id, dev.device_id, dev.id, JSON.stringify({ reason: "DEVICE_REVOKED", ip })]
+        );
+        return send(response, 403, { error: "DEVICE_REVOKED" });
+      }
+      const ok = await verifySecret(deviceSecret, dev.credential_hash);
+      if (!ok) {
+        const attempt = loginAttempts.get(`dev:${ip}`); attempt.count++;
+        await database.query(
+          "INSERT INTO anchor_audit_events (tenant_id,actor_id,action,entity_type,entity_id,details) VALUES ($1,$2,'PRINT_AGENT_AUTH_REJECTED','print_agent',$3,$4::jsonb)",
+          [dev.tenant_id, dev.device_id, dev.id, JSON.stringify({ reason: "INVALID_SECRET", ip })]
+        );
+        return send(response, 401, { error: "INVALID_DEVICE_CREDENTIALS" });
+      }
+      loginAttempts.delete(`dev:${ip}`);
+      const issued = issueToken();
+      const sessionId = randomUUID();
+      await database.query(
+        `INSERT INTO anchor_local_device_sessions (id,tenant_id,device_record_id,token_hash,expires_at)
+         VALUES ($1,$2,$3,$4,NOW()+($5 * INTERVAL '1 hour'))`,
+        [sessionId, dev.tenant_id, dev.id, issued.hash, SESSION_HOURS]
+      );
+      await database.query(
+        "UPDATE anchor_local_print_agents SET last_seen_at=NOW(), last_ip=$2, updated_at=NOW() WHERE id=$1",
+        [dev.id, ip]
+      );
+      await database.query(
+        "INSERT INTO anchor_audit_events (tenant_id,actor_id,action,entity_type,entity_id,details) VALUES ($1,$2,'PRINT_AGENT_AUTH','print_agent',$3,$4::jsonb)",
+        [dev.tenant_id, dev.device_id, dev.id, JSON.stringify({ sessionId, agentId: dev.agent_id, ip })]
+      );
+      return send(response, 200, {
+        token: issued.token,
+        expiresInSeconds: SESSION_HOURS * 3600,
+        device: { id: dev.id, tenantId: dev.tenant_id, deviceId: dev.device_id, agentId: dev.agent_id, principalType: "PRINT_AGENT" }
+      });
+    }
+
     const actor=await authenticate(request,url);
     if(!actor)return send(response,401,{error:"UNAUTHENTICATED"});
+    if(actor.principal_type==="PRINT_AGENT"){
+      const isHeartbeat=request.method==="POST"&&url.pathname==="/api/print-agents/heartbeat";
+      const isPendingJobs=request.method==="GET"&&url.pathname==="/api/print-jobs/pending";
+      const isJobAck=request.method==="POST"&&/^\/api\/print-jobs\/([A-Za-z0-9._:-]+)\/ack$/.test(url.pathname);
+      if(!isHeartbeat&&!isPendingJobs&&!isJobAck){
+        return send(response,403,{error:"DEVICE_SCOPE_FORBIDDEN",path:url.pathname});
+      }
+    }
     if(request.method==="GET"&&url.pathname==="/api/events/stream"){
       if(!realtime)return send(response,503,{error:"REALTIME_UNAVAILABLE"});
       realtime.subscribe(actor.tenant_id,actor.staff_id,response);
@@ -287,22 +371,19 @@ export function createLocalApi(database, { realtime = null } = {}) {
 
     const ticketPatchMatch=url.pathname.match(/^\/api\/tickets\/([A-Za-z0-9._:-]+)$/);
     if(request.method==="PATCH"&&ticketPatchMatch){
-      const role=normalizeRoleId(actor.role_id);
-      if(!["role-waiter","role-chef","role-bartender","role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
-        return send(response,403,{error:"FORBIDDEN"});
-      }
       const ticketId=ticketPatchMatch[1];
       const body=await readJson(request);
-      const updated=await database.transaction(async client=>{
-        const cur=await client.query("SELECT id,order_id,station,status,payload FROM anchor_local_tickets WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[actor.tenant_id,ticketId]);
-        if(!cur.rowCount)throw httpError(404,"TICKET_NOT_FOUND");
-        const prev=cur.rows[0];
-        const nextStatus=String(body.status||prev.status||"QUEUED").toUpperCase();
-        const nextPayload={...(prev.payload&&typeof prev.payload==="object"?prev.payload:{}),...body,id:ticketId,ticketId,status:nextStatus,updatedAt:new Date().toISOString()};
-        await client.query("UPDATE anchor_local_tickets SET status=$1,payload=$2::jsonb,updated_at=NOW() WHERE tenant_id=$3 AND id=$4",[nextStatus,JSON.stringify(nextPayload),actor.tenant_id,ticketId]);
-        return {id:ticketId,orderId:prev.order_id,station:prev.station,status:nextStatus,payload:nextPayload};
-      });
-      emit(actor.tenant_id,"TICKET_UPDATED",{ticketId:updated.id,orderId:updated.orderId,status:updated.status});
+      const updated=await database.transaction(client=>transitionTicketState(client,{
+        tenantId:actor.tenant_id,
+        ticketId,
+        actor,
+        nextStatus:body.status?String(body.status).toUpperCase():null,
+        lineId:body.lineId?String(body.lineId):null,
+        patchBody:body,
+        allowMetadataOnly:true
+      }));
+      emit(actor.tenant_id,"TICKET_UPDATED",{ticketId:updated.id,orderId:updated.orderId,station:updated.station,status:updated.status});
+      if(updated.status==="SERVED")emit(actor.tenant_id,"ORDER_UPDATED",{orderId:updated.orderId,action:"SERVED"});
       return send(response,200,{ticket:updated});
     }
 
@@ -314,14 +395,37 @@ export function createLocalApi(database, { realtime = null } = {}) {
       }
       const sessionId=sessionPatchMatch[1];
       const body=await readJson(request);
+      const requestedBillStatus=body.billStatus!==undefined?String(body.billStatus).toUpperCase():(body.bill_status!==undefined?String(body.bill_status).toUpperCase():null);
+      if(requestedBillStatus&&["PAID","SETTLED"].includes(requestedBillStatus)){
+        return send(response,403,{error:"BILL_SETTLEMENT_REQUIRED",message:"Bill settlement must use /api/sessions/:id/settle"});
+      }
       const updated=await database.transaction(async client=>{
         const cur=await client.query("SELECT * FROM anchor_local_table_sessions WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[actor.tenant_id,sessionId]);
         if(!cur.rowCount)throw httpError(404,"SESSION_NOT_FOUND");
         const prev=cur.rows[0];
-        const nextStatus=String(body.status||prev.status);
-        const nextBillStatus=String(body.billStatus||body.bill_status||prev.bill_status);
+        const prevStatus=String(prev.status||"OPEN").toUpperCase();
+        const prevBillStatus=String(prev.bill_status||"UNBILLED").toUpperCase();
+        const nextStatus=body.status!==undefined?String(body.status).toUpperCase():prevStatus;
+        const nextBillStatus=requestedBillStatus||prevBillStatus;
+        if(role==="role-waiter"){
+          if(requestedBillStatus&&!(requestedBillStatus==="GENERATED"&&nextStatus==="BILL_GENERATED"&&prevBillStatus!=="PAID")){
+            throw httpError(403,"FORBIDDEN");
+          }
+          if(nextStatus!==prevStatus&&!["OPEN","SEATED","ACTIVE","BILL_GENERATED","CLOSED"].includes(nextStatus)){
+            throw httpError(403,"FORBIDDEN");
+          }
+        }
+        if(nextStatus==="CLOSED"&&prevBillStatus!=="PAID"){
+          const ordRes=await client.query(
+            "SELECT COUNT(*)::int AS cnt FROM anchor_local_orders WHERE tenant_id=$1 AND session_id=$2 AND COALESCE(status,'')<>'CANCELLED'",
+            [actor.tenant_id,sessionId]
+          );
+          if((ordRes.rows[0]?.cnt||0)>0){
+            throw httpError(409,"BILL_SETTLEMENT_REQUIRED");
+          }
+        }
         const nextGuests=body.guestCount!==undefined?Math.max(1,parseInt(body.guestCount,10)||prev.guest_count):prev.guest_count;
-        const nextData={...(prev.data&&typeof prev.data==="object"?prev.data:{}),...body,updatedAt:new Date().toISOString()};
+        const nextData={...(prev.data&&typeof prev.data==="object"?prev.data:{}),...body,status:nextStatus,billStatus:nextBillStatus,updatedAt:new Date().toISOString()};
         const res=await client.query(
           `UPDATE anchor_local_table_sessions
            SET status=$1,bill_status=$2,guest_count=$3,data=$4::jsonb,updated_at=NOW(),
@@ -329,6 +433,12 @@ export function createLocalApi(database, { realtime = null } = {}) {
            WHERE tenant_id=$5 AND id=$6 RETURNING *`,
           [nextStatus,nextBillStatus,nextGuests,JSON.stringify(nextData),actor.tenant_id,sessionId]
         );
+        if(nextStatus!==prevStatus||nextBillStatus!==prevBillStatus){
+          await client.query(
+            "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'SESSION_STATE_UPDATED','table_session',$3,$4::jsonb)",
+            [actor.tenant_id,actor.staff_id,sessionId,JSON.stringify({fromStatus:prevStatus,toStatus:nextStatus,fromBillStatus:prevBillStatus,toBillStatus:nextBillStatus,role})]
+          );
+        }
         return res.rows[0];
       });
       emit(actor.tenant_id,"FLOOR_UPDATED",{action:"UPDATED",sessionId,status:updated.status,billStatus:updated.bill_status});
@@ -350,76 +460,14 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const next=String(body.status||"").toUpperCase();
       if(!["PREPARING","READY","SERVED"].includes(next))return send(response,400,{error:"INVALID_TICKET_STATE"});
       const lineId=body.lineId?String(body.lineId):null;
-      const role=normalizeRoleId(actor.role_id);
-      const result=await database.transaction(async client=>{
-        const found=await client.query("SELECT id,order_id,station,status,payload FROM anchor_local_tickets WHERE id=$1 AND tenant_id=$2 FOR UPDATE",[ticketStateMatch[1],actor.tenant_id]);
-        if(!found.rowCount)throw httpError(404,"TICKET_NOT_FOUND");
-        const ticket=found.rows[0];
-        const permitted=role==="role-manager"||role==="role-admin"||role==="role-owner"||
-          (ticket.station==="KITCHEN"&&role==="role-chef")||
-          (ticket.station==="BAR"&&role==="role-bartender")||
-          (next==="SERVED"&&role==="role-waiter");
-        if(!permitted)throw httpError(403,"FORBIDDEN");
-        const valid=(ticket.status==="QUEUED"&&next==="PREPARING")||(ticket.status==="PREPARING"&&next==="READY")||(ticket.status==="READY"&&next==="SERVED");
-        if(ticket.status!==next&&!valid)throw httpError(409,"INVALID_STATE_TRANSITION");
-        const nowIso=new Date().toISOString();
-
-        if(next==="SERVED"&&lineId){
-          const tPayload=ticket.payload||{};
-          const tItems=Array.isArray(tPayload.items)?tPayload.items:[];
-          let matched=false;
-          const updatedTItems=tItems.map(ti=>{
-            if(String(ti.id||ti.lineItemId)===lineId){
-              matched=true;
-              return {...ti,status:"SERVED",itemStatus:"SERVED",servedAt:nowIso,servedBy:actor.staff_id};
-            }
-            return ti;
-          });
-          if(!matched)throw httpError(404,"TICKET_LINE_NOT_FOUND");
-          const allServed=updatedTItems.filter(ti=>ti.status!=="CANCELLED"&&!ti.cancelled).every(ti=>String(ti.status||ti.itemStatus||"").toUpperCase()==="SERVED");
-          const nextTicketStatus=allServed?"SERVED":ticket.status;
-          const nextTPayload={...tPayload,items:updatedTItems,status:nextTicketStatus,updatedAt:nowIso,updatedBy:actor.staff_id};
-          await client.query("UPDATE anchor_local_tickets SET status=$1,payload=$2::jsonb,updated_at=NOW() WHERE id=$3",[nextTicketStatus,JSON.stringify(nextTPayload),ticket.id]);
-
-          const ordRes=await client.query("SELECT id,payload FROM anchor_local_orders WHERE id=$1 AND tenant_id=$2 FOR UPDATE",[ticket.order_id,actor.tenant_id]);
-          if(ordRes.rowCount){
-            const oPayload=ordRes.rows[0].payload||{};
-            const oItems=(Array.isArray(oPayload.items)?oPayload.items:[]).map(oi=>
-              String(oi.id||oi.lineItemId)===lineId?{...oi,status:"SERVED",itemStatus:"SERVED",servedAt:nowIso,servedBy:actor.staff_id}:oi
-            );
-            await client.query("UPDATE anchor_local_orders SET payload=$1::jsonb,updated_at=NOW() WHERE id=$2",[JSON.stringify({...oPayload,items:oItems}),ordRes.rows[0].id]);
-          }
-          await client.query("INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'LINE_SERVED','order_line',$3,$4::jsonb)",[actor.tenant_id,actor.staff_id,lineId,JSON.stringify({ticketId:ticket.id,station:ticket.station,allServed})]);
-          return {id:ticket.id,orderId:ticket.order_id,station:ticket.station,status:nextTicketStatus,payload:nextTPayload};
-        }
-
-        if(ticket.status!==next){
-          let nextTPayload={...ticket.payload,status:next,updatedAt:nowIso,updatedBy:actor.staff_id};
-          if(next==="SERVED"){
-            const tItems=(Array.isArray(nextTPayload.items)?nextTPayload.items:[]).map(ti=>
-              (ti.status==="CANCELLED"||ti.cancelled)?ti:{...ti,status:"SERVED",itemStatus:"SERVED",servedAt:nowIso,servedBy:actor.staff_id}
-            );
-            nextTPayload={...nextTPayload,items:tItems};
-            const servedIds=new Set(tItems.filter(ti=>ti.status!=="CANCELLED"&&!ti.cancelled).map(ti=>String(ti.id||ti.lineItemId||"")));
-            const ordRes=await client.query("SELECT id,payload FROM anchor_local_orders WHERE id=$1 AND tenant_id=$2 FOR UPDATE",[ticket.order_id,actor.tenant_id]);
-            if(ordRes.rowCount){
-              const oPayload=ordRes.rows[0].payload||{};
-              const oItems=(Array.isArray(oPayload.items)?oPayload.items:[]).map(oi=>
-                servedIds.has(String(oi.id||oi.lineItemId||""))?{...oi,status:"SERVED",itemStatus:"SERVED",servedAt:nowIso,servedBy:actor.staff_id}:oi
-              );
-              await client.query("UPDATE anchor_local_orders SET payload=$1::jsonb,updated_at=NOW() WHERE id=$2",[JSON.stringify({...oPayload,items:oItems}),ordRes.rows[0].id]);
-            }
-          }
-          await client.query("UPDATE anchor_local_tickets SET status=$1,payload=$2::jsonb,updated_at=NOW() WHERE id=$3",[next,JSON.stringify(nextTPayload),ticket.id]);
-          await client.query("INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,'production_ticket',$4,$5::jsonb)",[actor.tenant_id,actor.staff_id,"TICKET_"+next,ticket.id,JSON.stringify({station:ticket.station})]);
-          let consumption=null;
-          if(next==="READY"){
-            consumption=await consumeInventoryForReadyTicket(client,{tenantId:actor.tenant_id,ticket,actorId:actor.staff_id});
-          }
-          return {id:ticket.id,orderId:ticket.order_id,station:ticket.station,status:next,payload:nextTPayload,consumption};
-        }
-        return {id:ticket.id,orderId:ticket.order_id,station:ticket.station,status:ticket.status,payload:ticket.payload};
-      });
+      const result=await database.transaction(client=>transitionTicketState(client,{
+        tenantId:actor.tenant_id,
+        ticketId:ticketStateMatch[1],
+        actor,
+        nextStatus:next,
+        lineId,
+        allowMetadataOnly:false
+      }));
       emit(actor.tenant_id,"TICKET_UPDATED",{ticketId:result.id,orderId:result.orderId,station:result.station,status:result.status});
       if(next==="SERVED")emit(actor.tenant_id,"ORDER_UPDATED",{orderId:result.orderId,action:"SERVED"});
       return send(response,200,{ticket:result});
@@ -836,10 +884,117 @@ export function createLocalApi(database, { realtime = null } = {}) {
       return send(response,201,{log:{...body,id}});
     }
 
-    // --- Silent Printing & Printer Configuration (Phase 8) ---
+    // --- Silent Printing & Printer Configuration (Phase 8 + Release 1 Device Identity) ---
+    if(request.method==="POST"&&url.pathname==="/api/print-agents/register"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const body=await readJson(request);
+      const deviceId=String(body.deviceId||body.device_id||"").trim().slice(0,80);
+      const agentId=String(body.agentId||body.agent_id||deviceId).trim().slice(0,80);
+      if(!deviceId)return send(response,400,{error:"DEVICE_ID_REQUIRED"});
+      const hostname=String(body.hostname||agentId).trim().slice(0,80);
+      const secret=generateDeviceSecret();
+      const credHash=await hashSecret(secret);
+      const id=`dev_${randomUUID().slice(0,12)}`;
+      const reg=await database.transaction(async client=>{
+        const ins=await client.query(
+          `INSERT INTO anchor_local_print_agents
+           (id,tenant_id,device_id,agent_id,hostname,credential_hash,status,created_by,updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,'ACTIVE',$7,NOW())
+           ON CONFLICT (tenant_id,device_id) DO UPDATE SET
+             agent_id=EXCLUDED.agent_id,hostname=EXCLUDED.hostname,credential_hash=EXCLUDED.credential_hash,
+             status='ACTIVE',revoked_at=NULL,rotated_at=NOW(),updated_at=NOW()
+           RETURNING id,tenant_id,device_id,agent_id,hostname,status,created_at`,
+          [id,actor.tenant_id,deviceId,agentId,hostname,credHash,actor.staff_id]
+        );
+        const row=ins.rows[0];
+        await client.query(
+          "UPDATE anchor_local_device_sessions SET revoked_at=NOW() WHERE tenant_id=$1 AND device_record_id=$2 AND revoked_at IS NULL",
+          [actor.tenant_id,row.id]
+        );
+        await client.query(
+          "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'PRINT_AGENT_REGISTERED','print_agent',$3,$4::jsonb)",
+          [actor.tenant_id,actor.staff_id,row.id,JSON.stringify({deviceId,agentId,hostname})]
+        );
+        return row;
+      });
+      return send(response,201,{
+        device:{id:reg.id,deviceId:reg.device_id,agentId:reg.agent_id,hostname:reg.hostname,status:reg.status},
+        deviceSecret:secret
+      });
+    }
+
+    const agentRotateMatch=url.pathname.match(/^\/api\/print-agents\/([A-Za-z0-9._:-]+)\/rotate$/);
+    if(request.method==="POST"&&agentRotateMatch){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const targetDeviceId=agentRotateMatch[1];
+      const secret=generateDeviceSecret();
+      const credHash=await hashSecret(secret);
+      const updated=await database.transaction(async client=>{
+        const res=await client.query(
+          `UPDATE anchor_local_print_agents
+           SET credential_hash=$1,status='ACTIVE',revoked_at=NULL,rotated_at=NOW(),updated_at=NOW()
+           WHERE tenant_id=$2 AND device_id=$3
+           RETURNING id,device_id,agent_id,hostname,status,rotated_at`,
+          [credHash,actor.tenant_id,targetDeviceId]
+        );
+        if(!res.rowCount)throw httpError(404,"PRINT_AGENT_NOT_FOUND");
+        const row=res.rows[0];
+        await client.query(
+          "UPDATE anchor_local_device_sessions SET revoked_at=NOW() WHERE tenant_id=$1 AND device_record_id=$2 AND revoked_at IS NULL",
+          [actor.tenant_id,row.id]
+        );
+        await client.query(
+          "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'PRINT_AGENT_CREDENTIAL_ROTATED','print_agent',$3,$4::jsonb)",
+          [actor.tenant_id,actor.staff_id,row.id,JSON.stringify({deviceId:row.device_id,agentId:row.agent_id})]
+        );
+        return row;
+      });
+      return send(response,200,{
+        device:{id:updated.id,deviceId:updated.device_id,agentId:updated.agent_id,hostname:updated.hostname,status:updated.status},
+        deviceSecret:secret
+      });
+    }
+
+    const agentRevokeMatch=url.pathname.match(/^\/api\/print-agents\/([A-Za-z0-9._:-]+)\/revoke$/);
+    if(request.method==="POST"&&agentRevokeMatch){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const targetDeviceId=agentRevokeMatch[1];
+      const revoked=await database.transaction(async client=>{
+        const res=await client.query(
+          `UPDATE anchor_local_print_agents
+           SET status='REVOKED',revoked_at=NOW(),updated_at=NOW()
+           WHERE tenant_id=$1 AND device_id=$2
+           RETURNING id,device_id,agent_id,status`,
+          [actor.tenant_id,targetDeviceId]
+        );
+        if(!res.rowCount)throw httpError(404,"PRINT_AGENT_NOT_FOUND");
+        const row=res.rows[0];
+        await client.query(
+          "UPDATE anchor_local_device_sessions SET revoked_at=NOW() WHERE tenant_id=$1 AND device_record_id=$2 AND revoked_at IS NULL",
+          [actor.tenant_id,row.id]
+        );
+        await client.query(
+          "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'PRINT_AGENT_REVOKED','print_agent',$3,$4::jsonb)",
+          [actor.tenant_id,actor.staff_id,row.id,JSON.stringify({deviceId:row.device_id,agentId:row.agent_id})]
+        );
+        return row;
+      });
+      return send(response,200,{ok:true,device:{id:revoked.id,deviceId:revoked.device_id,agentId:revoked.agent_id,status:revoked.status}});
+    }
+
     if(request.method==="POST"&&url.pathname==="/api/print-agents/heartbeat"){
       const body=await readJson(request);
-      const agentId=String(body.agentId||"").trim().slice(0,80);
+      const isDevice=actor.principal_type==="PRINT_AGENT";
+      const agentId=isDevice?String(actor.agent_id||"").trim():String(body.agentId||"").trim().slice(0,80);
       if(!agentId)return send(response,400,{error:"AGENT_ID_REQUIRED"});
       const printers=Array.isArray(body.printers)
         ?[...new Set(body.printers.map(p=>String(p||"").trim()).filter(Boolean))].slice(0,50)
@@ -850,6 +1005,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const entry={
         tenantId:actor.tenant_id,
         agentId,
+        deviceId:isDevice?actor.device_id:null,
         hostname:String(body.hostname||agentId).trim().slice(0,80),
         printers,
         lastSeenAt:new Date(nowMs).toISOString(),
@@ -857,6 +1013,12 @@ export function createLocalApi(database, { realtime = null } = {}) {
         ip:request.socket?.remoteAddress||""
       };
       printAgents.set(key,entry);
+      if(isDevice){
+        await database.query(
+          "UPDATE anchor_local_print_agents SET last_seen_at=NOW(),last_ip=$2,hostname=$3,updated_at=NOW() WHERE id=$1",
+          [actor.staff_id,entry.ip,entry.hostname]
+        );
+      }
       const changed=!prev||JSON.stringify(prev.printers)!==JSON.stringify(printers)||nowMs-(prev.lastSeenMs||0)>=AGENT_ONLINE_WINDOW_MS;
       if(changed)emit(actor.tenant_id,"PRINTERS_UPDATED",{agentId,printerCount:printers.length});
       return send(response,200,{ok:true,agentId,printerCount:printers.length});
@@ -864,12 +1026,17 @@ export function createLocalApi(database, { realtime = null } = {}) {
 
     if(request.method==="GET"&&url.pathname==="/api/print-agents"){
       const nowMs=Date.now();
+      const regRes=await database.query(
+        "SELECT id,device_id,agent_id,hostname,status,last_seen_at,last_ip,rotated_at,revoked_at,created_at FROM anchor_local_print_agents WHERE tenant_id=$1 ORDER BY agent_id",
+        [actor.tenant_id]
+      ).catch(()=>({rows:[]}));
       const agents=[];
       for(const a of printAgents.values()){
         if(a.tenantId!==actor.tenant_id)continue;
         const ageMs=Math.max(0,nowMs-a.lastSeenMs);
         agents.push({
           agentId:a.agentId,
+          deviceId:a.deviceId||null,
           hostname:a.hostname,
           printers:a.printers,
           ip:a.ip,
@@ -879,7 +1046,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
         });
       }
       agents.sort((x,y)=>(y.online-x.online)||x.agentId.localeCompare(y.agentId));
-      return send(response,200,{agents});
+      return send(response,200,{agents,registeredDevices:regRes.rows});
     }
 
     if(request.method==="GET"&&url.pathname==="/api/printers"){
@@ -970,16 +1137,24 @@ export function createLocalApi(database, { realtime = null } = {}) {
     }
 
     if(request.method==="GET"&&url.pathname==="/api/print-jobs/pending"){
-      const agentId=String(url.searchParams.get("agentId")||"").trim();
+      const requestedAgentId=String(url.searchParams.get("agentId")||"").trim();
+      const isDevice=actor.principal_type==="PRINT_AGENT";
+      if(isDevice&&requestedAgentId&&requestedAgentId.toLowerCase()!==String(actor.agent_id||"").toLowerCase()){
+        return send(response,403,{error:"AGENT_MISMATCH"});
+      }
+      const effectiveAgentId=isDevice?String(actor.agent_id||"").trim():requestedAgentId;
       const jobs=await database.transaction(async client=>{
         const res=await client.query(
           `SELECT j.id,j.printer_id,p.name AS printer_name,p.target,p.agent_id,j.station,j.document_type,j.reference_id,j.escpos_base64,j.attempts
            FROM anchor_local_print_jobs j
            JOIN anchor_local_printers p ON p.id=j.printer_id
            WHERE j.tenant_id=$1 AND j.status='QUEUED' AND p.enabled=TRUE AND p.transport='WINDOWS_SPOOLER'
-             AND ($2='' OR p.agent_id IS NULL OR p.agent_id='' OR LOWER(p.agent_id)=LOWER($2))
+             AND (
+               ($3=TRUE AND LOWER(COALESCE(p.agent_id,''))=LOWER($2))
+               OR ($3=FALSE AND ($2='' OR p.agent_id IS NULL OR p.agent_id='' OR LOWER(p.agent_id)=LOWER($2)))
+             )
            ORDER BY j.created_at ASC LIMIT 20 FOR UPDATE OF j SKIP LOCKED`,
-          [actor.tenant_id,agentId]
+          [actor.tenant_id,effectiveAgentId,isDevice]
         );
         if(res.rowCount){
           const ids=res.rows.map(r=>r.id);
@@ -995,15 +1170,36 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const body=await readJson(request);
       const status=String(body.status||"").toUpperCase();
       if(!["PRINTED","FAILED","QUEUED"].includes(status))return send(response,400,{error:"INVALID_JOB_STATUS"});
-      const upd=await database.query(
-        `UPDATE anchor_local_print_jobs
-         SET status=$1,last_error=$2,printed_at=CASE WHEN $1='PRINTED' THEN NOW() ELSE printed_at END,updated_at=NOW()
-         WHERE tenant_id=$3 AND id=$4 RETURNING id,printer_id,station,status,last_error`,
-        [status,body.error?String(body.error).slice(0,500):null,actor.tenant_id,jobAckMatch[1]]
-      );
-      if(!upd.rowCount)return send(response,404,{error:"PRINT_JOB_NOT_FOUND"});
-      emit(actor.tenant_id,"PRINT_JOB_UPDATED",upd.rows[0]);
-      return send(response,200,{job:upd.rows[0]});
+      const jobId=jobAckMatch[1];
+      const updatedJob=await database.transaction(async client=>{
+        const found=await client.query(
+          `SELECT j.id,j.printer_id,p.agent_id
+           FROM anchor_local_print_jobs j
+           JOIN anchor_local_printers p ON p.id=j.printer_id
+           WHERE j.tenant_id=$1 AND j.id=$2 FOR UPDATE OF j`,
+          [actor.tenant_id,jobId]
+        );
+        if(!found.rowCount)throw httpError(404,"PRINT_JOB_NOT_FOUND");
+        if(actor.principal_type==="PRINT_AGENT"){
+          const assignedAgent=String(found.rows[0].agent_id||"").trim().toLowerCase();
+          if(!assignedAgent||assignedAgent!==String(actor.agent_id||"").trim().toLowerCase()){
+            throw httpError(403,"PRINTER_NOT_ASSIGNED_TO_DEVICE");
+          }
+        }
+        const upd=await client.query(
+          `UPDATE anchor_local_print_jobs
+           SET status=$1,last_error=$2,printed_at=CASE WHEN $1='PRINTED' THEN NOW() ELSE printed_at END,updated_at=NOW()
+           WHERE tenant_id=$3 AND id=$4 RETURNING id,printer_id,station,status,last_error`,
+          [status,body.error?String(body.error).slice(0,500):null,actor.tenant_id,jobId]
+        );
+        await client.query(
+          "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'PRINT_JOB_ACK','print_job',$3,$4::jsonb)",
+          [actor.tenant_id,actor.device_id||actor.staff_id,jobId,JSON.stringify({status,principalType:actor.principal_type||"STAFF"})]
+        );
+        return upd.rows[0];
+      });
+      emit(actor.tenant_id,"PRINT_JOB_UPDATED",updatedJob);
+      return send(response,200,{job:updatedJob});
     }
 
     if(request.method==="POST"&&url.pathname==="/api/print-jobs/reprint"){
@@ -1149,19 +1345,33 @@ export function createLocalApi(database, { realtime = null } = {}) {
       return send(response,200,errorLogService.clear());
     }
 
-    // --- Generic Allowlisted Domain Collection Endpoints (Phase 9 Parity) ---
+    // --- Generic Allowlisted Domain Collection Endpoints (Phase 9 Parity + Release 1 RBAC) ---
     const colItemMatch=url.pathname.match(/^\/api\/collections\/([a-z0-9_]+)\/([A-Za-z0-9._:-]+)$/);
     if(colItemMatch){
       const [,colName,recId]=colItemMatch;
       if(!SUPPORTED_COLLECTIONS.has(colName))return send(response,404,{error:"COLLECTION_NOT_SUPPORTED"});
+      const access=canAccessCollection(actor.role_id,colName,request.method);
+      if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
       if(request.method==="PATCH"){
         const body=await readJson(request);
         const saved=await upsertCollectionRecord(database,actor.tenant_id,actor.staff_id,colName,recId,body);
+        if(access.sensitive){
+          await database.query(
+            "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'COLLECTION_UPDATED',$3,$4,$5::jsonb)",
+            [actor.tenant_id,actor.staff_id,colName,recId,JSON.stringify({role:access.role})]
+          );
+        }
         emit(actor.tenant_id,"COLLECTION_UPDATED",{collection:colName,action:"UPDATED",id:recId});
         return send(response,200,{item:saved});
       }
       if(request.method==="DELETE"){
         await deleteCollectionRecord(database,actor.tenant_id,colName,recId);
+        if(access.sensitive){
+          await database.query(
+            "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'COLLECTION_DELETED',$3,$4,$5::jsonb)",
+            [actor.tenant_id,actor.staff_id,colName,recId,JSON.stringify({role:access.role})]
+          );
+        }
         emit(actor.tenant_id,"COLLECTION_UPDATED",{collection:colName,action:"DELETED",id:recId});
         return send(response,200,{ok:true,id:recId});
       }
@@ -1171,6 +1381,8 @@ export function createLocalApi(database, { realtime = null } = {}) {
     if(colMatch){
       const colName=colMatch[1];
       if(!SUPPORTED_COLLECTIONS.has(colName))return send(response,404,{error:"COLLECTION_NOT_SUPPORTED"});
+      const access=canAccessCollection(actor.role_id,colName,request.method);
+      if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
       if(request.method==="GET"){
         const items=await listCollection(database,actor.tenant_id,colName);
         return send(response,200,{items:items||[]});
@@ -1178,6 +1390,12 @@ export function createLocalApi(database, { realtime = null } = {}) {
       if(request.method==="POST"){
         const body=await readJson(request);
         const saved=await upsertCollectionRecord(database,actor.tenant_id,actor.staff_id,colName,null,body);
+        if(access.sensitive){
+          await database.query(
+            "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'COLLECTION_CREATED',$3,$4,$5::jsonb)",
+            [actor.tenant_id,actor.staff_id,colName,String(saved?.id||""),JSON.stringify({role:access.role})]
+          );
+        }
         emit(actor.tenant_id,"COLLECTION_UPDATED",{collection:colName,action:"CREATED",id:saved?.id||null});
         return send(response,201,{item:saved});
       }

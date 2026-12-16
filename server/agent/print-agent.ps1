@@ -1,16 +1,25 @@
 param(
   [string]$ServerUrl = 'http://127.0.0.1:4100',
-  [string]$Pin = $env:ANCHOR_PRINT_PIN,
-  [string]$AgentId = $env:COMPUTERNAME,
+  [string]$DeviceId = $env:COMPUTERNAME,
+  [string]$CredPath = "$env:ProgramData\AnchorLAN\print-agent\device-cred.json",
   [int]$PollMs = 1500
 )
 
 $ErrorActionPreference = 'Stop'
 $ServerUrl = $ServerUrl.TrimEnd('/')
 
-if (-not $Pin) {
-  $Pin = Read-Host 'Enter Staff PIN for Anchor LAN Print Agent'
+if (-not (Test-Path $CredPath)) {
+  throw "Device credential file not found at '$CredPath'. Run install-print-agent-task.ps1 to provision this print agent."
 }
+
+$credObj = Get-Content -Path $CredPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($credObj.deviceId) { $DeviceId = [string]$credObj.deviceId }
+$AgentId = if ($credObj.agentId) { [string]$credObj.agentId } else { $DeviceId }
+if (-not $credObj.protectedSecret) {
+  throw "Missing DPAPI protectedSecret in '$CredPath'."
+}
+$secureSecret = ConvertTo-SecureString -String ([string]$credObj.protectedSecret)
+$DeviceSecret = [System.Net.NetworkCredential]::new('', $secureSecret).Password
 
 Add-Type -TypeDefinition @"
 using System;
@@ -78,12 +87,15 @@ public class AnchorRawPrinter {
 "@
 
 function Get-LanToken {
-  $body = @{ pin = $Pin } | ConvertTo-Json -Compress
-  $res = Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/auth/login" -ContentType 'application/json' -Body $body
+  $body = @{ deviceId = $DeviceId; deviceSecret = $DeviceSecret } | ConvertTo-Json -Compress
+  $res = Invoke-RestMethod -Method Post -Uri "$ServerUrl/api/print-agents/auth" -ContentType 'application/json' -Body $body
+  if ($res.device -and $res.device.agentId) {
+    $script:AgentId = [string]$res.device.agentId
+  }
   return $res.token
 }
 
-Write-Host "[anchor-print-agent] AgentId=$AgentId Server=$ServerUrl"
+Write-Host "[anchor-print-agent] DeviceId=$DeviceId AgentId=$AgentId Server=$ServerUrl"
 Write-Host "[anchor-print-agent] Local Windows printers installed on this PC:"
 try {
   Get-Printer | Select-Object Name, PortName, DriverName | Format-Table -AutoSize

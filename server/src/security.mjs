@@ -33,3 +33,26 @@ export function issueToken() {
 export function tokenHash(token) {
   return createHash("sha256").update(String(token || "")).digest("hex");
 }
+
+export function generateDeviceSecret() {
+  return randomBytes(32).toString("base64url");
+}
+
+export async function hashSecret(secret) {
+  const value = String(secret || "");
+  if (value.length < 16) throw new Error("Device secret must be at least 16 characters");
+  const salt = randomBytes(16);
+  const derived = await scrypt(value, salt, KEYLEN);
+  return "scrypt$" + salt.toString("hex") + "$" + Buffer.from(derived).toString("hex");
+}
+
+export async function verifySecret(secret, encoded) {
+  if (typeof encoded !== "string" || typeof secret !== "string" || secret.length < 16) return false;
+  const parts = encoded.split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  try {
+    const expected = Buffer.from(parts[2], "hex");
+    const actual = Buffer.from(await scrypt(secret, Buffer.from(parts[1], "hex"), expected.length));
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
+  } catch { return false; }
+}

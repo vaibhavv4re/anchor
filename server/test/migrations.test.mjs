@@ -13,7 +13,8 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
     "007_text_domain_ids",
     "008_printing_and_routing",
     "009_domain_parity_tables",
-    "010_sync_state"
+    "010_sync_state",
+    "011_print_agent_devices"
   ]);
 
   const m004 = readFileSync(new URL("../src/migrations/004_menu_variants_and_tax.sql", import.meta.url), "utf8");
@@ -75,7 +76,8 @@ test("runMigrationsWithClient applies 001..006 in order and skips already applie
     "007_text_domain_ids",
     "008_printing_and_routing",
     "009_domain_parity_tables",
-    "010_sync_state"
+    "010_sync_state",
+    "011_print_agent_devices"
   ]);
 
   // Second run is a no-op
