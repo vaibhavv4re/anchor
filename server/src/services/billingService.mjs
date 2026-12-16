@@ -2,18 +2,57 @@
  * Anchor LAN — Server-Authoritative Billing, Split Fiscal Invoices & Immutable Payments
  * Directly reuses taxConfigurationModel.computeBillTax() and invoiceModel.calculateSplitInvoiceTotals().
  */
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { taxConfigurationModel } from "../../../businessos/platform/accounting/taxConfigurationModel.js";
 import { calculateSplitInvoiceTotals } from "../../../businessos/platform/billing/invoiceModel.js";
+import { getIstFinancialYear } from "../utils/istDate.mjs";
 
 const roundMoney = v => Math.round((Number(v) || 0) * 100) / 100;
 
 export function getCurrentFinancialYear(date = new Date()) {
-  const d = date instanceof Date ? date : new Date(date);
-  const y = d.getUTCFullYear();
-  const m = d.getUTCMonth(); // 0-indexed: 3 = April
-  const startYear = m >= 3 ? y : y - 1;
-  return `${String(startYear).slice(-2)}-${String(startYear + 1).slice(-2)}`;
+  return getIstFinancialYear(date);
+}
+
+/**
+ * Deterministically allocates settled payments across split invoices (e.g. FOOD + BAR)
+ * in integer paise so SUM(allocations) === SUM(payments) without floating-point drift.
+ */
+export function allocatePaymentsToInvoices(payments = [], invoices = []) {
+  const allocations = [];
+  if (!payments.length || !invoices.length) return allocations;
+
+  const invState = invoices.map((inv, idx) => ({
+    id: inv.id,
+    billClass: inv.billClass || inv.bill_class || "FOOD",
+    remainingPaise: Math.max(0, Math.round((Number(inv.grandTotal ?? inv.grand_total) || 0) * 100)),
+    isLast: idx === invoices.length - 1
+  }));
+
+  for (const pay of payments) {
+    let payRemaining = Math.max(0, Math.round((Number(pay.amount) || 0) * 100));
+    if (payRemaining <= 0) continue;
+
+    for (const inv of invState) {
+      if (payRemaining <= 0) break;
+      if (inv.remainingPaise <= 0 && !inv.isLast) continue;
+
+      const allocPaise = inv.isLast
+        ? payRemaining
+        : Math.min(payRemaining, inv.remainingPaise);
+      if (allocPaise <= 0) continue;
+
+      allocations.push({
+        id: `alloc-${randomUUID()}`,
+        paymentId: pay.id,
+        invoiceId: inv.id,
+        billClass: inv.billClass,
+        allocatedAmount: roundMoney(allocPaise / 100)
+      });
+      payRemaining -= allocPaise;
+      inv.remainingPaise = Math.max(0, inv.remainingPaise - allocPaise);
+    }
+  }
+  return allocations;
 }
 
 async function loadTenantTaxConfig(client, tenantId) {
@@ -152,28 +191,92 @@ export async function generateBillRevision(client, { tenantId, actorId, sessionI
   return payload;
 }
 
+export function buildSettlementFingerprint({
+  sessionId,
+  entries = [],
+  discountRecords = [],
+  includeServiceCharge = true,
+  closeSession = false,
+  registerId = null
+}) {
+  const canonical = {
+    sessionId: String(sessionId || ""),
+    entries: (Array.isArray(entries) ? entries : []).map((en) => ({
+      paymentMethod: String(en.paymentMethod || "").toUpperCase(),
+      amountPaise: Math.round((Number(en.amount) || 0) * 100),
+      referenceNo: String(en.referenceNo || "").trim()
+    })),
+    discountRecords: Array.isArray(discountRecords) ? discountRecords : [],
+    includeServiceCharge: Boolean(includeServiceCharge),
+    closeSession: Boolean(closeSession),
+    registerId: registerId ? String(registerId) : null
+  };
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
 export async function settleSessionAndIssueInvoices(client, {
   tenantId, actorId, actorName = "Cashier", sessionId, entries = [],
-  discountRecords = [], includeServiceCharge = true, correlationId
+  discountRecords = [], includeServiceCharge = true, correlationId, closeSession = false, registerId = null
 }) {
-  // Idempotency check
+  const requestFingerprint = buildSettlementFingerprint({
+    sessionId, entries, discountRecords, includeServiceCharge, closeSession, registerId
+  });
+
+  // 1. Idempotency replay check (check settlements first, then invoices)
+  const existingSettle = await client.query(
+    "SELECT id, bill_revision_id, grand_total, tendered_total, status, request_fingerprint FROM anchor_local_settlements WHERE tenant_id=$1 AND correlation_id=$2",
+    [tenantId, correlationId]
+  );
   const existingInv = await client.query(
     "SELECT id, invoice_number, bill_class, grand_total, data FROM anchor_local_invoices WHERE tenant_id=$1 AND correlation_id=$2 ORDER BY bill_class",
     [tenantId, correlationId]
   );
-  if (existingInv.rowCount > 0) {
+  if ((existingSettle.rowCount > 0 && existingSettle.rows[0]) || existingInv.rowCount > 0) {
+    const settlementRow = existingSettle.rows?.[0] || null;
+    if (settlementRow?.request_fingerprint && settlementRow.request_fingerprint !== requestFingerprint) {
+      const e = new Error("IDEMPOTENCY_KEY_REUSED");
+      e.status = 409;
+      e.code = "IDEMPOTENCY_KEY_REUSED";
+      throw e;
+    }
     const existingPay = await client.query(
-      "SELECT id, payment_method, amount, reference_no FROM anchor_local_payments WHERE tenant_id=$1 AND correlation_id=$2",
+      "SELECT id, payment_method, amount, reference_no, settlement_id, data FROM anchor_local_payments WHERE tenant_id=$1 AND correlation_id=$2 ORDER BY created_at",
       [tenantId, correlationId]
     );
-    return { replayed: true, invoices: existingInv.rows.map(r => r.data), payments: existingPay.rows };
+    const existingAlloc = settlementRow
+      ? await client.query(
+          "SELECT id, settlement_id, payment_id, invoice_id, bill_class, allocated_amount FROM anchor_local_payment_allocations WHERE tenant_id=$1 AND settlement_id=$2 ORDER BY id",
+          [tenantId, settlementRow.id]
+        )
+      : { rows: [] };
+    const existingRev = settlementRow?.bill_revision_id
+      ? await client.query("SELECT data FROM anchor_local_bill_revisions WHERE id=$1", [settlementRow.bill_revision_id])
+      : { rows: [] };
+    const existingSess = await client.query(
+      "SELECT id, status, bill_status, closed_at FROM anchor_local_table_sessions WHERE id=$1 AND tenant_id=$2",
+      [sessionId, tenantId]
+    );
+    return {
+      replayed: true,
+      settlementId: settlementRow?.id || existingPay.rows?.[0]?.settlement_id || null,
+      billRevision: existingRev.rows?.[0]?.data || null,
+      invoices: existingInv.rows.map(r => r.data),
+      payments: existingPay.rows,
+      allocations: existingAlloc.rows,
+      session: existingSess.rows?.[0] || null
+    };
   }
 
+  // 2. Lock session row & reject if already settled under another correlationId
   const sessRes = await client.query(
-    "SELECT id, table_code, status FROM anchor_local_table_sessions WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
+    "SELECT id, table_code, status, bill_status FROM anchor_local_table_sessions WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
     [sessionId, tenantId]
   );
   if (!sessRes.rowCount) { const e = new Error("SESSION_NOT_FOUND"); e.status = 404; throw e; }
+  const sessRow = sessRes.rows[0];
+  if (["PAYMENT_RECEIVED", "CLOSED"].includes(String(sessRow.status || "").toUpperCase()) || String(sessRow.bill_status || "").toUpperCase() === "PAID") {
+    const e = new Error("SESSION_ALREADY_PAID"); e.status = 409; throw e;
+  }
 
   const rev = await generateBillRevision(client, { tenantId, actorId, sessionId, discountRecords, includeServiceCharge });
   const normalizedEntries = (Array.isArray(entries) ? entries : []).map(en => ({
@@ -228,36 +331,139 @@ export async function settleSessionAndIssueInvoices(client, {
   }
 
   const settlementId = `SET-${randomUUID().slice(0, 8).toUpperCase()}`;
+  await client.query(
+    `INSERT INTO anchor_local_settlements
+     (id, tenant_id, session_id, bill_revision_id, correlation_id, request_fingerprint, grand_total, tendered_total, status, settled_by, data)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'SETTLED',$9,$10::jsonb)`,
+    [settlementId, tenantId, sessionId, rev.id, correlationId, requestFingerprint, rev.grandTotal, tendered, actorId, JSON.stringify({ settlementId, billNumber: rev.billNumber, invoiceCount: invoices.length })]
+  );
+
   const payments = [];
   for (const en of normalizedEntries) {
     const payId = `pay-${randomUUID()}`;
     const payData = {
-      id: payId, tenantId, sessionId, invoiceId: invoices[0].id,
+      id: payId, tenantId, sessionId,
+      invoiceId: invoices.length === 1 ? invoices[0].id : null,
       invoiceNumber: invoices.map(i => i.invoiceNumber).join(" + "),
       billNumber: rev.billNumber, settlementId, correlationId,
       amount: en.amount, paymentMethod: en.paymentMethod, referenceNo: en.referenceNo,
       receivedBy: actorId, receivedByName: actorName, status: "SETTLED"
     };
+    payments.push(payData);
+  }
+
+  const allocations = allocatePaymentsToInvoices(payments, invoices);
+  for (const payData of payments) {
+    const payAllocs = allocations.filter(a => a.paymentId === payData.id);
+    const enrichedPay = { ...payData, allocations: payAllocs };
     await client.query(
       `INSERT INTO anchor_local_payments
        (id, tenant_id, session_id, invoice_id, bill_number, invoice_number, settlement_id, correlation_id, amount, payment_method, reference_no, status, received_by, data)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SETTLED',$12,$13::jsonb)`,
-      [payId, tenantId, sessionId, invoices[0].id, rev.billNumber, payData.invoiceNumber, settlementId, correlationId, en.amount, en.paymentMethod, en.referenceNo, actorId, JSON.stringify(payData)]
+      [payData.id, tenantId, sessionId, payData.invoiceId, rev.billNumber, payData.invoiceNumber, settlementId, correlationId, payData.amount, payData.paymentMethod, payData.referenceNo, actorId, JSON.stringify(enrichedPay)]
     );
-    payments.push(payData);
+  }
+
+  for (const alloc of allocations) {
+    await client.query(
+      `INSERT INTO anchor_local_payment_allocations
+       (id, tenant_id, settlement_id, payment_id, invoice_id, bill_class, allocated_amount)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [alloc.id, tenantId, settlementId, alloc.paymentId, alloc.invoiceId, alloc.billClass, alloc.allocatedAmount]
+    );
+  }
+
+  // Unambiguous cash-register selection & atomic posting
+  const regRes = registerId
+    ? await client.query(
+        `SELECT id, register_id, cash_in, expected_closing
+         FROM anchor_local_cash_registers
+         WHERE tenant_id=$1 AND (id=$2 OR register_id=$2) AND business_unit='RESTAURANT' AND status='OPEN'
+         FOR UPDATE`,
+        [tenantId, String(registerId)]
+      )
+    : await client.query(
+        `SELECT id, register_id, cash_in, expected_closing
+         FROM anchor_local_cash_registers
+         WHERE tenant_id=$1 AND business_unit='RESTAURANT' AND status='OPEN'
+         ORDER BY opened_at DESC FOR UPDATE`,
+        [tenantId]
+      );
+  if (registerId && (!regRes.rowCount || !regRes.rows[0])) {
+    const e = new Error("REGISTER_NOT_OPEN_OR_NOT_FOUND"); e.status = 409; throw e;
+  }
+  if (!registerId && regRes.rowCount > 1 && regRes.rows[0] && regRes.rows[1]) {
+    const e = new Error("AMBIGUOUS_CASH_REGISTER"); e.status = 409; throw e;
+  }
+  let postedRegisterId = null;
+  if (regRes.rowCount > 0 && regRes.rows[0]) {
+    const reg = regRes.rows[0];
+    postedRegisterId = reg.register_id;
+    let cashDelta = 0;
+    for (let idx = 0; idx < payments.length; idx++) {
+      const p = payments[idx];
+      const rtxnId = `rtxn_${settlementId}_${idx}`;
+      const rtxnCorr = `${correlationId}:${idx}`;
+      await client.query(
+        `INSERT INTO anchor_local_register_transactions
+         (id, tenant_id, register_id, business_unit, transaction_type, payment_method, amount, reference_type, reference_id, correlation_id, performed_by, data)
+         VALUES ($1,$2,$3,'RESTAURANT','SALE',$4,$5,'SETTLEMENT',$6,$7,$8,$9::jsonb)
+         ON CONFLICT DO NOTHING`,
+        [rtxnId, tenantId, reg.register_id, p.paymentMethod, p.amount, settlementId, rtxnCorr, actorId, JSON.stringify({ settlementId, paymentId: p.id, billNumber: rev.billNumber, settlementCorrelationId: correlationId })]
+      );
+      if (p.paymentMethod === "CASH") cashDelta = roundMoney(cashDelta + p.amount);
+    }
+    if (cashDelta > 0) {
+      await client.query(
+        `UPDATE anchor_local_cash_registers
+         SET cash_in = cash_in + $1, expected_closing = expected_closing + $1
+         WHERE id=$2 AND tenant_id=$3`,
+        [cashDelta, reg.id, tenantId]
+      );
+    }
   }
 
   await client.query(
     "UPDATE anchor_local_bill_revisions SET invoice_status='ISSUED', payment_status='PAID', updated_at=NOW() WHERE id=$1",
     [rev.id]
   );
-  await client.query(
-    "UPDATE anchor_local_table_sessions SET status='PAYMENT_RECEIVED', bill_status='PAID', updated_at=NOW() WHERE id=$1",
-    [sessionId]
+  const nextSessionStatus = closeSession ? "CLOSED" : "PAYMENT_RECEIVED";
+  const sessUpdRes = await client.query(
+    `UPDATE anchor_local_table_sessions
+     SET status=$1, bill_status='PAID',
+         closed_at=CASE WHEN $1='CLOSED' AND closed_at IS NULL THEN NOW() ELSE closed_at END,
+         updated_at=NOW()
+     WHERE id=$2 AND tenant_id=$3
+     RETURNING id, status, bill_status, closed_at`,
+    [nextSessionStatus, sessionId, tenantId]
   );
   await client.query(
     "INSERT INTO anchor_audit_events (tenant_id, actor_id, action, entity_type, entity_id, correlation_id, details) VALUES ($1,$2,'SESSION_SETTLED','table_session',$3,$4,$5::jsonb)",
-    [tenantId, actorId, sessionId, correlationId, JSON.stringify({ settlementId, grandTotal: rev.grandTotal, invoiceCount: invoices.length })]
+    [tenantId, actorId, sessionId, correlationId, JSON.stringify({ settlementId, grandTotal: rev.grandTotal, invoiceCount: invoices.length, allocationCount: allocations.length, closed: Boolean(closeSession) })]
   );
-  return { replayed: false, billRevision: rev, invoices, payments, settlementId };
+  return { replayed: false, billRevision: rev, invoices, payments, allocations, settlementId, postedRegisterId, session: sessUpdRes.rows?.[0] || null };
+}
+
+/**
+ * Records a controlled settlement reversal while preserving original payment-to-invoice
+ * allocation rows intact for auditability.
+ */
+export async function reverseSettlement(client, { tenantId, actorId, settlementId, reason = "CASHIER_REVERSAL" }) {
+  const sRes = await client.query(
+    "SELECT id, session_id, grand_total, status FROM anchor_local_settlements WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+    [tenantId, settlementId]
+  );
+  if (!sRes.rowCount) { const e = new Error("SETTLEMENT_NOT_FOUND"); e.status = 404; throw e; }
+  const sRow = sRes.rows[0];
+  if (sRow.status === "REVERSED") { const e = new Error("SETTLEMENT_ALREADY_REVERSED"); e.status = 409; throw e; }
+
+  await client.query(
+    "UPDATE anchor_local_settlements SET status='REVERSED', data=data || $1::jsonb WHERE id=$2 AND tenant_id=$3",
+    [JSON.stringify({ reversedBy: actorId, reversedReason: reason, reversedAt: new Date().toISOString() }), settlementId, tenantId]
+  );
+  await client.query(
+    "INSERT INTO anchor_audit_events (tenant_id, actor_id, action, entity_type, entity_id, details) VALUES ($1,$2,'SETTLEMENT_REVERSED','settlement',$3,$4::jsonb)",
+    [tenantId, actorId, settlementId, JSON.stringify({ sessionId: sRow.session_id, reason, grandTotal: sRow.grand_total })]
+  );
+  return { ok: true, settlementId, status: "REVERSED" };
 }

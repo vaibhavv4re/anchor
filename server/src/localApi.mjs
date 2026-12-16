@@ -726,7 +726,9 @@ export function createLocalApi(database, { realtime = null } = {}) {
         return settleSessionAndIssueInvoices(client,{
           tenantId:actor.tenant_id,actorId:actor.staff_id,actorName:actor.name,
           sessionId:settleMatch[1],entries:body.entries,discountRecords:body.discountRecords||[],
-          includeServiceCharge:body.includeServiceCharge!==false,correlationId
+          includeServiceCharge:body.includeServiceCharge!==false,correlationId,
+          closeSession:Boolean(body.closeSession),
+          registerId:body.registerId||body.register_id||null
         });
       });
       if(!settled.replayed){
@@ -1404,11 +1406,12 @@ export function createLocalApi(database, { realtime = null } = {}) {
     if(request.method==="GET"&&url.pathname==="/api/reports/cashier"){
       const role=normalizeRoleId(actor.role_id);
       if(!["role-cashier","role-manager","role-admin","role-owner","role-ca"].includes(role))return send(response,403,{error:"FORBIDDEN"});
-      const [payRes,invRes]=await Promise.all([
+      const [payRes,invRes,allocRes]=await Promise.all([
         database.query("SELECT payment_method,SUM(amount)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_payments WHERE tenant_id=$1 AND status='SETTLED' GROUP BY payment_method",[actor.tenant_id]),
-        database.query("SELECT bill_class,SUM(grand_total)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_invoices WHERE tenant_id=$1 AND status='ISSUED' GROUP BY bill_class",[actor.tenant_id])
+        database.query("SELECT bill_class,SUM(grand_total)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_invoices WHERE tenant_id=$1 AND status='ISSUED' GROUP BY bill_class",[actor.tenant_id]),
+        database.query("SELECT bill_class,SUM(allocated_amount)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_payment_allocations WHERE tenant_id=$1 GROUP BY bill_class",[actor.tenant_id])
       ]);
-      return send(response,200,{paymentsByMethod:payRes.rows,invoicesByClass:invRes.rows});
+      return send(response,200,{paymentsByMethod:payRes.rows,invoicesByClass:invRes.rows,allocationsByClass:allocRes.rows});
     }
 
     if(request.method==="GET"&&url.pathname==="/api/tenant"){
