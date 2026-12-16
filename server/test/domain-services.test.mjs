@@ -94,16 +94,19 @@ test("settleSessionAndIssueInvoices splits FOOD and BAR invoices and validates p
     /PAYMENT_MISMATCH/
   );
 
-  // Settle exact total: Food 225 + 5% sc + 5% GST + Bar 500 + 5% sc + 10% VAT
+  // Settle exact rounded payable total: 822.50 -> 823.00 (round-off 0.50)
   const res = await settleSessionAndIssueInvoices(mockClient, {
     tenantId: "tenant_h0qc7wf",
     actorId: "emp-1",
     sessionId: "sess-1",
-    entries: [{ paymentMethod: "UPI", amount: 822.5, referenceNo: "UTR123" }],
+    entries: [{ paymentMethod: "UPI", amount: 823, referenceNo: "UTR123" }],
     correlationId: "corr-exact-1"
   });
 
   assert.equal(res.replayed, false);
+  assert.equal(res.billTotalBeforeRounding, 822.5);
+  assert.equal(res.roundOffAmount, 0.5);
+  assert.equal(res.grandTotalPayable, 823);
   assert.equal(res.invoices.length, 2);
   assert.deepEqual(res.invoices.map(i => i.billClass), ["FOOD", "BAR"]);
   assert.equal(res.payments.length, 1);

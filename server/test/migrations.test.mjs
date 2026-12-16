@@ -16,7 +16,8 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
     "010_sync_state",
     "011_print_agent_devices",
     "012_transaction_integrity",
-    "013_settlement_fingerprint"
+    "013_settlement_fingerprint",
+    "014_settlement_round_off"
   ]);
 
   const m004 = readFileSync(new URL("../src/migrations/004_menu_variants_and_tax.sql", import.meta.url), "utf8");
@@ -81,7 +82,8 @@ test("runMigrationsWithClient applies 001..006 in order and skips already applie
     "010_sync_state",
     "011_print_agent_devices",
     "012_transaction_integrity",
-    "013_settlement_fingerprint"
+    "013_settlement_fingerprint",
+    "014_settlement_round_off"
   ]);
 
   // Second run is a no-op

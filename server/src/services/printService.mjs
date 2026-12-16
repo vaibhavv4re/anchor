@@ -153,3 +153,51 @@ export function sendRawTcp9100(target, rawBuffer, timeoutMs = 4000) {
     socket.once("error", (err) => reject(err));
   });
 }
+
+export function formatReceiptEscPos(receipt = {}, { paperWidthMm = 80, copies = 1 } = {}) {
+  const cols = paperWidthMm === 58 ? 32 : 48;
+  const sep = "-".repeat(cols);
+  const fmtMoney = (n) => (Number(n) || 0).toFixed(2);
+  const parts = [];
+  const count = Math.max(1, Math.min(5, parseInt(copies, 10) || 1));
+
+  const beforeRound = Number(receipt.billTotalBeforeRounding ?? receipt.grandTotal ?? 0);
+  const roundOff = Number(receipt.roundOffAmount ?? 0);
+  const payable = Number(receipt.grandTotalPayable ?? beforeRound + roundOff);
+
+  for (let c = 0; c < count; c++) {
+    parts.push(
+      escInit(),
+      escAlign(1),
+      escBold(true),
+      lineBuf(receipt.restaurantName || "ANCHOR RESTAURANTOS"),
+      escBold(false),
+      lineBuf(receipt.title || "CUSTOMER RECEIPT"),
+      escAlign(0),
+      lineBuf(sep),
+      lineBuf(`Bill  : ${receipt.billNumber || "-"}`),
+      lineBuf(`Inv   : ${receipt.invoiceNumber || "-"}`),
+      lineBuf(`Table : ${receipt.tableCode || "-"}`),
+      lineBuf(sep)
+    );
+    for (const it of (Array.isArray(receipt.items) ? receipt.items : [])) {
+      const qty = Number(it.quantity ?? 1);
+      const amt = fmtMoney(it.lineTotal ?? (qty * (Number(it.price ?? it.unitPrice) || 0)));
+      parts.push(lineBuf(`${qty}x ${String(it.name || it.itemName || "Item").slice(0, 26)}  Rs.${amt}`));
+    }
+    parts.push(
+      lineBuf(sep),
+      lineBuf(`Bill Total       : Rs.${fmtMoney(beforeRound)}`),
+      lineBuf(`Round Off (+)    : Rs.${fmtMoney(roundOff)}`),
+      escBold(true),
+      lineBuf(`TOTAL PAYABLE    : Rs.${fmtMoney(payable)}`),
+      escBold(false),
+      lineBuf(sep)
+    );
+    for (const p of (Array.isArray(receipt.payments) ? receipt.payments : [])) {
+      parts.push(lineBuf(`Paid (${p.paymentMethod}) : Rs.${fmtMoney(p.amount)}`));
+    }
+    parts.push(lineBuf(sep), escCut());
+  }
+  return Buffer.concat(parts).toString("base64");
+}

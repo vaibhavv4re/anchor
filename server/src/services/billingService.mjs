@@ -14,19 +14,35 @@ export function getCurrentFinancialYear(date = new Date()) {
 }
 
 /**
- * Deterministically allocates settled payments across split invoices (e.g. FOOD + BAR)
- * in integer paise so SUM(allocations) === SUM(payments) without floating-point drift.
+ * Integer-paise ceiling round-off to the next whole rupee.
  */
-export function allocatePaymentsToInvoices(payments = [], invoices = []) {
+export function calculateCeilingRoundOff(amountBeforeRounding) {
+  const beforePaise = Math.max(0, Math.round((Number(amountBeforeRounding) || 0) * 100));
+  const payablePaise = Math.ceil(beforePaise / 100) * 100;
+  const roundOffPaise = payablePaise - beforePaise;
+  return {
+    billTotalBeforeRounding: beforePaise / 100,
+    roundOffAmount: roundOffPaise / 100,
+    grandTotalPayable: payablePaise / 100
+  };
+}
+
+/**
+ * Deterministically allocates settled payments across split invoices (e.g. FOOD + BAR)
+ * in integer paise without ever exceeding each invoice's balance.
+ * Any ceiling round-off surplus is recorded explicitly as an allocation with
+ * allocationType='ROUND_OFF' (invoiceId=null, billClass='COMBINED').
+ */
+export function allocatePaymentsToInvoices(payments = [], invoices = [], roundOffAmount = 0) {
   const allocations = [];
   if (!payments.length || !invoices.length) return allocations;
 
-  const invState = invoices.map((inv, idx) => ({
+  const invState = invoices.map((inv) => ({
     id: inv.id,
     billClass: inv.billClass || inv.bill_class || "FOOD",
-    remainingPaise: Math.max(0, Math.round((Number(inv.grandTotal ?? inv.grand_total) || 0) * 100)),
-    isLast: idx === invoices.length - 1
+    remainingPaise: Math.max(0, Math.round((Number(inv.grandTotal ?? inv.grand_total) || 0) * 100))
   }));
+  let roundOffRemainingPaise = Math.max(0, Math.round((Number(roundOffAmount) || 0) * 100));
 
   for (const pay of payments) {
     let payRemaining = Math.max(0, Math.round((Number(pay.amount) || 0) * 100));
@@ -34,11 +50,9 @@ export function allocatePaymentsToInvoices(payments = [], invoices = []) {
 
     for (const inv of invState) {
       if (payRemaining <= 0) break;
-      if (inv.remainingPaise <= 0 && !inv.isLast) continue;
+      if (inv.remainingPaise <= 0) continue;
 
-      const allocPaise = inv.isLast
-        ? payRemaining
-        : Math.min(payRemaining, inv.remainingPaise);
+      const allocPaise = Math.min(payRemaining, inv.remainingPaise);
       if (allocPaise <= 0) continue;
 
       allocations.push({
@@ -46,10 +60,27 @@ export function allocatePaymentsToInvoices(payments = [], invoices = []) {
         paymentId: pay.id,
         invoiceId: inv.id,
         billClass: inv.billClass,
+        allocationType: "INVOICE",
         allocatedAmount: roundMoney(allocPaise / 100)
       });
       payRemaining -= allocPaise;
-      inv.remainingPaise = Math.max(0, inv.remainingPaise - allocPaise);
+      inv.remainingPaise -= allocPaise;
+    }
+
+    if (payRemaining > 0 && roundOffRemainingPaise > 0) {
+      const roAllocPaise = Math.min(payRemaining, roundOffRemainingPaise);
+      if (roAllocPaise > 0) {
+        allocations.push({
+          id: `alloc-${randomUUID()}`,
+          paymentId: pay.id,
+          invoiceId: null,
+          billClass: "COMBINED",
+          allocationType: "ROUND_OFF",
+          allocatedAmount: roundMoney(roAllocPaise / 100)
+        });
+        payRemaining -= roAllocPaise;
+        roundOffRemainingPaise -= roAllocPaise;
+      }
     }
   }
   return allocations;
@@ -127,7 +158,7 @@ export async function computeSessionBillPreview(client, { tenantId, sessionId, d
     loadSessionBillableItems(client, tenantId, sessionId),
     loadTenantTaxConfig(client, tenantId)
   ]);
-  const taxResult = taxConfigurationModel.computeBillTax({
+  const rawTaxResult = taxConfigurationModel.computeBillTax({
     items,
     discountRecords,
     config,
@@ -135,6 +166,13 @@ export async function computeSessionBillPreview(client, { tenantId, sessionId, d
     tenantId,
     includeServiceCharge
   });
+  const rounding = calculateCeilingRoundOff(rawTaxResult.grandTotal);
+  const taxResult = {
+    ...rawTaxResult,
+    billTotalBeforeRounding: rounding.billTotalBeforeRounding,
+    roundOffAmount: rounding.roundOffAmount,
+    grandTotalPayable: rounding.grandTotalPayable
+  };
   return { items, taxResult };
 }
 
@@ -175,13 +213,16 @@ export async function generateBillRevision(client, { tenantId, actorId, sessionI
   const billNumber = prevRes.rowCount ? prevRes.rows[0].bill_number : `BILL-${Date.now().toString(36).toUpperCase()}`;
   const revisionNumber = prevRes.rowCount ? prevRes.rows[0].max_rev + 1 : 1;
   const revId = `rev-${randomUUID()}`;
-  const payload = { id: revId, tenantId, sessionId, tableCode: sessRes.rows[0].table_code, billNumber, revisionNumber, items, discountRecords, ...taxResult };
+  const payload = {
+    id: revId, tenantId, sessionId, tableCode: sessRes.rows[0].table_code,
+    billNumber, revisionNumber, items, discountRecords, ...taxResult
+  };
 
   await client.query(
     `INSERT INTO anchor_local_bill_revisions
-     (id, tenant_id, session_id, bill_number, revision_number, subtotal, discounts_total, service_charge_amount, tax_total, grand_total, revision_status, invoice_status, payment_status, data)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'GENERATED','NOT_ISSUED','UNPAID',$11::jsonb)`,
-    [revId, tenantId, sessionId, billNumber, revisionNumber, taxResult.grossSales, taxResult.discountsTotal, taxResult.serviceChargeAmount, taxResult.totalTax, taxResult.grandTotal, JSON.stringify(payload)]
+     (id, tenant_id, session_id, bill_number, revision_number, subtotal, discounts_total, service_charge_amount, tax_total, grand_total, bill_total_before_rounding, round_off_amount, grand_total_payable, revision_status, invoice_status, payment_status, data)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'GENERATED','NOT_ISSUED','UNPAID',$14::jsonb)`,
+    [revId, tenantId, sessionId, billNumber, revisionNumber, taxResult.grossSales, taxResult.discountsTotal, taxResult.serviceChargeAmount, taxResult.totalTax, taxResult.grandTotal, taxResult.billTotalBeforeRounding, taxResult.roundOffAmount, taxResult.grandTotalPayable, JSON.stringify(payload)]
   );
   await client.query("UPDATE anchor_local_table_sessions SET bill_status='BILLED', updated_at=NOW() WHERE id=$1", [sessionId]);
   await client.query(
@@ -224,7 +265,8 @@ export async function settleSessionAndIssueInvoices(client, {
 
   // 1. Idempotency replay check (check settlements first, then invoices)
   const existingSettle = await client.query(
-    "SELECT id, bill_revision_id, grand_total, tendered_total, status, request_fingerprint FROM anchor_local_settlements WHERE tenant_id=$1 AND correlation_id=$2",
+    `SELECT id, bill_revision_id, grand_total, tendered_total, bill_total_before_rounding, round_off_amount, grand_total_payable, status, request_fingerprint
+     FROM anchor_local_settlements WHERE tenant_id=$1 AND correlation_id=$2`,
     [tenantId, correlationId]
   );
   const existingInv = await client.query(
@@ -245,7 +287,7 @@ export async function settleSessionAndIssueInvoices(client, {
     );
     const existingAlloc = settlementRow
       ? await client.query(
-          "SELECT id, settlement_id, payment_id, invoice_id, bill_class, allocated_amount FROM anchor_local_payment_allocations WHERE tenant_id=$1 AND settlement_id=$2 ORDER BY id",
+          "SELECT id, settlement_id, payment_id, invoice_id, bill_class, allocation_type, allocated_amount FROM anchor_local_payment_allocations WHERE tenant_id=$1 AND settlement_id=$2 ORDER BY id",
           [tenantId, settlementRow.id]
         )
       : { rows: [] };
@@ -259,6 +301,9 @@ export async function settleSessionAndIssueInvoices(client, {
     return {
       replayed: true,
       settlementId: settlementRow?.id || existingPay.rows?.[0]?.settlement_id || null,
+      billTotalBeforeRounding: settlementRow ? Number(settlementRow.bill_total_before_rounding) : null,
+      roundOffAmount: settlementRow ? Number(settlementRow.round_off_amount) : null,
+      grandTotalPayable: settlementRow ? Number(settlementRow.grand_total_payable) : null,
       billRevision: existingRev.rows?.[0]?.data || null,
       invoices: existingInv.rows.map(r => r.data),
       payments: existingPay.rows,
@@ -287,9 +332,13 @@ export async function settleSessionAndIssueInvoices(client, {
   if (!normalizedEntries.length || normalizedEntries.some(e => !["CASH", "UPI", "CARD"].includes(e.paymentMethod) || e.amount <= 0)) {
     const e = new Error("INVALID_PAYMENT_ENTRIES"); e.status = 400; throw e;
   }
-  const tendered = roundMoney(normalizedEntries.reduce((s, e) => s + e.amount, 0));
-  if (Math.abs(tendered - rev.grandTotal) > 0.5) {
-    const e = new Error(`PAYMENT_MISMATCH_EXPECTED_${rev.grandTotal}_GOT_${tendered}`); e.status = 400; throw e;
+  const tenderedPaise = normalizedEntries.reduce((s, e) => s + Math.round(e.amount * 100), 0);
+  const tendered = roundMoney(tenderedPaise / 100);
+  const payablePaise = Math.round((Number(rev.grandTotalPayable) || 0) * 100);
+  if (tenderedPaise !== payablePaise) {
+    const e = new Error(`PAYMENT_MISMATCH_EXPECTED_${rev.grandTotalPayable}_GOT_${tendered}`);
+    e.status = 400;
+    throw e;
   }
 
   const fy = getCurrentFinancialYear();
@@ -299,24 +348,34 @@ export async function settleSessionAndIssueInvoices(client, {
   const hasFood = Boolean(foodSec && foodSec.items.length > 0);
   const hasBar = Boolean(barSec && barSec.items.length > 0);
   const split = calculateSplitInvoiceTotals(foodSec || {}, barSec || {}, rev.serviceChargeAmount || 0);
+  const isSplit = hasFood && hasBar;
 
   const invoices = [];
   const createInvoice = async (billClass, sec, total, svcCharge, prefix) => {
     const invNo = await allocateInvoiceNumber(client, tenantId, fy, prefix);
     const invId = `inv-${randomUUID()}`;
+    const invRoundOff = isSplit ? 0 : rev.roundOffAmount;
+    const invPayable = isSplit ? total : rev.grandTotalPayable;
     const invData = {
       id: invId, tenantId, sessionId, billRevisionId: rev.id, billNumber: rev.billNumber,
       invoiceNumber: invNo, billClass, financialYear: fy, tableCode: rev.tableCode,
       items: sec.items, grossSales: sec.subtotal, discountsTotal: sec.discounts,
       taxableAmount: sec.taxableAmount, totalTax: sec.totalTax,
       serviceChargeAmount: svcCharge, grandTotal: total,
+      billTotalBeforeRounding: isSplit ? total : rev.billTotalBeforeRounding,
+      roundOffAmount: invRoundOff,
+      grandTotalPayable: invPayable,
+      settlementBillTotalBeforeRounding: rev.billTotalBeforeRounding,
+      settlementRoundOffAmount: rev.roundOffAmount,
+      settlementGrandTotalPayable: rev.grandTotalPayable,
+      roundOffAllocationPolicy: isSplit ? "SETTLEMENT_LEVEL_UNALLOCATED_TO_SPLIT_INVOICE" : "CEILING_WHOLE_RUPEE",
       status: "ISSUED", correlationId, issuedAt: new Date().toISOString()
     };
     await client.query(
       `INSERT INTO anchor_local_invoices
-       (id, tenant_id, session_id, bill_revision_id, invoice_number, bill_number, bill_class, financial_year, gross_sales, discounts_total, taxable_amount, tax_total, service_charge_amount, grand_total, status, correlation_id, data)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'ISSUED',$15,$16::jsonb)`,
-      [invId, tenantId, sessionId, rev.id, invNo, rev.billNumber, billClass, fy, sec.subtotal, sec.discounts, sec.taxableAmount, sec.totalTax, svcCharge, total, correlationId, JSON.stringify(invData)]
+       (id, tenant_id, session_id, bill_revision_id, invoice_number, bill_number, bill_class, financial_year, gross_sales, discounts_total, taxable_amount, tax_total, service_charge_amount, grand_total, bill_total_before_rounding, round_off_amount, grand_total_payable, status, correlation_id, data)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'ISSUED',$18,$19::jsonb)`,
+      [invId, tenantId, sessionId, rev.id, invNo, rev.billNumber, billClass, fy, sec.subtotal, sec.discounts, sec.taxableAmount, sec.totalTax, svcCharge, total, invData.billTotalBeforeRounding, invRoundOff, invPayable, correlationId, JSON.stringify(invData)]
     );
     invoices.push(invData);
   };
@@ -333,9 +392,9 @@ export async function settleSessionAndIssueInvoices(client, {
   const settlementId = `SET-${randomUUID().slice(0, 8).toUpperCase()}`;
   await client.query(
     `INSERT INTO anchor_local_settlements
-     (id, tenant_id, session_id, bill_revision_id, correlation_id, request_fingerprint, grand_total, tendered_total, status, settled_by, data)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'SETTLED',$9,$10::jsonb)`,
-    [settlementId, tenantId, sessionId, rev.id, correlationId, requestFingerprint, rev.grandTotal, tendered, actorId, JSON.stringify({ settlementId, billNumber: rev.billNumber, invoiceCount: invoices.length })]
+     (id, tenant_id, session_id, bill_revision_id, correlation_id, request_fingerprint, grand_total, tendered_total, bill_total_before_rounding, round_off_amount, grand_total_payable, status, settled_by, data)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SETTLED',$12,$13::jsonb)`,
+    [settlementId, tenantId, sessionId, rev.id, correlationId, requestFingerprint, rev.grandTotal, tendered, rev.billTotalBeforeRounding, rev.roundOffAmount, rev.grandTotalPayable, actorId, JSON.stringify({ settlementId, billNumber: rev.billNumber, invoiceCount: invoices.length, billTotalBeforeRounding: rev.billTotalBeforeRounding, roundOffAmount: rev.roundOffAmount, grandTotalPayable: rev.grandTotalPayable })]
   );
 
   const payments = [];
@@ -347,29 +406,32 @@ export async function settleSessionAndIssueInvoices(client, {
       invoiceNumber: invoices.map(i => i.invoiceNumber).join(" + "),
       billNumber: rev.billNumber, settlementId, correlationId,
       amount: en.amount, paymentMethod: en.paymentMethod, referenceNo: en.referenceNo,
+      billTotalBeforeRounding: rev.billTotalBeforeRounding,
+      roundOffAmount: rev.roundOffAmount,
+      grandTotalPayable: rev.grandTotalPayable,
       receivedBy: actorId, receivedByName: actorName, status: "SETTLED"
     };
     payments.push(payData);
   }
 
-  const allocations = allocatePaymentsToInvoices(payments, invoices);
+  const allocations = allocatePaymentsToInvoices(payments, invoices, rev.roundOffAmount);
   for (const payData of payments) {
     const payAllocs = allocations.filter(a => a.paymentId === payData.id);
     const enrichedPay = { ...payData, allocations: payAllocs };
     await client.query(
       `INSERT INTO anchor_local_payments
-       (id, tenant_id, session_id, invoice_id, bill_number, invoice_number, settlement_id, correlation_id, amount, payment_method, reference_no, status, received_by, data)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SETTLED',$12,$13::jsonb)`,
-      [payData.id, tenantId, sessionId, payData.invoiceId, rev.billNumber, payData.invoiceNumber, settlementId, correlationId, payData.amount, payData.paymentMethod, payData.referenceNo, actorId, JSON.stringify(enrichedPay)]
+       (id, tenant_id, session_id, invoice_id, bill_number, invoice_number, settlement_id, correlation_id, amount, payment_method, reference_no, bill_total_before_rounding, round_off_amount, grand_total_payable, status, received_by, data)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'SETTLED',$15,$16::jsonb)`,
+      [payData.id, tenantId, sessionId, payData.invoiceId, rev.billNumber, payData.invoiceNumber, settlementId, correlationId, payData.amount, payData.paymentMethod, payData.referenceNo, rev.billTotalBeforeRounding, rev.roundOffAmount, rev.grandTotalPayable, actorId, JSON.stringify(enrichedPay)]
     );
   }
 
   for (const alloc of allocations) {
     await client.query(
       `INSERT INTO anchor_local_payment_allocations
-       (id, tenant_id, settlement_id, payment_id, invoice_id, bill_class, allocated_amount)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [alloc.id, tenantId, settlementId, alloc.paymentId, alloc.invoiceId, alloc.billClass, alloc.allocatedAmount]
+       (id, tenant_id, settlement_id, payment_id, invoice_id, bill_class, allocation_type, allocated_amount)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [alloc.id, tenantId, settlementId, alloc.paymentId, alloc.invoiceId, alloc.billClass, alloc.allocationType || "INVOICE", alloc.allocatedAmount]
     );
   }
 
@@ -441,21 +503,54 @@ export async function settleSessionAndIssueInvoices(client, {
     "INSERT INTO anchor_audit_events (tenant_id, actor_id, action, entity_type, entity_id, correlation_id, details) VALUES ($1,$2,'SESSION_SETTLED','table_session',$3,$4,$5::jsonb)",
     [tenantId, actorId, sessionId, correlationId, JSON.stringify({ settlementId, grandTotal: rev.grandTotal, invoiceCount: invoices.length, allocationCount: allocations.length, closed: Boolean(closeSession) })]
   );
-  return { replayed: false, billRevision: rev, invoices, payments, allocations, settlementId, postedRegisterId, session: sessUpdRes.rows?.[0] || null };
+  return {
+    replayed: false,
+    billRevision: rev,
+    invoices,
+    payments,
+    allocations,
+    settlementId,
+    billTotalBeforeRounding: rev.billTotalBeforeRounding,
+    roundOffAmount: rev.roundOffAmount,
+    grandTotalPayable: rev.grandTotalPayable,
+    postedRegisterId,
+    session: sessUpdRes.rows?.[0] || null
+  };
 }
 
 /**
- * Records a controlled settlement reversal while preserving original payment-to-invoice
- * allocation rows intact for auditability.
+ * Records a controlled settlement reversal with compensating register entries
+ * while preserving original payment-to-invoice allocations and round-off intact.
  */
 export async function reverseSettlement(client, { tenantId, actorId, settlementId, reason = "CASHIER_REVERSAL" }) {
   const sRes = await client.query(
-    "SELECT id, session_id, grand_total, status FROM anchor_local_settlements WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+    "SELECT id, session_id, grand_total, bill_total_before_rounding, round_off_amount, grand_total_payable, status FROM anchor_local_settlements WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
     [tenantId, settlementId]
   );
   if (!sRes.rowCount) { const e = new Error("SETTLEMENT_NOT_FOUND"); e.status = 404; throw e; }
   const sRow = sRes.rows[0];
   if (sRow.status === "REVERSED") { const e = new Error("SETTLEMENT_ALREADY_REVERSED"); e.status = 409; throw e; }
+
+  const regTxns = await client.query(
+    "SELECT id, register_id, payment_method, amount FROM anchor_local_register_transactions WHERE tenant_id=$1 AND reference_type='SETTLEMENT' AND reference_id=$2 AND transaction_type='SALE'",
+    [tenantId, settlementId]
+  );
+  for (let i = 0; i < regTxns.rows.length; i++) {
+    const t = regTxns.rows[i];
+    await client.query(
+      `INSERT INTO anchor_local_register_transactions
+       (id, tenant_id, register_id, business_unit, transaction_type, payment_method, amount, reference_type, reference_id, correlation_id, performed_by, data)
+       VALUES ($1,$2,$3,'RESTAURANT','REFUND',$4,$5,'SETTLEMENT_REVERSAL',$6,$7,$8,$9::jsonb)
+       ON CONFLICT DO NOTHING`,
+      [`rrev_${settlementId}_${i}`, tenantId, t.register_id, t.payment_method, t.amount, settlementId, `rev:${settlementId}:${i}`, actorId, JSON.stringify({ settlementId, reason, roundOffAmount: Number(sRow.round_off_amount) })]
+    );
+    if (t.payment_method === "CASH") {
+      await client.query(
+        "UPDATE anchor_local_cash_registers SET refunds = refunds + $1, expected_closing = expected_closing - $1 WHERE tenant_id=$2 AND register_id=$3 AND status='OPEN'",
+        [Number(t.amount), tenantId, t.register_id]
+      );
+    }
+  }
 
   await client.query(
     "UPDATE anchor_local_settlements SET status='REVERSED', data=data || $1::jsonb WHERE id=$2 AND tenant_id=$3",
@@ -463,7 +558,21 @@ export async function reverseSettlement(client, { tenantId, actorId, settlementI
   );
   await client.query(
     "INSERT INTO anchor_audit_events (tenant_id, actor_id, action, entity_type, entity_id, details) VALUES ($1,$2,'SETTLEMENT_REVERSED','settlement',$3,$4::jsonb)",
-    [tenantId, actorId, settlementId, JSON.stringify({ sessionId: sRow.session_id, reason, grandTotal: sRow.grand_total })]
+    [tenantId, actorId, settlementId, JSON.stringify({
+      sessionId: sRow.session_id,
+      reason,
+      grandTotal: Number(sRow.grand_total),
+      billTotalBeforeRounding: Number(sRow.bill_total_before_rounding),
+      roundOffAmount: Number(sRow.round_off_amount),
+      grandTotalPayable: Number(sRow.grand_total_payable)
+    })]
   );
-  return { ok: true, settlementId, status: "REVERSED" };
+  return {
+    ok: true,
+    settlementId,
+    status: "REVERSED",
+    billTotalBeforeRounding: Number(sRow.bill_total_before_rounding),
+    roundOffAmount: Number(sRow.round_off_amount),
+    grandTotalPayable: Number(sRow.grand_total_payable)
+  };
 }

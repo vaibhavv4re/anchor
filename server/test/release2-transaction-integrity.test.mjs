@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { getIstBusinessDate, getIstFinancialYear } from "../src/utils/istDate.mjs";
-import { allocatePaymentsToInvoices, getCurrentFinancialYear, settleSessionAndIssueInvoices, reverseSettlement } from "../src/services/billingService.mjs";
+import { allocatePaymentsToInvoices, calculateCeilingRoundOff, getCurrentFinancialYear, settleSessionAndIssueInvoices, reverseSettlement } from "../src/services/billingService.mjs";
+import { formatReceiptEscPos } from "../src/services/printService.mjs";
 import { createDatabase } from "../src/database.mjs";
 import { createHttpServer } from "../src/server.mjs";
 import { issueToken } from "../src/security.mjs";
@@ -70,6 +71,42 @@ test("allocatePaymentsToInvoices reconciles split Food/Bar invoices and multi-te
   const sumUnevenBar = Math.round(uneven.filter(a => a.invoiceId === "b1").reduce((s, a) => s + a.allocatedAmount, 0) * 100) / 100;
   assert.equal(sumUnevenFood, 150.01);
   assert.equal(sumUnevenBar, 150.02);
+
+  // Ceiling round-off acceptance matrix
+  assert.deepEqual(calculateCeilingRoundOff(851.25), { billTotalBeforeRounding: 851.25, roundOffAmount: 0.75, grandTotalPayable: 852 });
+  assert.deepEqual(calculateCeilingRoundOff(851.01), { billTotalBeforeRounding: 851.01, roundOffAmount: 0.99, grandTotalPayable: 852 });
+  assert.deepEqual(calculateCeilingRoundOff(851.99), { billTotalBeforeRounding: 851.99, roundOffAmount: 0.01, grandTotalPayable: 852 });
+  assert.deepEqual(calculateCeilingRoundOff(852.00), { billTotalBeforeRounding: 852.00, roundOffAmount: 0, grandTotalPayable: 852 });
+  assert.deepEqual(calculateCeilingRoundOff(852.25), { billTotalBeforeRounding: 852.25, roundOffAmount: 0.75, grandTotalPayable: 853 });
+
+  // Split invoices + round-off: invoices keep exact balances, round-off allocated separately
+  const withRoundOff = allocatePaymentsToInvoices(
+    [{ id: "p1", amount: 852 }],
+    [{ id: "f1", billClass: "FOOD", grandTotal: 500.25 }, { id: "b1", billClass: "BAR", grandTotal: 351.00 }],
+    0.75
+  );
+  assert.equal(withRoundOff.find(a => a.invoiceId === "f1")?.allocatedAmount, 500.25);
+  assert.equal(withRoundOff.find(a => a.invoiceId === "b1")?.allocatedAmount, 351.00);
+  const roAlloc = withRoundOff.find(a => a.allocationType === "ROUND_OFF");
+  assert.ok(roAlloc);
+  assert.equal(roAlloc.invoiceId, null);
+  assert.equal(roAlloc.allocatedAmount, 0.75);
+
+  // Printed receipt includes Round Off (+) and TOTAL PAYABLE
+  const receiptB64 = formatReceiptEscPos({
+    billNumber: "BILL-1",
+    invoiceNumber: "INV/26-27/00001",
+    tableCode: "T-1",
+    items: [{ name: "Paneer Tikka", quantity: 1, lineTotal: 851.25 }],
+    billTotalBeforeRounding: 851.25,
+    roundOffAmount: 0.75,
+    grandTotalPayable: 852.00,
+    payments: [{ paymentMethod: "CASH", amount: 852.00 }]
+  });
+  const receiptText = Buffer.from(receiptB64, "base64").toString("ascii");
+  assert.match(receiptText, /Bill Total\s+:\s+Rs\.851\.25/);
+  assert.match(receiptText, /Round Off \(\+\)\s+:\s+Rs\.0\.75/);
+  assert.match(receiptText, /TOTAL PAYABLE\s+:\s+Rs\.852\.00/);
 });
 
 test("real PostgreSQL: combined Food+Bar settlement idempotent replay, cash register, closure, and concurrency", async (t) => {
@@ -192,9 +229,24 @@ test("real PostgreSQL: combined Food+Bar settlement idempotent replay, cash regi
   });
   assert.equal(prevRes.status, 200);
   const { taxResult } = await prevRes.json();
-  const grandTotal = Number(taxResult.grandTotal);
+  const billBeforeRound = Number(taxResult.billTotalBeforeRounding ?? taxResult.grandTotal);
+  const roundOffAmt = Number(taxResult.roundOffAmount ?? 0);
+  const grandTotal = Number(taxResult.grandTotalPayable ?? taxResult.grandTotal);
   const cashPart = Math.round((grandTotal / 2) * 100) / 100;
   const upiPart = Math.round((grandTotal - cashPart) * 100) / 100;
+
+  // Reject unrounded payment if roundOffAmt > 0
+  if (roundOffAmt > 0) {
+    const unroundedRes = await fetch(`${baseUrl}/api/sessions/${sess1Id}/settle`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        idempotencyKey: `unrounded-${suffix}`,
+        entries: [{ paymentMethod: "CASH", amount: billBeforeRound }]
+      })
+    });
+    assert.equal(unroundedRes.status, 400);
+  }
 
   // A. Settle combined Food+Bar bill with closeSession=true, then replay 3 times (simulating dropped HTTP responses)
   const idemKey = `rel2-accept-${suffix}`;
@@ -269,6 +321,46 @@ test("real PostgreSQL: combined Food+Bar settlement idempotent replay, cash regi
 
   const allocTotal = Math.round(allocRows.rows.reduce((s, r) => s + Number(r.allocated_amount), 0) * 100) / 100;
   assert.equal(allocTotal, grandTotal);
+
+  // Cashier report includes roundingSummary and separates INVOICE vs ROUND_OFF allocations
+  const reportRes = await fetch(`${baseUrl}/api/reports/cashier`, {
+    headers: { Authorization: `Bearer ${issued.token}` }
+  });
+  assert.equal(reportRes.status, 200);
+  const reportBody = await reportRes.json();
+  assert.ok(reportBody.roundingSummary);
+  assert.equal(Number(reportBody.roundingSummary.total_payable), grandTotal);
+  assert.equal(Number(reportBody.roundingSummary.total_round_off), roundOffAmt);
+  const invoiceAllocsSum = reportBody.allocationsByClass
+    .filter(r => r.allocation_type === "INVOICE")
+    .reduce((s, r) => s + Number(r.total), 0);
+  const roundOffAllocsSum = reportBody.allocationsByClass
+    .filter(r => r.allocation_type === "ROUND_OFF")
+    .reduce((s, r) => s + Number(r.total), 0);
+  assert.equal(Math.round((invoiceAllocsSum + roundOffAllocsSum) * 100) / 100, grandTotal);
+
+  // Multi-tender (CASH + UPI) reversal compensates both register txns and blocks duplicate reversal
+  const revMulti = await db.transaction((client) => reverseSettlement(client, {
+    tenantId, actorId: staffId, settlementId: firstBody.settlementId, reason: "MULTI_TENDER_REVERSAL"
+  }));
+  assert.equal(revMulti.status, "REVERSED");
+  assert.equal(revMulti.roundOffAmount, roundOffAmt);
+  const refundTxns = await db.query(
+    "SELECT payment_method, amount FROM anchor_local_register_transactions WHERE tenant_id=$1 AND reference_id=$2 AND transaction_type='REFUND'",
+    [tenantId, firstBody.settlementId]
+  );
+  assert.equal(refundTxns.rowCount, 2);
+  await assert.rejects(
+    () => db.transaction((client) => reverseSettlement(client, {
+      tenantId, actorId: staffId, settlementId: firstBody.settlementId, reason: "DUPLICATE_REVERSAL"
+    })),
+    /SETTLEMENT_ALREADY_REVERSED/
+  );
+  const refundTxnsAfter = await db.query(
+    "SELECT COUNT(*)::int AS cnt FROM anchor_local_register_transactions WHERE tenant_id=$1 AND reference_id=$2 AND transaction_type='REFUND'",
+    [tenantId, firstBody.settlementId]
+  );
+  assert.equal(refundTxnsAfter.rows[0].cnt, 2);
 
   // B. Concurrent settlement race with two DIFFERENT idempotencyKeys on sess2Id
   const [race1, race2] = await Promise.all([

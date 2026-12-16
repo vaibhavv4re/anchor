@@ -1406,12 +1406,18 @@ export function createLocalApi(database, { realtime = null } = {}) {
     if(request.method==="GET"&&url.pathname==="/api/reports/cashier"){
       const role=normalizeRoleId(actor.role_id);
       if(!["role-cashier","role-manager","role-admin","role-owner","role-ca"].includes(role))return send(response,403,{error:"FORBIDDEN"});
-      const [payRes,invRes,allocRes]=await Promise.all([
+      const [payRes,invRes,allocRes,roundRes]=await Promise.all([
         database.query("SELECT payment_method,SUM(amount)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_payments WHERE tenant_id=$1 AND status='SETTLED' GROUP BY payment_method",[actor.tenant_id]),
         database.query("SELECT bill_class,SUM(grand_total)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_invoices WHERE tenant_id=$1 AND status='ISSUED' GROUP BY bill_class",[actor.tenant_id]),
-        database.query("SELECT bill_class,SUM(allocated_amount)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_payment_allocations WHERE tenant_id=$1 GROUP BY bill_class",[actor.tenant_id])
+        database.query("SELECT bill_class,allocation_type,SUM(allocated_amount)::numeric(12,2) AS total,COUNT(*)::int AS count FROM anchor_local_payment_allocations WHERE tenant_id=$1 GROUP BY bill_class,allocation_type",[actor.tenant_id]),
+        database.query("SELECT COALESCE(SUM(bill_total_before_rounding),0)::numeric(12,2) AS total_before_rounding, COALESCE(SUM(round_off_amount),0)::numeric(12,2) AS total_round_off, COALESCE(SUM(grand_total_payable),0)::numeric(12,2) AS total_payable, COUNT(*)::int AS settlement_count FROM anchor_local_settlements WHERE tenant_id=$1 AND status='SETTLED'",[actor.tenant_id])
       ]);
-      return send(response,200,{paymentsByMethod:payRes.rows,invoicesByClass:invRes.rows,allocationsByClass:allocRes.rows});
+      return send(response,200,{
+        paymentsByMethod:payRes.rows,
+        invoicesByClass:invRes.rows,
+        allocationsByClass:allocRes.rows,
+        roundingSummary:roundRes.rows[0]||{total_before_rounding:"0.00",total_round_off:"0.00",total_payable:"0.00",settlement_count:0}
+      });
     }
 
     if(request.method==="GET"&&url.pathname==="/api/tenant"){
