@@ -32,8 +32,19 @@ Follow Steps **1 → 9** in exact order. Do not skip the **✅ Verify** checkpoi
 
 ### Step 2 — Bootstrap Local PostgreSQL 16.8 & Database
 ```powershell
+# Recommended on deployment day (prompts securely for postgres admin password):
+powershell -ExecutionPolicy Bypass -File server\ops\bootstrap-postgres.ps1 -PromptSuperuserPassword
+
+# Or unattended (generates a strong postgres password and stores DPAPI-protected copy):
 powershell -ExecutionPolicy Bypass -File server\ops\bootstrap-postgres.ps1
 ```
+- **Deployment-day DB password:** Passing `-PromptSuperuserPassword` (or `-SuperuserPassword` / `ANCHOR_PG_SUPERUSER_PASSWORD`) sets a known break-glass `postgres` admin password for `pg_restore` and staging verification. It is stored encrypted with machine-scoped DPAPI (`LocalMachine`) in `C:\ProgramData\AnchorLAN\config\pg_superuser.dpapi` with strict `SYSTEM` + `Administrators` ACLs (so any authorized local Administrator or `SYSTEM` on that host can recover it, while standard users cannot). Runtime `server/.env` still uses the restricted `anchor_app` role (`NOSUPERUSER NOCREATEDB NOCREATEROLE`).
+  - **Break-glass recovery (Administrator PowerShell on the Anchor host):**
+    ```powershell
+    Add-Type -AssemblyName System.Security
+    $enc = [Convert]::FromBase64String((Get-Content C:\ProgramData\AnchorLAN\config\pg_superuser.dpapi -Raw))
+    $env:PGPASSWORD = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($enc, $null, 'LocalMachine'))
+    ```
 - **Offline install tip:** Place `postgresql-16.8-1-windows-x64-binaries.zip` in `C:\ProgramData\AnchorLAN\` before running the script to skip downloading.
 - Creates:
   - `C:\ProgramData\AnchorLAN\pgsql\` — PostgreSQL 16.8 binaries
