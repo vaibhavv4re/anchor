@@ -3,7 +3,15 @@ import { hashPin, verifyPin, issueToken, tokenHash, generateDeviceSecret, hashSe
 import { normalizeRoleId } from "../../businessos/platform/authorization/roleCatalog.js";
 import { resolveMenuVariant, resolveEffectiveUnitPrice } from "./services/menuPricingService.mjs";
 import { computeSessionBillPreview, generateBillRevision, settleSessionAndIssueInvoices } from "./services/billingService.mjs";
-import { consumeInventoryForReadyTicket } from "./services/inventoryService.mjs";
+import {
+  consumeInventoryForReadyTicket,
+  reverseInventoryForCancelledOrderOrTicket,
+  reverseStockConsumptionForOperation,
+  waiveStockException,
+  recordWastage,
+  recordApprovedAdjustment,
+  reconcileInventoryLedger
+} from "./services/inventoryService.mjs";
 import { enqueueTicketPrintJobs, formatTestSlipEscPos, sendRawTcp9100 } from "./services/printService.mjs";
 import { listCollection, upsertCollectionRecord, deleteCollectionRecord, SUPPORTED_COLLECTIONS } from "./services/collectionRouter.mjs";
 import { canAccessCollection } from "./security/collectionPermissions.mjs";
@@ -351,8 +359,31 @@ export function createLocalApi(database, { realtime = null } = {}) {
               [String(tid),actor.tenant_id,orderId,station,JSON.stringify(tk),tkStatus]
             );
             const hasReadyItem=Array.isArray(tk.items)&&tk.items.some(it=>{const st=String(it?.itemStatus||it?.status||"").toUpperCase();return st==="READY"||st==="SERVED";});
-            if(tkStatus==="READY"||tkStatus==="SERVED"||hasReadyItem){
-              await consumeInventoryForReadyTicket(client,{tenantId:actor.tenant_id,ticket:{id:String(tid),order_id:orderId,station,status:tkStatus,payload:tk},actorId:actor.staff_id});
+            if(nextStatus.toUpperCase()==="CANCELLED"||tkStatus==="CANCELLED"){
+              const tkLineIds=Array.isArray(tk.items)?tk.items.map(it=>String(it?.id||it?.lineItemId||"")).filter(Boolean):null;
+              await reverseInventoryForCancelledOrderOrTicket(client,{
+                tenantId:actor.tenant_id,
+                orderId,
+                lineIds:nextStatus.toUpperCase()==="CANCELLED"?null:tkLineIds,
+                actorId:actor.staff_id,
+                reason:body.reason||"ORDER_CANCELLED"
+              });
+            }else{
+              if(tkStatus==="READY"||tkStatus==="SERVED"||hasReadyItem){
+                await consumeInventoryForReadyTicket(client,{tenantId:actor.tenant_id,ticket:{id:String(tid),order_id:orderId,station,status:tkStatus,payload:tk},actorId:actor.staff_id});
+              }
+              const cancelledLineIds=Array.isArray(tk.items)
+                ?tk.items.filter(it=>String(it?.itemStatus||it?.status||"").toUpperCase()==="CANCELLED"||it?.cancelled).map(it=>String(it?.id||it?.lineItemId||"")).filter(Boolean)
+                :[];
+              if(cancelledLineIds.length){
+                await reverseInventoryForCancelledOrderOrTicket(client,{
+                  tenantId:actor.tenant_id,
+                  orderId,
+                  lineIds:cancelledLineIds,
+                  actorId:actor.staff_id,
+                  reason:body.reason||"LINE_CANCELLED"
+                });
+              }
             }
           }
           if(keepIds.length>0){
@@ -361,6 +392,13 @@ export function createLocalApi(database, { realtime = null } = {}) {
               [actor.tenant_id,orderId,keepIds]
             );
           }
+        }else if(nextStatus.toUpperCase()==="CANCELLED"){
+          await reverseInventoryForCancelledOrderOrTicket(client,{
+            tenantId:actor.tenant_id,
+            orderId,
+            actorId:actor.staff_id,
+            reason:body.reason||"ORDER_CANCELLED"
+          });
         }
         return nextPayload;
       });
@@ -1571,6 +1609,108 @@ export function createLocalApi(database, { realtime = null } = {}) {
       }
       const date=url.searchParams.get("date")||undefined;
       const report=await buildDailyChopdiReport(database,{tenantId:actor.tenant_id,date});
+      return send(response,200,report);
+    }
+
+    if(request.method==="GET"&&url.pathname==="/api/inventory/exceptions"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-inventory","role-manager","role-admin","role-owner","role-superadmin","role-ca"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const res=await database.query(
+        `SELECT operation_id,operation_type,status,reference_type,reference_id,reference_line_id,
+                exception_reason,resolved_by,resolved_at,resolution_notes,occurred_at,metadata
+         FROM anchor_local_stock_operations
+         WHERE tenant_id=$1 AND status IN ('EXCEPTION','WAIVED_WITH_APPROVAL')
+         ORDER BY occurred_at DESC LIMIT 200`,
+        [actor.tenant_id]
+      );
+      return send(response,200,{exceptions:res.rows});
+    }
+
+    const waiveExcMatch=url.pathname.match(/^\/api\/inventory\/exceptions\/([A-Za-z0-9._:-]+)\/waive$/);
+    if(request.method==="POST"&&waiveExcMatch){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const body=await readJson(request);
+      const out=await database.transaction(client=>waiveStockException(client,{
+        tenantId:actor.tenant_id,
+        operationId:waiveExcMatch[1],
+        actorId:actor.staff_id,
+        reason:body.reason,
+        notes:body.notes||""
+      }));
+      emit(actor.tenant_id,"COLLECTION_UPDATED",{collection:"stock_operations",action:"WAIVED",id:waiveExcMatch[1]});
+      return send(response,200,out);
+    }
+
+    if(request.method==="POST"&&url.pathname==="/api/inventory/wastage"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-inventory","role-chef","role-bartender","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const body=await readJson(request);
+      const out=await database.transaction(client=>recordWastage(client,{
+        tenantId:actor.tenant_id,
+        actorId:actor.staff_id,
+        itemCode:body.itemCode,
+        itemName:body.itemName||null,
+        locationCode:body.locationCode,
+        quantity:body.quantity,
+        uom:body.uom||"UNIT",
+        reason:body.reason,
+        idempotencyKey:body.idempotencyKey||null
+      }));
+      emit(actor.tenant_id,"COLLECTION_UPDATED",{collection:"stock_balances",action:"WASTAGE",id:out.operationId});
+      return send(response,out.duplicate?200:201,out);
+    }
+
+    if(request.method==="POST"&&url.pathname==="/api/inventory/adjustments"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-inventory","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const body=await readJson(request);
+      const out=await database.transaction(client=>recordApprovedAdjustment(client,{
+        tenantId:actor.tenant_id,
+        actorId:actor.staff_id,
+        itemCode:body.itemCode,
+        itemName:body.itemName||null,
+        locationCode:body.locationCode,
+        quantityDelta:body.quantityDelta,
+        uom:body.uom||"UNIT",
+        reason:body.reason,
+        idempotencyKey:body.idempotencyKey||null
+      }));
+      emit(actor.tenant_id,"COLLECTION_UPDATED",{collection:"stock_balances",action:"ADJUSTMENT",id:out.operationId});
+      return send(response,out.duplicate?200:201,out);
+    }
+
+    const revOpMatch=url.pathname.match(/^\/api\/inventory\/operations\/([A-Za-z0-9._:-]+)\/reverse$/);
+    if(request.method==="POST"&&revOpMatch){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-inventory","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const body=await readJson(request);
+      const out=await database.transaction(client=>reverseStockConsumptionForOperation(client,{
+        tenantId:actor.tenant_id,
+        operationId:revOpMatch[1],
+        actorId:actor.staff_id,
+        reason:body.reason||"MANUAL_REVERSAL"
+      }));
+      emit(actor.tenant_id,"COLLECTION_UPDATED",{collection:"stock_balances",action:"REVERSED",id:revOpMatch[1]});
+      return send(response,200,out);
+    }
+
+    if(request.method==="GET"&&url.pathname==="/api/inventory/reconciliation"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-inventory","role-manager","role-admin","role-owner","role-superadmin","role-ca"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const report=await database.transaction(client=>reconcileInventoryLedger(client,{tenantId:actor.tenant_id}));
       return send(response,200,report);
     }
 

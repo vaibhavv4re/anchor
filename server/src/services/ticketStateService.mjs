@@ -1,5 +1,5 @@
 import { normalizeRoleId } from "../../../businessos/platform/authorization/roleCatalog.js";
-import { consumeInventoryForReadyTicket } from "./inventoryService.mjs";
+import { consumeInventoryForReadyTicket, reverseInventoryForCancelledOrderOrTicket } from "./inventoryService.mjs";
 
 function makeError(statusCode, code) {
   const err = new Error(code);
@@ -175,6 +175,18 @@ export async function transitionTicketState(client, {
         ticket: { ...ticket, status: targetStatus, payload: nextTPayload },
         actorId: actor.staff_id
       });
+    } else if (statusChanged && targetStatus === "CANCELLED") {
+      const ticketLineIds = Array.isArray(nextTPayload.items)
+        ? nextTPayload.items.map((ti) => String(ti.id || ti.lineItemId || "")).filter(Boolean)
+        : null;
+      const reversals = await reverseInventoryForCancelledOrderOrTicket(client, {
+        tenantId,
+        orderId: ticket.order_id,
+        lineIds: ticketLineIds,
+        actorId: actor.staff_id,
+        reason: patchBody?.reason || "TICKET_CANCELLED"
+      });
+      consumption = { reversals };
     }
 
     return { id: ticket.id, orderId: ticket.order_id, station: ticket.station, status: targetStatus, payload: nextTPayload, consumption };
