@@ -250,3 +250,44 @@ test("unknown roles fail closed and ticket READY transition rolls back if invent
   assert.equal(res.status, 500);
   assert.equal(committedStatus, "PREPARING");
 });
+
+test("Waiter can close empty UNBILLED session even when billStatus:'UNBILLED' is echoed in PATCH body", async (t) => {
+  let queriedOrderStatusCol = false;
+  const db = {
+    ping: async () => true,
+    query: async (sql) => {
+      if (String(sql).includes("FROM anchor_local_sessions")) {
+        return { rowCount: 1, rows: [{ id: "sess_w", tenant_id: "tenant_h0qc7wf", staff_id: "emp_w", role_id: "role-waiter", name: "Waiter 1", workspace: "waiter" }] };
+      }
+      return { rowCount: 0, rows: [] };
+    },
+    transaction: async (fn) => fn({
+      query: async (sql) => {
+        const s = String(sql);
+        if (s.includes("FROM anchor_local_table_sessions")) {
+          return { rowCount: 1, rows: [{ id: "ts_empty", tenant_id: "tenant_h0qc7wf", status: "GUESTS_SEATED", bill_status: "UNBILLED", guest_count: 2, data: {} }] };
+        }
+        if (s.includes("FROM anchor_local_orders")) {
+          assert.ok(s.includes("order_status"), "must query order_status, not status");
+          queriedOrderStatusCol = true;
+          return { rowCount: 1, rows: [{ cnt: 0 }] };
+        }
+        if (s.includes("UPDATE anchor_local_table_sessions")) {
+          return { rowCount: 1, rows: [{ id: "ts_empty", status: "CLOSED", bill_status: "UNBILLED" }] };
+        }
+        return { rowCount: 0, rows: [] };
+      }
+    })
+  };
+
+  const baseUrl = await startTestServer(t, db);
+  const res = await fetch(`${baseUrl}/api/sessions/ts_empty`, {
+    method: "PATCH",
+    headers: { Authorization: "Bearer test-token", "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "CLOSED", billStatus: "UNBILLED" })
+  });
+  assert.equal(res.status, 200);
+  assert.equal(queriedOrderStatusCol, true);
+  const body = await res.json();
+  assert.equal(body.session.status, "CLOSED");
+});

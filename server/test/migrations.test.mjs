@@ -20,7 +20,8 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
     "014_settlement_round_off",
     "015_inventory_integrity",
     "016_printing_reliability",
-    "017_realtime_and_sync_outbox"
+    "017_realtime_and_sync_outbox",
+    "018_backfill_legacy_stock_operations"
   ]);
 
   const m004 = readFileSync(new URL("../src/migrations/004_menu_variants_and_tax.sql", import.meta.url), "utf8");
@@ -89,7 +90,8 @@ test("runMigrationsWithClient applies 001..006 in order and skips already applie
     "014_settlement_round_off",
     "015_inventory_integrity",
     "016_printing_reliability",
-    "017_realtime_and_sync_outbox"
+    "017_realtime_and_sync_outbox",
+    "018_backfill_legacy_stock_operations"
   ]);
 
   // Second run is a no-op

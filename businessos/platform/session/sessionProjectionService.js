@@ -100,8 +100,9 @@ class SessionProjectionService {
 
     const targetTenantId = session.tenantId || tenantId;
     const employees = offlineStore.getCollection('employees', targetTenantId) || offlineStore.getCollection('employees') || [];
-    const waiter = session.assignedWaiterId 
-      ? employees.find(e => e.id === session.assignedWaiterId || e.employeeId === session.assignedWaiterId || e.name === session.assignedWaiterId || e.employee_code === session.assignedWaiterId) 
+    const resolvedWaiterId = session.assignedWaiterId || session.waiterId || session.waiter_id || null;
+    const waiter = resolvedWaiterId
+      ? employees.find(e => e.id === resolvedWaiterId || e.employeeId === resolvedWaiterId || e.name === resolvedWaiterId || e.employee_code === resolvedWaiterId)
       : null;
 
     const orders = orderModel.getOrdersForSession(session.id || session.sessionId, targetTenantId);
@@ -385,8 +386,8 @@ class SessionProjectionService {
       table_code: canonicalTableCode,
       guestCount: session.guestCount || 2,
       waiter: {
-        id: session.assignedWaiterId,
-        name: waiter ? waiter.name : (session.assignedWaiterId || 'Staff')
+        id: resolvedWaiterId,
+        name: waiter ? waiter.name : (session.waiterName || session.waiter_name || resolvedWaiterId || 'Staff')
       },
       status: session.status || 'GUESTS_SEATED',
       orderCount: orders.length,

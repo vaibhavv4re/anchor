@@ -345,4 +345,37 @@ test("real PostgreSQL: Release 3 inventory integrity (idempotency, concurrency, 
     [tenantId]
   );
   assert.equal(Number(balAfterAuditFail.rows[0].quantity), Number(balBeforeAuditFail.rows[0].quantity));
+
+  // 13. Pre-Release-3 orphan ledger row without stock_operations header does not throw 23505 or double-deduct
+  const orphanOpId = `cons_${tenantId}_ord_legacy_1_line_1`;
+  await db.query(
+    `INSERT INTO anchor_local_stock_transactions
+     (id, tenant_id, operation_id, transaction_type, status, reference_id, item_code, item_name, location_code, quantity, uom,
+      reference_type, reference_line_id, unit_cost, total_cost, performed_by, occurred_at)
+     VALUES ($1,$2,$3,'SALE_CONSUMPTION','POSTED','ord_legacy_1','BAR0101','Glenfiddich 12 Yr','LOC-BAR',-0.06,'LTR','ORDER_LINE','line_1',0,0,$4,NOW())`,
+    [`txn-legacy-${suffix}`, tenantId, orphanOpId, mgrId]
+  );
+  const balBeforeLegacyReplay = await db.query(
+    "SELECT quantity FROM anchor_local_stock_balances WHERE tenant_id=$1 AND item_code='BAR0101' AND location_code='LOC-BAR'",
+    [tenantId]
+  );
+  const legacyReplayRes = await db.transaction((client) =>
+    postStockOperation(client, {
+      tenantId,
+      operationId: orphanOpId,
+      operationType: "SALE_CONSUMPTION",
+      referenceType: "ORDER_LINE",
+      referenceId: "ord_legacy_1",
+      referenceLineId: "line_1",
+      actorId: mgrId,
+      movements: [{ itemCode: "BAR0101", itemName: "Glenfiddich 12 Yr", locationCode: "LOC-BAR", quantity: -0.06, uom: "LTR" }]
+    })
+  );
+  assert.equal(legacyReplayRes.duplicate, true);
+  assert.equal(legacyReplayRes.transactionCount, 1);
+  const balAfterLegacyReplay = await db.query(
+    "SELECT quantity FROM anchor_local_stock_balances WHERE tenant_id=$1 AND item_code='BAR0101' AND location_code='LOC-BAR'",
+    [tenantId]
+  );
+  assert.equal(Number(balAfterLegacyReplay.rows[0].quantity), Number(balBeforeLegacyReplay.rows[0].quantity));
 });

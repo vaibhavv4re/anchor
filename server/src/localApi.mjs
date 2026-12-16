@@ -513,7 +513,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
         const nextStatus=body.status!==undefined?String(body.status).toUpperCase():prevStatus;
         const nextBillStatus=requestedBillStatus||prevBillStatus;
         if(role==="role-waiter"){
-          if(requestedBillStatus&&!(requestedBillStatus==="GENERATED"&&nextStatus==="BILL_GENERATED"&&prevBillStatus!=="PAID")){
+          if(requestedBillStatus&&requestedBillStatus!==prevBillStatus&&!(requestedBillStatus==="GENERATED"&&nextStatus==="BILL_GENERATED"&&prevBillStatus!=="PAID")){
             throw httpError(403,"FORBIDDEN");
           }
           if(nextStatus!==prevStatus&&!["OPEN","SEATED","ACTIVE","BILL_GENERATED","CLOSED"].includes(nextStatus)){
@@ -522,7 +522,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
         }
         if(nextStatus==="CLOSED"&&prevBillStatus!=="PAID"){
           const ordRes=await client.query(
-            "SELECT COUNT(*)::int AS cnt FROM anchor_local_orders WHERE tenant_id=$1 AND session_id=$2 AND COALESCE(status,'')<>'CANCELLED'",
+            "SELECT COUNT(*)::int AS cnt FROM anchor_local_orders WHERE tenant_id=$1 AND session_id=$2 AND COALESCE(order_status,'')<>'CANCELLED'",
             [actor.tenant_id,sessionId]
           );
           if((ordRes.rows[0]?.cnt||0)>0){

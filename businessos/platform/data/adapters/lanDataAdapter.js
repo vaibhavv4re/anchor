@@ -40,6 +40,9 @@ export class LanDataAdapter {
     if (item.table_id && !item.tableId) item.tableId = item.table_id;
     if (item.table_code && !item.tableCode) item.tableCode = item.table_code;
     if (item.table_number !== undefined && item.tableNumber === undefined) item.tableNumber = item.table_number;
+    if (item.waiter_id && !item.waiterId) item.waiterId = item.waiter_id;
+    if ((item.waiterId || item.waiter_id) && !item.assignedWaiterId) item.assignedWaiterId = item.waiterId || item.waiter_id;
+    if (item.waiter_name && !item.waiterName) item.waiterName = item.waiter_name;
     if (row.session_id !== undefined && row.session_id !== null) item.sessionId = row.session_id;
     if (item.order_id && !item.orderId) item.orderId = item.order_id;
     if (item.order_number && !item.orderNumber) item.orderNumber = item.order_number;

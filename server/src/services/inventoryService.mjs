@@ -104,6 +104,21 @@ export async function postStockOperation(client, {
     return { duplicate: false, operationId, status: "EXCEPTION", transactionCount: 0 };
   }
 
+  // Guard against pre-Release-3 legacy ledger rows that exist without an operation header.
+  const legacyTxnRes = await client.query(
+    "SELECT COUNT(*)::int AS cnt FROM anchor_local_stock_transactions WHERE tenant_id=$1 AND operation_id=$2",
+    [tenantId, operationId]
+  );
+  const legacyCnt = Number(legacyTxnRes.rows?.[0]?.cnt || 0);
+  if (legacyCnt > 0) {
+    return {
+      duplicate: true,
+      operationId,
+      status: opStatus,
+      transactionCount: legacyCnt
+    };
+  }
+
   // Load negative-stock policy for items being deducted
   const deductedCodes = [...new Set(movements.filter(m => Number(m.quantity) < 0).map(m => String(m.itemCode)))];
   const policyByCode = new Map();

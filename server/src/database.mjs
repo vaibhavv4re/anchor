@@ -18,7 +18,8 @@ export const ORDERED_FILE_MIGRATIONS = [
   "014_settlement_round_off",
   "015_inventory_integrity",
   "016_printing_reliability",
-  "017_realtime_and_sync_outbox"
+  "017_realtime_and_sync_outbox",
+  "018_backfill_legacy_stock_operations"
 ];
 
 export async function runMigrationsWithClient(client, readSqlFile = (name) => readFile(new URL(`./migrations/${name}.sql`, import.meta.url), "utf8")) {

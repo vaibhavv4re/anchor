@@ -259,3 +259,18 @@ test("DataGateway in lanAuthoritative mode reconciles collection from PostgreSQL
   assert.equal(dataChangedCount, 1);
   unsub();
 });
+
+test("LanDataAdapter._normalizeRow preserves waiter_id and waiter_name for table_sessions", () => {
+  const adapter = new LanDataAdapter({ baseUrl: "http://127.0.0.1:4100" });
+  const normalized = adapter._normalizeRow({
+    id: "sess_1",
+    table_id: "tbl_1",
+    table_code: "A-03",
+    waiter_id: "emp_dxi8hrt",
+    waiter_name: "Captain 2",
+    status: "BILL_GENERATED"
+  });
+  assert.equal(normalized.assignedWaiterId, "emp_dxi8hrt");
+  assert.equal(normalized.waiterId, "emp_dxi8hrt");
+  assert.equal(normalized.waiterName, "Captain 2");
+});
