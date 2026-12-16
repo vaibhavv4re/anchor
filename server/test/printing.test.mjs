@@ -93,3 +93,22 @@ test("enqueueTicketPrintJobs routes KOT/BOT to matching enabled printers idempot
   assert.equal(addition.length, 1);
   assert.equal(addition[0].document_type, "KOT");
 });
+
+test("formatTicketEscPos prints ticket-level and item-level notes prominently in KOT and BOT", () => {
+  const b64 = formatTicketEscPos(
+    {
+      ticketId: "bot-1",
+      destination: "BAR",
+      tableCode: "B-01",
+      orderNumber: "ORD-99",
+      waiterName: "Captain 1",
+      notes: "Serve chilled",
+      items: [{ itemName: "Whisky Sour", quantity: 2, notes: "Less Sugar, Extra Lime" }]
+    },
+    { paperWidthMm: 80, copies: 1, order: { orderNumber: "ORD-99", tableCode: "B-01", waiterName: "Captain 1", notes: "Serve chilled" } }
+  );
+  const text = Buffer.from(b64, "base64").toString("ascii");
+  assert.ok(text.includes("BAR BOT"));
+  assert.ok(text.includes("Order Note: Serve chilled"));
+  assert.ok(text.includes("Note: Less Sugar, Extra Lime"));
+});

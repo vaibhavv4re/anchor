@@ -19,6 +19,7 @@ export class OrderReviewModal {
     this.onOrderConfirmed = onOrderConfirmed;
     this.modalEl = null;
     this.pendingOrder = null;
+    this.orderNote = '';
     this.isSubmitting = false;
   }
 
@@ -49,10 +50,17 @@ export class OrderReviewModal {
               <div>
                 <span style="font-weight:600;">${it.quantity}x ${it.name}</span>
                 ${it.selectedModifiers && it.selectedModifiers.length ? `<div style="font-size:0.75rem; color:var(--text-muted);">${it.selectedModifiers.join(', ')}</div>` : ''}
+                ${it.notes ? `<div style="font-size:0.78rem; color:#fcd34d; font-weight:700; margin-top:2px;">📝 ${String(it.notes).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))}</div>` : ''}
               </div>
               <div style="font-weight:700;">₹${it.price * it.quantity}</div>
             </div>
           `).join('')}
+        </div>
+
+        <!-- Optional Order-Level Note for KOT & BOT -->
+        <div style="margin-bottom:var(--space-md);">
+          <label for="order-review-note" style="display:block; font-size:0.78rem; font-weight:700; color:var(--text-secondary); margin-bottom:4px;">📝 Order Note for Kitchen / Bar (Optional)</label>
+          <input type="text" id="order-review-note" class="input-field" maxlength="200" value="${this.orderNote.replace(/"/g, '&quot;')}" placeholder="e.g. Rush order, serve starters first, extra cutlery..." style="width:100%; box-sizing:border-box;" />
         </div>
 
         <!-- Automatic Routing Notice (PD-010) -->
@@ -89,6 +97,13 @@ export class OrderReviewModal {
       if (this.onClose) this.onClose();
     });
 
+    const noteInput = this.modalEl.querySelector('#order-review-note');
+    if (noteInput) {
+      noteInput.addEventListener('input', () => {
+        this.orderNote = noteInput.value;
+      });
+    }
+
     this.modalEl.querySelector('#btn-confirm-order-action').addEventListener('click', async (event) => {
       if (this.isSubmitting) return;
       this.isSubmitting = true;
@@ -123,7 +138,8 @@ export class OrderReviewModal {
             waiterId,
             actorId,
             items: this.draftItems,
-            subtotal
+            subtotal,
+            notes: String(this.orderNote || '').trim()
           });
         }
 

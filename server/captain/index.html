@@ -108,7 +108,7 @@
             </div>
           </div>
 
-          <div id="running-bill-strip" class="running-bill-strip">
+          <div id="running-bill-strip" class="running-bill-strip clickable" role="button" tabindex="0" title="Tap to view detailed running bill">
             <div>
               <div class="rb-label">🧾 Running Bill <span id="rb-count" class="rb-count">0 items</span></div>
               <div id="rb-split" class="rb-split muted">Food ₹0.00 · Bar ₹0.00</div>
@@ -116,6 +116,7 @@
             <div class="rb-right">
               <strong id="rb-amount" class="rb-amount">₹0.00</strong>
               <span id="rb-pill" class="table-pill pill-active">Open</span>
+              <span class="rb-view-hint">Details ›</span>
             </div>
           </div>
 
@@ -125,6 +126,9 @@
             <div class="pane-block">
               <div class="block-title">Draft Order</div>
               <div id="draft-list" class="draft-list"></div>
+              <div id="order-note-wrap" class="order-note-wrap" hidden>
+                <input type="text" id="order-note-input" class="order-note-input" maxlength="200" placeholder="📝 Order note for Kitchen / Bar (optional)..." />
+              </div>
             </div>
 
             <div class="pane-block">
@@ -210,6 +214,47 @@
           <button type="button" class="var-btn" data-reason="KITCHEN_DELAY"><span>Delay / Wait Time</span></button>
         </div>
         <button type="button" id="cancel-close" class="btn-ghost full">Back</button>
+      </div>
+    </div>
+
+    <!-- Item Note Modal -->
+    <div id="note-modal" class="modal-backdrop" hidden>
+      <div class="modal-card">
+        <h2 id="note-modal-title">Item Note</h2>
+        <p class="muted">Tap a quick instruction or type a custom note for Kitchen / Bar:</p>
+        <div id="note-quick-chips" class="note-chips">
+          <button type="button" class="chip" data-quick-note="Less Spicy">Less Spicy</button>
+          <button type="button" class="chip" data-quick-note="Extra Spicy">Extra Spicy</button>
+          <button type="button" class="chip" data-quick-note="No Onion / Garlic">No Onion / Garlic</button>
+          <button type="button" class="chip" data-quick-note="Jain">Jain</button>
+          <button type="button" class="chip" data-quick-note="Extra Ice">Extra Ice</button>
+          <button type="button" class="chip" data-quick-note="No Ice">No Ice</button>
+          <button type="button" class="chip" data-quick-note="No Sugar">No Sugar</button>
+        </div>
+        <input type="text" id="note-modal-input" class="order-note-input" maxlength="200" placeholder="e.g. No ice, extra lime, less salt..." />
+        <div class="footer-actions" style="margin-top:12px">
+          <button type="button" id="note-clear" class="btn-ghost">Clear</button>
+          <button type="button" id="note-cancel" class="btn-ghost">Cancel</button>
+          <button type="button" id="note-save" class="btn-secondary">Save Note</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Detailed Running Bill Drawer -->
+    <div id="running-bill-drawer" class="drawer-backdrop" hidden>
+      <div class="drawer-panel">
+        <div class="drawer-header">
+          <div>
+            <h2 id="rbd-title">Running Bill</h2>
+            <div id="rbd-subtitle" class="muted" style="font-size:0.82rem">Table session</div>
+          </div>
+          <button type="button" id="rbd-close" class="btn-ghost">✕</button>
+        </div>
+        <div id="rbd-body" class="drawer-body"></div>
+        <div class="drawer-footer">
+          <button type="button" id="rbd-close-btn" class="btn-ghost">Close</button>
+          <button type="button" id="rbd-send-cashier" class="btn-secondary">Send Bill to Cashier</button>
+        </div>
       </div>
     </div>
 

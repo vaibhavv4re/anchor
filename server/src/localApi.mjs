@@ -354,12 +354,13 @@ export function createLocalApi(database, { realtime = null } = {}) {
         const subtotal=normalized.reduce((sum,line)=>sum+line.quantity*line.unitPrice,0);
         const id=(body.id&&/^[A-Za-z0-9._:-]{4,80}$/.test(String(body.id)))?String(body.id):randomUUID();
         const orderNumber=`ORD-${Date.now().toString(36).toUpperCase()}`;
-        const payload={id,orderNumber,sessionId:body.sessionId,tableCode:session.rows[0].table_code,pricingMode,createdBy:actor.staff_id,items:normalized,subtotal:Number(subtotal.toFixed(2)),status:"CONFIRMED",createdAt:new Date().toISOString()};
+        const orderNotes=String(body.notes||"").trim().slice(0,500);
+        const payload={id,orderNumber,sessionId:body.sessionId,tableCode:session.rows[0].table_code,pricingMode,createdBy:actor.staff_id,items:normalized,subtotal:Number(subtotal.toFixed(2)),notes:orderNotes,status:"CONFIRMED",createdAt:new Date().toISOString()};
         const kot=normalized.filter(x=>!String(x.routing).toUpperCase().includes("BAR"));
         const bot=normalized.filter(x=>String(x.routing).toUpperCase().includes("BAR"));
         const tickets=[];
-        if(kot.length){const tid=randomUUID();tickets.push({id:tid,ticketId:tid,orderId:id,orderNumber,sessionId:body.sessionId,tableCode:session.rows[0].table_code,station:"KITCHEN",destination:"KITCHEN",items:kot,status:"QUEUED"});}
-        if(bot.length){const tid=randomUUID();tickets.push({id:tid,ticketId:tid,orderId:id,orderNumber,sessionId:body.sessionId,tableCode:session.rows[0].table_code,station:"BAR",destination:"BAR",items:bot,status:"QUEUED"});}
+        if(kot.length){const tid=randomUUID();tickets.push({id:tid,ticketId:tid,orderId:id,orderNumber,sessionId:body.sessionId,tableCode:session.rows[0].table_code,station:"KITCHEN",destination:"KITCHEN",items:kot,notes:orderNotes,status:"QUEUED"});}
+        if(bot.length){const tid=randomUUID();tickets.push({id:tid,ticketId:tid,orderId:id,orderNumber,sessionId:body.sessionId,tableCode:session.rows[0].table_code,station:"BAR",destination:"BAR",items:bot,notes:orderNotes,status:"QUEUED"});}
         payload.tickets=tickets;
         await client.query("INSERT INTO anchor_local_orders (id,tenant_id,session_id,order_number,order_status,created_by,idempotency_key,request_hash,payload,subtotal) VALUES ($1,$2,$3,$4,'CONFIRMED',$5,$6,$7,$8::jsonb,$9)",[id,actor.tenant_id,body.sessionId,orderNumber,actor.staff_id,correlationId,requestFingerprint,JSON.stringify(payload),subtotal]);
         for(const ticket of tickets)await client.query("INSERT INTO anchor_local_tickets (id,tenant_id,order_id,station,payload,status) VALUES ($1,$2,$3,$4,$5::jsonb,'QUEUED')",[ticket.id,actor.tenant_id,id,ticket.station,JSON.stringify(ticket)]);
@@ -522,7 +523,15 @@ export function createLocalApi(database, { realtime = null } = {}) {
         }
         if(nextStatus==="CLOSED"&&prevBillStatus!=="PAID"){
           const ordRes=await client.query(
-            "SELECT COUNT(*)::int AS cnt FROM anchor_local_orders WHERE tenant_id=$1 AND session_id=$2 AND COALESCE(order_status,'')<>'CANCELLED'",
+            `SELECT COUNT(*)::int AS cnt FROM anchor_local_orders
+             WHERE tenant_id=$1 AND session_id=$2 AND COALESCE(order_status,'')<>'CANCELLED'
+               AND (
+                 EXISTS (
+                   SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(payload->'items')='array' THEN payload->'items' ELSE '[]'::jsonb END) it
+                   WHERE COALESCE(it->>'status','')<>'CANCELLED' AND COALESCE((it->>'cancelled')::boolean,false)=false
+                 )
+                 OR (jsonb_typeof(payload->'items') IS DISTINCT FROM 'array' AND COALESCE(subtotal,0)>0)
+               )`,
             [actor.tenant_id,sessionId]
           );
           if((ordRes.rows[0]?.cnt||0)>0){
@@ -646,10 +655,18 @@ export function createLocalApi(database, { realtime = null } = {}) {
         const ticketStatus=tRes.rowCount?tRes.rows[0].status:"QUEUED";
         if(ticketStatus==="QUEUED"||["role-manager","role-admin","role-owner"].includes(role)){
           line.status="CANCELLED";line.cancelled=true;line.cancelReason=reasonCode;
-          const activeSub=items.filter(i=>i.status!=="CANCELLED"&&!i.cancelled).reduce((s,i)=>s+Number(i.quantity)*Number(i.unitPrice),0);
-          await client.query("UPDATE anchor_local_orders SET payload=$1::jsonb,subtotal=$2,updated_at=NOW() WHERE id=$3",[JSON.stringify({...payload,items,subtotal:Number(activeSub.toFixed(2))}),activeSub,ordRes.rows[0].id]);
-          await client.query("INSERT INTO anchor_audit_events (tenant_id,actor_id,action,entity_type,entity_id,details) VALUES ($1,$2,'LINE_CANCELLED','order_line',$3,$4::jsonb)",[actor.tenant_id,actor.staff_id,line.id,JSON.stringify({orderId:ordRes.rows[0].id,reasonCode})]);
-          return {status:"CANCELLED",lineId:line.id,subtotal:Number(activeSub.toFixed(2))};
+          const activeLines=items.filter(i=>i.status!=="CANCELLED"&&!i.cancelled);
+          const activeSub=activeLines.reduce((s,i)=>s+Number(i.quantity)*Number(i.unitPrice),0);
+          const nextOrderStatus=activeLines.length===0?"CANCELLED":(payload.orderStatus||"CONFIRMED");
+          await client.query(
+            "UPDATE anchor_local_orders SET order_status=$1,payload=$2::jsonb,subtotal=$3,updated_at=NOW() WHERE id=$4",
+            [nextOrderStatus,JSON.stringify({...payload,orderStatus:nextOrderStatus,status:nextOrderStatus,items,subtotal:Number(activeSub.toFixed(2))}),activeSub,ordRes.rows[0].id]
+          );
+          if(activeLines.length===0&&tRes.rowCount){
+            await client.query("UPDATE anchor_local_tickets SET status='CANCELLED',updated_at=NOW() WHERE order_id=$1 AND tenant_id=$2 AND status='QUEUED'",[ordRes.rows[0].id,actor.tenant_id]);
+          }
+          await client.query("INSERT INTO anchor_audit_events (tenant_id,actor_id,action,entity_type,entity_id,details) VALUES ($1,$2,'LINE_CANCELLED','order_line',$3,$4::jsonb)",[actor.tenant_id,actor.staff_id,line.id,JSON.stringify({orderId:ordRes.rows[0].id,reasonCode,orderCancelled:activeLines.length===0})]);
+          return {status:"CANCELLED",lineId:line.id,subtotal:Number(activeSub.toFixed(2)),orderStatus:nextOrderStatus};
         }
         const reqId=`cr-${randomUUID()}`;
         await client.query(

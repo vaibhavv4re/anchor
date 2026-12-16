@@ -11,6 +11,7 @@ export class OrderBuilderDrawer {
     this.onUpdateItems = onUpdateItems;
     this.onReviewOrder = onReviewOrder;
     this.container = null;
+    this.editingNoteIdx = null;
     // Tablet POS starts with a compact cart summary; the waiter expands it on demand.
     // Desktop presentation is unchanged because collapse styles are tablet-scoped.
     this.isCollapsed = true;
@@ -50,15 +51,40 @@ export class OrderBuilderDrawer {
           </div>
         ` : ''}
 
+        ${it.notes ? `
+          <div style="font-size:0.78rem; color:#fcd34d; background:rgba(245,158,11,0.16); border:1px solid rgba(245,158,11,0.4); padding:3px 8px; border-radius:5px; font-weight:700;">
+            📝 ${String(it.notes).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))}
+          </div>
+        ` : ''}
+
+        ${this.editingNoteIdx === idx ? `
+          <div style="display:flex; flex-direction:column; gap:6px; background:var(--bg-surface-2); padding:8px; border-radius:6px; border:1px solid var(--border-subtle);">
+            <div style="display:flex; flex-wrap:wrap; gap:4px;">
+              ${['Less Spicy', 'Jain', 'No Onion/Garlic', 'Extra Ice', 'No Ice', 'No Sugar'].map(chip => `
+                <button type="button" class="btn-quick-note" data-idx="${idx}" data-chip="${chip}" style="padding:2px 7px; font-size:0.72rem; border-radius:12px; border:1px solid var(--border-subtle); background:var(--bg-surface-1); color:var(--text-secondary); cursor:pointer;">${chip}</button>
+              `).join('')}
+            </div>
+            <div style="display:flex; gap:6px;">
+              <input type="text" class="input-field input-item-note" data-idx="${idx}" maxlength="200" value="${String(it.notes || '').replace(/"/g, '&quot;')}" placeholder="Special instruction for Kitchen / Bar..." style="flex:1; padding:6px 8px; font-size:0.8rem;" />
+              <button type="button" class="btn-secondary btn-done-note" data-idx="${idx}" style="padding:4px 10px; font-size:0.75rem;">Done</button>
+            </div>
+          </div>
+        ` : ''}
+
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px;">
           <div style="display:flex; gap:6px; align-items:center; background:var(--bg-surface-2); padding:3px 6px; border-radius:6px; border:1px solid var(--border-subtle);">
             <button class="btn-secondary btn-qty-minus" data-idx="${idx}" style="width:28px; height:28px; min-width:28px; min-height:28px; font-weight:800; font-size:1rem; display:flex; align-items:center; justify-content:center; border-radius:4px; padding:0; cursor:pointer;">-</button>
             <span style="font-weight:700; font-size:0.95rem; min-width:24px; text-align:center; color:var(--text-main);">${it.quantity}</span>
             <button class="btn-secondary btn-qty-plus" data-idx="${idx}" style="width:28px; height:28px; min-width:28px; min-height:28px; font-weight:800; font-size:1rem; display:flex; align-items:center; justify-content:center; border-radius:4px; padding:0; cursor:pointer;">+</button>
           </div>
-          <button class="btn-remove-item" data-idx="${idx}" style="padding:4px 8px; font-size:0.75rem; color:var(--status-danger); background:transparent; cursor:pointer; font-weight:600;">
-            ✕ Remove
-          </button>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button type="button" class="btn-toggle-note" data-idx="${idx}" style="padding:4px 8px; font-size:0.75rem; border-radius:5px; border:1px solid ${it.notes ? '#f59e0b' : 'var(--border-subtle)'}; color:${it.notes ? '#fcd34d' : 'var(--text-secondary)'}; background:${it.notes ? 'rgba(245,158,11,0.14)' : 'transparent'}; cursor:pointer; font-weight:700;">
+              📝 ${it.notes ? 'Edit Note' : 'Note'}
+            </button>
+            <button class="btn-remove-item" data-idx="${idx}" style="padding:4px 8px; font-size:0.75rem; color:var(--status-danger); background:transparent; cursor:pointer; font-weight:600;">
+              ✕ Remove
+            </button>
+          </div>
         </div>
       </div>
     `).join('') : `
@@ -149,7 +175,49 @@ export class OrderBuilderDrawer {
       btn.addEventListener('click', () => {
         const idx = parseInt(btn.dataset.idx);
         this.draftItems.splice(idx, 1);
+        if (this.editingNoteIdx === idx) this.editingNoteIdx = null;
         if (this.onUpdateItems) this.onUpdateItems(this.draftItems);
+        this.updateContent();
+      });
+    });
+
+    this.container.querySelectorAll('.btn-toggle-note').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.idx);
+        this.editingNoteIdx = this.editingNoteIdx === idx ? null : idx;
+        this.updateContent();
+        if (this.editingNoteIdx !== null) {
+          this.container.querySelector(`.input-item-note[data-idx="${idx}"]`)?.focus();
+        }
+      });
+    });
+
+    this.container.querySelectorAll('.input-item-note').forEach(input => {
+      input.addEventListener('input', () => {
+        const idx = parseInt(input.dataset.idx);
+        if (this.draftItems[idx]) {
+          this.draftItems[idx].notes = input.value;
+          if (this.onUpdateItems) this.onUpdateItems(this.draftItems);
+        }
+      });
+    });
+
+    this.container.querySelectorAll('.btn-quick-note').forEach(chip => {
+      chip.addEventListener('click', () => {
+        const idx = parseInt(chip.dataset.idx);
+        const item = this.draftItems[idx];
+        if (!item) return;
+        const text = chip.dataset.chip;
+        const cur = String(item.notes || '').trim();
+        item.notes = !cur ? text : (cur.toLowerCase().includes(text.toLowerCase()) ? cur : `${cur}, ${text}`);
+        if (this.onUpdateItems) this.onUpdateItems(this.draftItems);
+        this.updateContent();
+      });
+    });
+
+    this.container.querySelectorAll('.btn-done-note').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.editingNoteIdx = null;
         this.updateContent();
       });
     });

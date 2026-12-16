@@ -845,6 +845,12 @@ export class BarDisplaySystemView {
         <!-- CANCELLATION REQUEST CARDS (BAR station decision) -->
         ${ticketRequests.map(r => this.renderCancellationRequestCard(r)).join('')}
 
+        ${t.notes ? `
+          <div style="background:rgba(245,158,11,0.18); border:1px solid #f59e0b; color:#fde68a; padding:7px 10px; border-radius:6px; font-size:0.8rem; font-weight:800; margin-bottom:10px;">
+            📝 ORDER NOTE: ${String(t.notes).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))}
+          </div>
+        ` : ''}
+
         <!-- DRINK ITEMS LIST (WITH DISCRETE LINE-ITEM BUMP CONTROLS) -->
         <div style="display:flex; flex-direction:column; gap:8px; flex:1; min-height:80px;">
           ${items.map((it, idx) => {
@@ -912,6 +918,12 @@ export class BarDisplaySystemView {
                 ${(isLineQueued || isLinePrep) && this._heldItemCodes && this._heldItemCodes.has(String(it.itemCode || it.itemId || '')) ? `
                   <div style="font-size:0.7rem; color:#8b5cf6; background:rgba(139,92,246,0.12); padding:3px 6px; border-radius:4px; font-weight:700; margin-top:2px;">
                     🧊 Held stock available — a matching prepared item can be reused (see Held Items tab).
+                  </div>
+                ` : ''}
+
+                ${it.notes ? `
+                  <div style="font-size:0.8rem; color:#fde68a; background:rgba(245,158,11,0.18); border:1px solid rgba(245,158,11,0.45); padding:4px 8px; border-radius:4px; font-weight:800; margin-top:2px;">
+                    📝 NOTE: ${String(it.notes).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))}
                   </div>
                 ` : ''}
 

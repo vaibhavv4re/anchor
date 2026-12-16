@@ -443,6 +443,12 @@ export class KitchenDisplaySystemView {
                     <!-- CANCELLATION REQUEST CARDS (station decision) -->
                     ${(requestsByTicket.get(t.ticketId || t.id) || []).map(r => this.renderCancellationRequestCard(r)).join('')}
 
+                    ${t.notes ? `
+                      <div style="background:rgba(245,158,11,0.18); border:1px solid #f59e0b; color:#fde68a; padding:7px 10px; border-radius:6px; font-size:0.8rem; font-weight:800; margin-bottom:10px;">
+                        📝 ORDER NOTE: ${String(t.notes).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))}
+                      </div>
+                    ` : ''}
+
                     <!-- ORDERED ITEMS LIST -->
                     <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
                       ${itemsList.map((item, idx) => {
@@ -484,8 +490,8 @@ export class KitchenDisplaySystemView {
                             ` : ''}
 
                             ${item.notes ? `
-                              <div style="font-size:0.75rem; color:#f59e0b; background:#f59e0b15; padding:3px 6px; border-radius:4px; font-weight:600;">
-                                ⚠️ ${item.notes}
+                              <div style="font-size:0.8rem; color:#fde68a; background:rgba(245,158,11,0.18); border:1px solid rgba(245,158,11,0.45); padding:4px 8px; border-radius:4px; font-weight:800;">
+                                📝 NOTE: ${String(item.notes).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))}
                               </div>
                             ` : ''}
 

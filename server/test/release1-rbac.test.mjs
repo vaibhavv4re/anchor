@@ -291,3 +291,59 @@ test("Waiter can close empty UNBILLED session even when billStatus:'UNBILLED' is
   const body = await res.json();
   assert.equal(body.session.status, "CLOSED");
 });
+
+test("Cancelling all queued lines in an order marks order_status='CANCELLED' and cancels queued ticket", async (t) => {
+  let updatedOrderStatus = null;
+  let cancelledTicket = false;
+  const db = {
+    ping: async () => true,
+    query: async (sql) => {
+      if (String(sql).includes("FROM anchor_local_sessions")) {
+        return { rowCount: 1, rows: [{ id: "sess_w", tenant_id: "tenant_h0qc7wf", staff_id: "emp_w", role_id: "role-waiter", name: "Waiter 1", workspace: "waiter" }] };
+      }
+      return { rowCount: 0, rows: [] };
+    },
+    transaction: async (fn) => fn({
+      query: async (sql, params) => {
+        const s = String(sql);
+        if (s.includes("SELECT id,session_id,payload FROM anchor_local_orders")) {
+          return {
+            rowCount: 1,
+            rows: [{
+              id: "ord_1",
+              session_id: "ts_1",
+              payload: {
+                items: [{ id: "line_1", itemCode: "FOOD1", itemName: "Paneer Tikka", quantity: 1, unitPrice: 250, routing: "KITCHEN_LINE" }]
+              }
+            }]
+          };
+        }
+        if (s.includes("SELECT id,status FROM anchor_local_tickets")) {
+          return { rowCount: 1, rows: [{ id: "tkt_1", status: "QUEUED" }] };
+        }
+        if (s.includes("UPDATE anchor_local_orders SET order_status=")) {
+          updatedOrderStatus = params[0];
+          return { rowCount: 1, rows: [] };
+        }
+        if (s.includes("UPDATE anchor_local_tickets SET status='CANCELLED'")) {
+          cancelledTicket = true;
+          return { rowCount: 1, rows: [] };
+        }
+        return { rowCount: 0, rows: [] };
+      }
+    })
+  };
+
+  const baseUrl = await startTestServer(t, db);
+  const res = await fetch(`${baseUrl}/api/orders/ord_1/cancel-line`, {
+    method: "POST",
+    headers: { Authorization: "Bearer test-token", "Content-Type": "application/json" },
+    body: JSON.stringify({ lineId: "line_1", reasonCode: "GUEST_CHANGED_MIND" })
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(updatedOrderStatus, "CANCELLED");
+  assert.equal(cancelledTicket, true);
+  assert.equal(body.orderStatus, "CANCELLED");
+  assert.equal(body.subtotal, 0);
+});

@@ -48,12 +48,17 @@ export function formatTicketEscPos(ticket, { paperWidthMm = 80, copies = 1, repr
       lineBuf(sep)
     );
 
+    const ticketNotes = String(ticket.notes || order?.notes || "").trim();
+    if (ticketNotes) {
+      parts.push(escBold(true), lineBuf(`Order Note: ${ticketNotes}`), escBold(false), lineBuf(sep));
+    }
+
     for (const item of items) {
       const qty = Number(item.quantity ?? item.qty ?? 1);
       const name = String(item.itemName || item.name || item.itemCode || "Item");
       parts.push(escBold(true), lineBuf(`${qty}x ${name}`), escBold(false));
       const notes = String(item.notes || "").trim();
-      if (notes) parts.push(lineBuf(`   Note: ${notes}`));
+      if (notes) parts.push(escBold(true), lineBuf(`   Note: ${notes}`), escBold(false));
     }
 
     parts.push(lineBuf(sep), escCut());

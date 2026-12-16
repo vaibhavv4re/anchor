@@ -1,5 +1,65 @@
 const TOKEN_KEY = "anchor_captain_token";
+const DRAFTS_KEY = "anchor_captain_drafts";
 const $ = (id) => document.getElementById(id);
+
+function readDraftMap() {
+  try {
+    const raw = localStorage.getItem(DRAFTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadDraftStateForSession(sessionId) {
+  if (!sessionId) return { items: [], orderNote: "" };
+  const map = readDraftMap();
+  const entry = map[String(sessionId)];
+  if (Array.isArray(entry)) {
+    return { items: entry.map((d) => ({ ...d })), orderNote: "" };
+  }
+  if (entry && typeof entry === "object") {
+    return {
+      items: Array.isArray(entry.items) ? entry.items.map((d) => ({ ...d })) : [],
+      orderNote: typeof entry.orderNote === "string" ? entry.orderNote : ""
+    };
+  }
+  return { items: [], orderNote: "" };
+}
+
+function saveDraftForSession(sessionId, draft, orderNote = "") {
+  if (!sessionId) return;
+  const map = readDraftMap();
+  const cleanNote = String(orderNote || "").trim();
+  if ((Array.isArray(draft) && draft.length > 0) || cleanNote) {
+    map[String(sessionId)] = { items: Array.isArray(draft) ? draft : [], orderNote: orderNote || "" };
+  } else {
+    delete map[String(sessionId)];
+  }
+  try {
+    localStorage.setItem(DRAFTS_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function clearDraftForSession(sessionId) {
+  state.draft = [];
+  state.orderNote = "";
+  if (!sessionId) return;
+  const map = readDraftMap();
+  if (Object.prototype.hasOwnProperty.call(map, String(sessionId))) {
+    delete map[String(sessionId)];
+    try {
+      localStorage.setItem(DRAFTS_KEY, JSON.stringify(map));
+    } catch {}
+  }
+}
+
+function applyLoadedDraft(sessionId) {
+  const loaded = loadDraftStateForSession(sessionId);
+  state.draft = loaded.items;
+  state.orderNote = loaded.orderNote;
+}
 
 const state = {
   token: sessionStorage.getItem(TOKEN_KEY) || "",
@@ -20,7 +80,9 @@ const state = {
   selectedSessionId: null,
   seatTargetTable: null,
   pendingLineAction: null,
-  draft: [], // [{ key, itemCode, itemName, variantId, variantName, price, quantity }]
+  noteTargetKey: null,
+  draft: [], // [{ key, itemCode, itemName, variantId, variantName, price, quantity, notes }]
+  orderNote: "",
   es: null,
   refreshTimer: null,
   wakeLock: null
@@ -261,9 +323,12 @@ function pricingModeForSelectedTable() {
 function resolveItemPrice(item, variant = null) {
   const mode = pricingModeForSelectedTable();
   if (variant) {
-    if (mode === "NON_AC" && variant.priceNonAC != null) return Number(variant.priceNonAC);
-    if (mode === "AC" && variant.priceAC != null) return Number(variant.priceAC);
-    return Number(variant.price ?? item.selling_price ?? 0);
+    const vNonAc = variant.sellingPriceNonAC ?? variant.priceNonAC ?? variant.selling_price_non_ac;
+    const vAc = variant.sellingPriceAC ?? variant.priceAC ?? variant.selling_price_ac;
+    const vBase = variant.sellingPrice ?? variant.price ?? variant.selling_price;
+    if (mode === "NON_AC" && vNonAc != null) return Number(vNonAc);
+    if (mode === "AC" && vAc != null) return Number(vAc);
+    return Number(vBase ?? item.selling_price ?? 0);
   }
   if (mode === "NON_AC" && item.selling_price_non_ac != null) return Number(item.selling_price_non_ac);
   if (mode === "AC" && item.selling_price_ac != null) return Number(item.selling_price_ac);
@@ -501,14 +566,26 @@ function renderOrderPad() {
           <strong>${esc(d.itemName)}</strong>
           ${d.variantName ? `<div class="muted" style="font-size:.78rem">${esc(d.variantName)}</div>` : ""}
           <div class="muted" style="font-size:.78rem">${money(d.price * d.quantity)}</div>
+          ${d.notes ? `<div class="draft-note-badge">📝 ${esc(d.notes)}</div>` : ""}
         </div>
-        <div class="stepper">
-          <button type="button" class="step-btn" data-step="${esc(d.key)}" data-delta="-1">−</button>
-          <strong>${d.quantity}</strong>
-          <button type="button" class="step-btn" data-step="${esc(d.key)}" data-delta="1">+</button>
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">
+          <div class="stepper">
+            <button type="button" class="step-btn" data-step="${esc(d.key)}" data-delta="-1">−</button>
+            <strong>${d.quantity}</strong>
+            <button type="button" class="step-btn" data-step="${esc(d.key)}" data-delta="1">+</button>
+          </div>
+          <button type="button" class="btn-item-note ${d.notes ? "has-note" : ""}" data-note-key="${esc(d.key)}">📝 ${d.notes ? "Edit Note" : "Add Note"}</button>
         </div>
       </div>`).join("")
     : `<p class="muted" style="margin:0;font-size:.85rem">Tap dishes or drinks on the left to add.</p>`;
+  const orderNoteWrap = $("order-note-wrap");
+  if (orderNoteWrap) {
+    orderNoteWrap.hidden = state.draft.length === 0;
+    const orderNoteInput = $("order-note-input");
+    if (orderNoteInput && orderNoteInput.value !== (state.orderNote || "")) {
+      orderNoteInput.value = state.orderNote || "";
+    }
+  }
 
   // Live KOT/BOT items
   const ticketByOrd = new Map();
@@ -605,7 +682,7 @@ async function seatAndOpenTable(guestCount) {
     });
     state.selectedTableId = table.id;
     state.selectedSessionId = res.session.id;
-    state.draft = [];
+    applyLoadedDraft(res.session.id);
     await refreshAll();
     switchTab("order");
     toast(`${table.table_number || table.table_code} seated (${guestCount} guests)`);
@@ -627,10 +704,87 @@ function addToDraft(item, variant = null) {
       variantId: variant?.id || null,
       variantName: variant?.name || null,
       price,
-      quantity: 1
+      quantity: 1,
+      notes: ""
     });
   }
+  saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
   renderOrderPad();
+}
+
+async function openRunningBillDrawer() {
+  if (!state.selectedSessionId) return;
+  const table = state.tables.find((t) => t.id === state.selectedTableId);
+  const sess = state.sessions.find((s) => s.id === state.selectedSessionId);
+  if (!table || !sess) return;
+
+  $("rbd-title").textContent = `Running Bill · ${table.table_number || table.table_code}`;
+  $("rbd-subtitle").textContent = `${sess.guest_count || 2} guests · ${sess.waiter_name || state.staff?.name || "Waiter"} · ${sess.status || "OPEN"}`;
+  $("rbd-body").innerHTML = `<div class="muted">Loading itemized bill preview…</div>`;
+  const orders = sessionOrders(sess.id);
+  const activeItems = countActiveOrderItems(orders);
+  const st = String(sess.status || "").toUpperCase();
+  const bs = String(sess.bill_status || "").toUpperCase();
+  const isLocked = st === "BILL_GENERATED" || bs === "GENERATED" || st === "PAYMENT_RECEIVED" || bs === "PAID";
+  $("rbd-send-cashier").disabled = activeItems === 0 || isLocked;
+  $("rbd-send-cashier").hidden = (st === "PAYMENT_RECEIVED" || bs === "PAID");
+  $("running-bill-drawer").hidden = false;
+
+  try {
+    const preview = await api(`/api/sessions/${encodeURIComponent(sess.id)}/bill?serviceCharge=true`);
+    const items = Array.isArray(preview.items) ? preview.items : [];
+    const tax = preview.taxResult || {};
+    const taxLines = Array.isArray(tax.taxLines) ? tax.taxLines : [];
+    const draftHtml = state.draft.length ? `
+      <div class="rbd-section">
+        <div class="rbd-section-title">Unsent Draft (Not Fired Yet)</div>
+        ${state.draft.map((d) => `
+          <div class="rbd-line">
+            <span>${esc(d.itemName)}${d.variantName ? ` (${esc(d.variantName)})` : ""} × ${d.quantity}</span>
+            <strong>${money(d.price * d.quantity)}</strong>
+          </div>`).join("")}
+      </div>` : "";
+
+    if (!items.length) {
+      $("rbd-body").innerHTML = `
+        <div class="rbd-section"><div class="muted">No fired KOT/BOT items yet.</div></div>
+        ${draftHtml}`;
+      return;
+    }
+
+    const foodItems = items.filter((it) => !String(it.routing || "").toUpperCase().includes("BAR"));
+    const barItems = items.filter((it) => String(it.routing || "").toUpperCase().includes("BAR"));
+    const renderItems = (list) => list.map((it) => `
+      <div class="rbd-line">
+        <div>
+          <strong>${esc(it.name)}</strong>
+          <div class="muted" style="font-size:0.78rem">${it.quantity} × ${money(it.price)}</div>
+        </div>
+        <strong>${money(it.lineTotal ?? (it.price * it.quantity))}</strong>
+      </div>`).join("");
+
+    const subtotal = Number(tax.taxableAmount ?? tax.subtotal ?? items.reduce((s, it) => s + Number(it.lineTotal ?? (it.price * it.quantity)), 0));
+    const svc = Number(tax.serviceChargeAmount ?? 0);
+    const beforeRound = Number(tax.billTotalBeforeRounding ?? tax.grandTotal ?? subtotal);
+    const roundOff = Number(tax.roundOffAmount ?? 0);
+    const payable = Number(tax.grandTotalPayable ?? tax.grandTotal ?? beforeRound);
+
+    $("rbd-body").innerHTML = `
+      ${foodItems.length ? `<div class="rbd-section"><div class="rbd-section-title">🍽️ Food Items (${foodItems.length})</div>${renderItems(foodItems)}</div>` : ""}
+      ${barItems.length ? `<div class="rbd-section"><div class="rbd-section-title">🍸 Bar Items (${barItems.length})</div>${renderItems(barItems)}</div>` : ""}
+      <div class="rbd-section">
+        <div class="rbd-section-title">Tax &amp; Totals</div>
+        <div class="rbd-sum-row"><span>Subtotal</span><span>${money(subtotal)}</span></div>
+        ${taxLines.map((tl) => `<div class="rbd-sum-row muted"><span>${esc(tl.label || tl.name || tl.taxType || "Tax")} (${Number(tl.rate ?? tl.percentage ?? 0)}%)</span><span>${money(tl.amount)}</span></div>`).join("")}
+        ${svc > 0 ? `<div class="rbd-sum-row muted"><span>Service Charge</span><span>${money(svc)}</span></div>` : ""}
+        ${roundOff > 0 ? `<div class="rbd-sum-row muted"><span>Bill Total</span><span>${money(beforeRound)}</span></div>` : ""}
+        ${roundOff > 0 ? `<div class="rbd-sum-row muted"><span>Round Off</span><span>+${money(roundOff)}</span></div>` : ""}
+        <div class="rbd-grand-row"><span>Total Payable</span><span>${money(payable)}</span></div>
+      </div>
+      ${draftHtml}`;
+  } catch (err) {
+    $("rbd-body").innerHTML = `<div class="rbd-section"><div class="muted">Could not load bill preview: ${esc(err.message)}</div></div>`;
+  }
 }
 
 function openVariantModal(item) {
@@ -655,15 +809,17 @@ async function fireDraftOrder() {
       body: JSON.stringify({
         sessionId: state.selectedSessionId,
         idempotencyKey: crypto.randomUUID(),
+        notes: String(state.orderNote || "").trim(),
         items: state.draft.map((d) => ({
           itemCode: d.itemCode,
           variantId: d.variantId,
           variantName: d.variantName,
-          quantity: d.quantity
+          quantity: d.quantity,
+          notes: String(d.notes || "").trim()
         }))
       })
     });
-    state.draft = [];
+    clearDraftForSession(state.selectedSessionId);
     await refreshAll();
     toast("KOT / BOT fired to Kitchen & Bar!");
   } catch (err) {
@@ -713,9 +869,10 @@ async function sendBillToCashier() {
       method: "PATCH",
       body: JSON.stringify({ status: "BILL_GENERATED", billStatus: "GENERATED" })
     });
+    const sentSessionId = state.selectedSessionId;
     state.selectedTableId = null;
     state.selectedSessionId = null;
-    state.draft = [];
+    clearDraftForSession(sentSessionId);
     await refreshAll();
     switchTab("floor");
     toast("Bill sent to Cashier");
@@ -731,9 +888,10 @@ async function closeSessionAndReturnFloor(msg) {
       method: "PATCH",
       body: JSON.stringify({ status: "CLOSED" })
     });
+    const closedSessionId = state.selectedSessionId;
     state.selectedTableId = null;
     state.selectedSessionId = null;
-    state.draft = [];
+    clearDraftForSession(closedSessionId);
     await refreshAll();
     switchTab("floor");
     toast(msg);
@@ -863,7 +1021,7 @@ function bindEvents() {
     if (!sess) { openSeatModal(table); return; }
     state.selectedTableId = table.id;
     state.selectedSessionId = sess.id;
-    state.draft = [];
+    applyLoadedDraft(sess.id);
     switchTab("order");
   });
   $("guest-chips").addEventListener("click", (e) => {
@@ -899,6 +1057,17 @@ function bindEvents() {
     else addToDraft(item);
   });
   $("draft-list").addEventListener("click", (e) => {
+    const noteBtn = e.target.closest("[data-note-key]");
+    if (noteBtn) {
+      const item = state.draft.find((d) => d.key === noteBtn.dataset.noteKey);
+      if (!item) return;
+      state.noteTargetKey = item.key;
+      $("note-modal-title").textContent = `Note · ${item.itemName}${item.variantName ? ` (${item.variantName})` : ""}`;
+      $("note-modal-input").value = item.notes || "";
+      $("note-modal").hidden = false;
+      $("note-modal-input").focus();
+      return;
+    }
     const btn = e.target.closest("[data-step]");
     if (!btn) return;
     const delta = Number(btn.dataset.delta);
@@ -906,6 +1075,40 @@ function bindEvents() {
     if (!item) return;
     item.quantity += delta;
     if (item.quantity <= 0) state.draft = state.draft.filter((d) => d.key !== btn.dataset.step);
+    saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
+    renderOrderPad();
+  });
+  $("order-note-input")?.addEventListener("input", (e) => {
+    state.orderNote = e.target.value;
+    saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
+  });
+  $("note-quick-chips")?.addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-quick-note]");
+    if (!chip) return;
+    const input = $("note-modal-input");
+    const next = chip.dataset.quickNote;
+    const cur = String(input.value || "").trim();
+    if (!cur) input.value = next;
+    else if (!cur.toLowerCase().includes(next.toLowerCase())) input.value = `${cur}, ${next}`;
+  });
+  $("note-cancel")?.addEventListener("click", () => {
+    state.noteTargetKey = null;
+    $("note-modal").hidden = true;
+  });
+  $("note-clear")?.addEventListener("click", () => {
+    const item = state.draft.find((d) => d.key === state.noteTargetKey);
+    if (item) item.notes = "";
+    state.noteTargetKey = null;
+    $("note-modal").hidden = true;
+    saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
+    renderOrderPad();
+  });
+  $("note-save")?.addEventListener("click", () => {
+    const item = state.draft.find((d) => d.key === state.noteTargetKey);
+    if (item) item.notes = String($("note-modal-input").value || "").trim();
+    state.noteTargetKey = null;
+    $("note-modal").hidden = true;
+    saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
     renderOrderPad();
   });
   document.addEventListener("click", (e) => {
@@ -939,6 +1142,19 @@ function bindEvents() {
     if (btn) executeCancelItem(btn.dataset.reason);
   });
   $("btn-back-floor").addEventListener("click", () => switchTab("floor"));
+  $("running-bill-strip").addEventListener("click", openRunningBillDrawer);
+  $("running-bill-strip").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRunningBillDrawer(); }
+  });
+  $("rbd-close").addEventListener("click", () => { $("running-bill-drawer").hidden = true; });
+  $("rbd-close-btn").addEventListener("click", () => { $("running-bill-drawer").hidden = true; });
+  $("running-bill-drawer").addEventListener("click", (e) => {
+    if (e.target.id === "running-bill-drawer") $("running-bill-drawer").hidden = true;
+  });
+  $("rbd-send-cashier").addEventListener("click", () => {
+    $("running-bill-drawer").hidden = true;
+    sendBillToCashier();
+  });
   $("btn-fire-order").addEventListener("click", fireDraftOrder);
   $("btn-send-cashier").addEventListener("click", sendBillToCashier);
   $("btn-clear-table").addEventListener("click", () => closeSessionAndReturnFloor("Table cleared & available"));
