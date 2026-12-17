@@ -5,6 +5,10 @@ import { commercialWaiverModel } from '../businessos/platform/billing/commercial
 import { billRevisionModel } from '../businessos/platform/billing/billRevisionModel.js';
 import { hasInvoiceIssuedInPeriod } from '../businessos/platform/billing/billReportingUtils.js';
 import { formatRecordForTable } from '../businessos/platform/cloud/supabaseClient.js';
+import { paymentModel } from '../businessos/platform/billing/paymentModel.js';
+import { sessionStateMachine, SessionMilestones } from '../businessos/platform/session/sessionStateMachine.js';
+import { tableStateMachine, PhysicalTableStates } from '../businessos/platform/table_state/tableStateMachine.js';
+import { sessionModel } from '../businessos/platform/session/sessionModel.js';
 
 const tenantId = 'tenant-waiver-test';
 const sessionId = 'session-waiver-test';
@@ -153,4 +157,40 @@ test('uses the latest issued invoice when a newer unissued revision exists', () 
   const draft = saved.find(row => row.id === 'revision-waiver-draft');
   assert.equal(draft.paymentStatus, undefined);
   assert.equal(draft.grandTotal, 2200);
+});
+
+
+test('payment recording is idempotent by operation ID without a cloud marker', () => {
+  seed({ collected: 0 });
+  const args = {
+    sessionId, invoiceNumber: 'INV/26-27/TEST', amount: 1500,
+    paymentMethod: 'CASH', receivedBy: 'cashier-1', receivedByName: 'Test Cashier',
+    tenantId, settlementId: 'SET-WVR-test', correlationId: 'SET-WVR-test-1',
+    operationId: 'SET-WVR-test-1'
+  };
+  const first = paymentModel.recordPayment(args);
+  const replay = paymentModel.recordPayment(args);
+  assert.equal(replay.id, first.id);
+  assert.equal(paymentModel.getPaymentsForSession(sessionId, tenantId).length, 1);
+  assert.equal(paymentModel.getPaymentsForSession(sessionId, tenantId)[0].amount, 1500);
+});
+
+test('replaying persisted PAYMENT_RECEIVED repairs table state and closes into CLEANING', () => {
+  seed({ collected: 1500 });
+  const sessions = offlineStore.getCollection('table_sessions');
+  sessions[0].status = SessionMilestones.PAYMENT_RECEIVED;
+  sessions[0].tableNumber = 91;
+  offlineStore.setCollection('table_sessions', sessions);
+  offlineStore.setCollection('table_runtime_states', [{
+    tableNumber: 91, currentState: PhysicalTableStates.AVAILABLE
+  }]);
+
+  const paid = sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED, 'cashier-1');
+  assert.equal(paid.success, true);
+  assert.equal(tableStateMachine.getTableRuntimeState(91).currentState, PhysicalTableStates.PAID_CLEARING);
+  const closed = sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.CLOSED, 'cashier-1');
+  assert.equal(closed.success, true);
+  assert.equal(sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.CLOSED, 'cashier-1').success, true);
+  assert.equal(tableStateMachine.getTableRuntimeState(91).currentState, PhysicalTableStates.CLEANING);
+  assert.equal(sessionModel.getSession(sessionId, tenantId).status, SessionMilestones.CLOSED);
 });
