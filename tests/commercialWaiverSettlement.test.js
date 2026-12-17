@@ -194,3 +194,39 @@ test('replaying persisted PAYMENT_RECEIVED repairs table state and closes into C
   assert.equal(tableStateMachine.getTableRuntimeState(91).currentState, PhysicalTableStates.CLEANING);
   assert.equal(sessionModel.getSession(sessionId, tenantId).status, SessionMilestones.CLOSED);
 });
+
+
+test('partial payment plus waiver can be replayed end-to-end without duplicate money or reopening a closed session', () => {
+  seed({ collected: 0 });
+  const settlementId = 'SET-WVR-END-TO-END';
+  const paymentArgs = {
+    sessionId, invoiceNumber: 'INV/26-27/TEST', amount: 1500,
+    paymentMethod: 'CASH', receivedBy: 'cashier-1', receivedByName: 'Test Cashier',
+    tenantId, settlementId, correlationId: settlementId + '-1',
+    operationId: settlementId + '-1'
+  };
+  const waiverArgs = {
+    ...params, operationId: settlementId + '-WAIVER'
+  };
+
+  const firstPayment = paymentModel.recordPayment(paymentArgs);
+  const firstWaiver = commercialWaiverModel.recordWaiver(waiverArgs);
+  billRevisionModel.markRevisionPaid(sessionId, tenantId);
+  assert.equal(sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED, 'cashier-1').success, true);
+  assert.equal(sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.CLOSED, 'cashier-1').success, true);
+
+  const replayPayment = paymentModel.recordPayment(paymentArgs);
+  const replayWaiver = commercialWaiverModel.recordWaiver(waiverArgs);
+  billRevisionModel.markRevisionPaid(sessionId, tenantId);
+  assert.equal(sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.CLOSED, 'cashier-1').success, true);
+
+  assert.equal(replayPayment.id, firstPayment.id);
+  assert.equal(replayWaiver.id, firstWaiver.id);
+  assert.equal(paymentModel.getPaymentsForSession(sessionId, tenantId).length, 1);
+  assert.equal(commercialWaiverModel.getForSession(sessionId, tenantId).length, 1);
+  const revision = offlineStore.getCollection('bill_revisions').find(row => row.id === 'revision-waiver-test');
+  assert.equal(revision.grandTotal, 1862.09);
+  assert.equal(revision.paymentStatus, 'SETTLED_WITH_WAIVER');
+  assert.equal(sessionModel.getSession(sessionId, tenantId).status, SessionMilestones.CLOSED);
+  assert.equal(tableStateMachine.getTableRuntimeState(1).currentState, PhysicalTableStates.CLEANING);
+});
