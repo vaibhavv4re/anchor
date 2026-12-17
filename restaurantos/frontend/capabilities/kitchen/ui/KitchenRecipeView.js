@@ -202,9 +202,19 @@ export class KitchenRecipeView {
                 const mId = item.id || item._id || item.itemCode || item.item_code;
                 const activeRecipe = recipeModel.getActiveRecipeForMenuItem(mId);
                 const hasRecipe = Boolean(activeRecipe || item.recipeId || item.recipe_id);
-                const foodCost = activeRecipe ? `₹${activeRecipe.costPerPortion}` : '—';
+                let portionCost = activeRecipe ? (Number(activeRecipe.costPerPortion ?? activeRecipe.cost_per_portion ?? 0) || 0) : 0;
+                if (activeRecipe && portionCost <= 0) {
+                  let recipeForCost = activeRecipe;
+                  if (!Array.isArray(activeRecipe.ingredients) || activeRecipe.ingredients.length === 0) {
+                    const allRi = this._getCollection('recipe_ingredients', tenantId);
+                    const matched = allRi.filter(ri => String(ri.recipeId || ri.recipe_id || '') === String(activeRecipe.id));
+                    if (matched.length > 0) recipeForCost = { ...activeRecipe, ingredients: matched };
+                  }
+                  portionCost = Number(recipeModel.calculateCost(recipeForCost, tenantId).costPerPortion || 0);
+                }
+                const foodCost = activeRecipe ? `₹${portionCost.toFixed(2)}` : '—';
                 const sellingPrice = parseFloat(item.sellingPrice || item.selling_price) || 0;
-                const foodCostPct = (activeRecipe && sellingPrice > 0) ? ((activeRecipe.costPerPortion / sellingPrice) * 100).toFixed(1) : null;
+                const foodCostPct = (activeRecipe && sellingPrice > 0) ? ((portionCost / sellingPrice) * 100).toFixed(1) : null;
                 const grossMarginPct = foodCostPct ? (100 - parseFloat(foodCostPct)).toFixed(1) : null;
                 const variants = (item.hasVariants && Array.isArray(item.variants)) ? item.variants : [];
 

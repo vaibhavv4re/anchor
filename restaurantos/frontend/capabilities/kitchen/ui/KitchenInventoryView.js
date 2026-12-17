@@ -20,7 +20,11 @@ export class KitchenInventoryView {
 
     this.activeTab = 'OVERVIEW'; // 'OVERVIEW' | 'AVAILABLE' | 'LOW_STOCK' | 'REQUESTS'
     this.searchQuery = '';
-    this.typeFilter = 'ALL'; // 'ALL' | 'RAW' | 'SEMI_FINISHED' | 'LOW_STOCK'
+    this.statusFilter = 'ALL'; // 'ALL' | 'IN_STOCK' | 'LOW' | 'OUT'
+    this.categoryFilter = 'ALL';
+    this.reqSearchQuery = '';
+    this.reqStatusFilter = 'ALL'; // 'ALL' | 'PENDING' | 'COMPLETED'
+    this.typeFilter = 'ALL';
     this.locationModalItem = null;
     this.requestModalItem = null;
     this.requestDetailModalItem = null;
@@ -60,43 +64,49 @@ export class KitchenInventoryView {
     }
 
     const renderHTML = () => {
+      const enrichedAll = this.getEnrichedInventory(tenantId);
+      const availCount = enrichedAll.filter(i => i.currentStock > 0).length;
+      const lowCount = enrichedAll.filter(i => i.isLowStock || i.isOutOfStock).length;
+      const pendingReqCount = this.getPendingRequestCount(tenantId);
+
       container.innerHTML = `
-        <div class="animate-fade-in" style="display:flex; flex-direction:column; gap:20px;">
+        <div class="animate-fade-in" style="display:flex; flex-direction:column; gap:16px;">
           <!-- Header Cockpit -->
-          <div class="card" style="background:var(--bg-surface-1); padding:20px; border:1px solid var(--border-subtle);">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
+          <div class="card" style="background:var(--bg-surface-1); padding:18px 20px; border:1px solid var(--border-subtle);">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
               <div>
                 <div style="font-size:0.75rem; color:var(--text-muted); font-weight:700; text-transform:uppercase;">👨‍🍳 CHEF WORKSPACE — TAB 5</div>
-                <h2 style="font-size:1.6rem; margin-top:2px; margin-bottom:0;">📦 Kitchen Operational Inventory</h2>
-                <div style="font-size:0.85rem; color:var(--text-muted); margin-top:4px;">
-                  Read-only operational stock view for cooking staff, low-stock reorders & Main Warehouse transfer tracking.
+                <h2 style="font-size:1.5rem; margin-top:2px; margin-bottom:0;">📦 Kitchen Operational Inventory</h2>
+                <div style="font-size:0.84rem; color:var(--text-muted); margin-top:4px;">
+                  Live Kitchen Store (<code>LOC-KITCHEN</code>) stock visibility, Main Store availability, and replenishment requests.
                 </div>
               </div>
-              <div style="display:flex; align-items:center; gap:10px;">
-                <span class="badge badge-info" style="font-size:0.85rem; padding:6px 12px; font-weight:700;">🔒 Store Read-Only View</span>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span class="badge badge-info" style="font-size:0.8rem; padding:6px 12px; font-weight:700;">🔒 Store Read-Only View</span>
+                <button type="button" class="btn-primary btn-open-request-modal" data-code="" style="padding:8px 14px; font-size:0.84rem; font-weight:700;">📩 Request Stock</button>
               </div>
             </div>
 
             <!-- Subtab Navigation -->
-            <div style="display:flex; gap:8px; margin-top:16px; border-top:1px solid var(--border-subtle); padding-top:14px; flex-wrap:wrap;">
-              <button class="btn-subtab ${this.activeTab === 'OVERVIEW' ? 'active-subtab' : ''}" data-tab="OVERVIEW" style="padding:8px 16px; font-size:0.85rem; font-weight:700; border-radius:6px; cursor:pointer; background:${this.activeTab === 'OVERVIEW' ? 'var(--accent-primary)' : 'var(--bg-surface-2)'}; color:${this.activeTab === 'OVERVIEW' ? '#fff' : 'var(--text-primary)'}; border:1px solid var(--border-subtle);">
-                📊 Inventory Overview
+            <div style="display:flex; gap:8px; margin-top:14px; border-top:1px solid var(--border-subtle); padding-top:12px; flex-wrap:wrap;">
+              <button class="btn-subtab ${this.activeTab === 'OVERVIEW' ? 'active-subtab' : ''}" data-tab="OVERVIEW" style="padding:8px 14px; font-size:0.84rem; font-weight:700; border-radius:6px; cursor:pointer; background:${this.activeTab === 'OVERVIEW' ? 'var(--accent-primary)' : 'var(--bg-surface-2)'}; color:${this.activeTab === 'OVERVIEW' ? '#fff' : 'var(--text-primary)'}; border:1px solid var(--border-subtle);">
+                📊 Overview (${enrichedAll.length})
               </button>
-              <button class="btn-subtab ${this.activeTab === 'AVAILABLE' ? 'active-subtab' : ''}" data-tab="AVAILABLE" style="padding:8px 16px; font-size:0.85rem; font-weight:700; border-radius:6px; cursor:pointer; background:${this.activeTab === 'AVAILABLE' ? 'var(--accent-primary)' : 'var(--bg-surface-2)'}; color:${this.activeTab === 'AVAILABLE' ? '#fff' : 'var(--text-primary)'}; border:1px solid var(--border-subtle);">
-                🧾 Available Stock
+              <button class="btn-subtab ${this.activeTab === 'AVAILABLE' ? 'active-subtab' : ''}" data-tab="AVAILABLE" style="padding:8px 14px; font-size:0.84rem; font-weight:700; border-radius:6px; cursor:pointer; background:${this.activeTab === 'AVAILABLE' ? 'var(--accent-primary)' : 'var(--bg-surface-2)'}; color:${this.activeTab === 'AVAILABLE' ? '#fff' : 'var(--text-primary)'}; border:1px solid var(--border-subtle);">
+                🟢 Available Stock (${availCount})
               </button>
-              <button class="btn-subtab ${this.activeTab === 'LOW_STOCK' ? 'active-subtab' : ''}" data-tab="LOW_STOCK" style="padding:8px 16px; font-size:0.85rem; font-weight:700; border-radius:6px; cursor:pointer; background:${this.activeTab === 'LOW_STOCK' ? 'var(--accent-primary)' : 'var(--bg-surface-2)'}; color:${this.activeTab === 'LOW_STOCK' ? '#fff' : 'var(--text-primary)'}; border:1px solid var(--border-subtle);">
-                ⚠️ Low Stock ${this.getLowStockCount(tenantId) > 0 ? `<span class="badge badge-danger" style="margin-left:4px; font-size:0.7rem;">${this.getLowStockCount(tenantId)}</span>` : ''}
+              <button class="btn-subtab ${this.activeTab === 'LOW_STOCK' ? 'active-subtab' : ''}" data-tab="LOW_STOCK" style="padding:8px 14px; font-size:0.84rem; font-weight:700; border-radius:6px; cursor:pointer; background:${this.activeTab === 'LOW_STOCK' ? 'var(--accent-primary)' : 'var(--bg-surface-2)'}; color:${this.activeTab === 'LOW_STOCK' ? '#fff' : 'var(--text-primary)'}; border:1px solid var(--border-subtle);">
+                ⚠️ Low / Out (${lowCount})
               </button>
-              <button class="btn-subtab ${this.activeTab === 'REQUESTS' ? 'active-subtab' : ''}" data-tab="REQUESTS" style="padding:8px 16px; font-size:0.85rem; font-weight:700; border-radius:6px; cursor:pointer; background:${this.activeTab === 'REQUESTS' ? 'var(--accent-primary)' : 'var(--bg-surface-2)'}; color:${this.activeTab === 'REQUESTS' ? '#fff' : 'var(--text-primary)'}; border:1px solid var(--border-subtle);">
-                📩 Stock Requests ${this.getPendingRequestCount(tenantId) > 0 ? `<span class="badge badge-warning" style="margin-left:4px; font-size:0.7rem;">${this.getPendingRequestCount(tenantId)}</span>` : ''}
+              <button class="btn-subtab ${this.activeTab === 'REQUESTS' ? 'active-subtab' : ''}" data-tab="REQUESTS" style="padding:8px 14px; font-size:0.84rem; font-weight:700; border-radius:6px; cursor:pointer; background:${this.activeTab === 'REQUESTS' ? 'var(--accent-primary)' : 'var(--bg-surface-2)'}; color:${this.activeTab === 'REQUESTS' ? '#fff' : 'var(--text-primary)'}; border:1px solid var(--border-subtle);">
+                📩 Stock Requests ${pendingReqCount > 0 ? `<span class="badge badge-warning" style="margin-left:4px; font-size:0.7rem;">${pendingReqCount} pending</span>` : ''}
               </button>
             </div>
           </div>
 
           <!-- Main Body Container -->
           <main id="kitchen-inventory-body">
-            ${this.renderActiveTabContent(session, tenantId)}
+            ${this.renderActiveTabContent(session, tenantId, enrichedAll)}
           </main>
         </div>
 
@@ -142,11 +152,30 @@ export class KitchenInventoryView {
     return new Set(matched.length ? matched : ['LOC-KITCHEN']);
   }
 
+  _getKitchenRequests(tenantId) {
+    const requests = this._getCollection('inventory_requests', tenantId) || [];
+    return requests
+      .filter(r => {
+        const to = String(r.toLocationCode || r.to_location_code || '').toUpperCase();
+        const dept = String(r.department || '').toLowerCase();
+        return to === 'LOC-KITCHEN' || dept === 'kitchen';
+      })
+      .sort((a, b) => new Date(b.createdAt || b.created_at || 0) - new Date(a.createdAt || a.created_at || 0));
+  }
+
   getEnrichedInventory(tenantId) {
     const items = this._getCollection('inventory', tenantId)
       .filter(item => this._isActiveInventoryItem(item) && !this._isBarInventoryItem(item));
     const balances = this._getCollection('stock_balances', tenantId);
     const kitchenLocCodes = this._resolveKitchenLocationCodes(tenantId);
+    const pendingReqByCode = new Map();
+    this._getKitchenRequests(tenantId).forEach(r => {
+      const st = String(r.status || '').toUpperCase();
+      if (st === 'PENDING' || st === 'PENDING_FULFILLMENT' || st === 'APPROVED') {
+        const code = String(r.itemCode || r.item_code || '').toUpperCase();
+        if (code && !pendingReqByCode.has(code)) pendingReqByCode.set(code, r);
+      }
+    });
 
     return items.map(item => {
       const code = String(item.itemCode || item.item_code || item.id || '');
@@ -168,10 +197,14 @@ export class KitchenInventoryView {
         (sum, b) => sum + (parseFloat(b.quantity !== undefined ? b.quantity : (b.data?.quantity || 0)) || 0),
         0
       );
+      const mainWarehouseStock = itemBals
+        .filter(b => String(b.locationCode || b.location_code || b.data?.locationCode || '').toUpperCase() === 'LOC-MWH')
+        .reduce((sum, b) => sum + (parseFloat(b.quantity !== undefined ? b.quantity : (b.data?.quantity || 0)) || 0), 0);
 
       const reorderLevel = parseFloat(item.reorderLevel || item.reorder_level) || 0;
       const isOutOfStock = currentStock <= 0;
       const isLowStock = reorderLevel > 0 && currentStock <= reorderLevel;
+      const pendingRequest = pendingReqByCode.get(code.toUpperCase()) || null;
 
       return {
         id: item.id || code,
@@ -182,27 +215,72 @@ export class KitchenInventoryView {
         itemType,
         isSemiFinished: itemType.includes('SEMI') || itemType.includes('PREP'),
         currentStock,
+        mainWarehouseStock,
         reorderLevel,
         isOutOfStock,
         isLowStock,
+        pendingRequest,
         locationsCount: kitchenBals.length,
         lastUpdated: item.updatedAt || item.createdAt || new Date().toISOString()
       };
+    }).sort((a, b) => {
+      if ((b.currentStock > 0 ? 1 : 0) !== (a.currentStock > 0 ? 1 : 0)) return (b.currentStock > 0 ? 1 : 0) - (a.currentStock > 0 ? 1 : 0);
+      if ((b.pendingRequest ? 1 : 0) !== (a.pendingRequest ? 1 : 0)) return (b.pendingRequest ? 1 : 0) - (a.pendingRequest ? 1 : 0);
+      return a.name.localeCompare(b.name);
     });
   }
 
   getLowStockCount(tenantId) {
     const enriched = this.getEnrichedInventory(tenantId);
-    return enriched.filter(i => i.isLowStock).length;
+    return enriched.filter(i => i.isLowStock || i.isOutOfStock).length;
   }
 
   getPendingRequestCount(tenantId) {
-    const requests = this._getCollection('inventory_requests', tenantId);
-    return requests.filter(r => r.status === 'PENDING' || r.status === 'PENDING_WAREHOUSE_FULFILLMENT').length;
+    return this._getKitchenRequests(tenantId).filter(r => ['PENDING', 'PENDING_FULFILLMENT', 'APPROVED'].includes(String(r.status || '').toUpperCase())).length;
   }
 
-  renderActiveTabContent(session, tenantId) {
-    const enriched = this.getEnrichedInventory(tenantId);
+  _filterItems(enriched, { includeStatus = false } = {}) {
+    const q = String(this.searchQuery || '').toLowerCase().trim();
+    const cat = String(this.categoryFilter || 'ALL');
+    return enriched.filter(i => {
+      if (cat !== 'ALL' && i.category !== cat) return false;
+      if (includeStatus) {
+        if (this.statusFilter === 'IN_STOCK' && i.currentStock <= 0) return false;
+        if (this.statusFilter === 'LOW' && !(i.isLowStock && !i.isOutOfStock)) return false;
+        if (this.statusFilter === 'OUT' && !i.isOutOfStock) return false;
+      }
+      if (q && !i.name.toLowerCase().includes(q) && !i.code.toLowerCase().includes(q) && !i.category.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  _renderFilterToolbar(enriched, { showStatusChips = true } = {}) {
+    const categories = [...new Set(enriched.map(i => i.category).filter(Boolean))].sort();
+    return `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          ${showStatusChips ? `
+            <button type="button" class="btn-secondary btn-status-chip" data-status="ALL" style="padding:5px 10px; font-size:0.78rem; font-weight:700; ${this.statusFilter === 'ALL' ? 'border-color:var(--accent-primary); color:var(--accent-primary);' : ''}">All</button>
+            <button type="button" class="btn-secondary btn-status-chip" data-status="IN_STOCK" style="padding:5px 10px; font-size:0.78rem; font-weight:700; ${this.statusFilter === 'IN_STOCK' ? 'border-color:var(--status-success); color:var(--status-success);' : ''}">🟢 In Stock</button>
+            <button type="button" class="btn-secondary btn-status-chip" data-status="LOW" style="padding:5px 10px; font-size:0.78rem; font-weight:700; ${this.statusFilter === 'LOW' ? 'border-color:var(--status-warning); color:var(--status-warning);' : ''}">⚠️ Low</button>
+            <button type="button" class="btn-secondary btn-status-chip" data-status="OUT" style="padding:5px 10px; font-size:0.78rem; font-weight:700; ${this.statusFilter === 'OUT' ? 'border-color:var(--status-danger); color:var(--status-danger);' : ''}">🔴 Out of Stock</button>
+          ` : ''}
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <select id="sel-cat-filter" style="padding:7px 10px; border-radius:6px; font-size:0.82rem; border:1px solid var(--border-subtle); max-width:190px;">
+            <option value="ALL">All Categories (${categories.length})</option>
+            ${categories.map(c => `<option value="${c}" ${this.categoryFilter === c ? 'selected' : ''}>${c.replace(/^CAT-/, '')}</option>`).join('')}
+          </select>
+          <input type="text" id="inp-search-inv" value="${String(this.searchQuery || '').replace(/"/g, '&quot;')}" placeholder="🔍 Search name or SKU..." style="padding:7px 12px; border-radius:6px; font-size:0.84rem; border:1px solid var(--border-subtle); width:220px;">
+        </div>
+      </div>
+    `;
+  }
+
+  renderActiveTabContent(session, tenantId, preEnriched = null) {
+    const enriched = preEnriched || this.getEnrichedInventory(tenantId);
 
     if (this.activeTab === 'OVERVIEW') {
       return this.renderOverviewTab(enriched, tenantId);
@@ -218,59 +296,45 @@ export class KitchenInventoryView {
 
   renderOverviewTab(enriched, tenantId) {
     const totalItems = enriched.length;
-    const lowStockCount = enriched.filter(i => i.isLowStock).length;
-    const rawMaterialsCount = enriched.filter(i => !i.isSemiFinished).length;
-    const semiFinishedCount = enriched.filter(i => i.isSemiFinished).length;
-    const q = String(this.searchQuery || '').toLowerCase().trim();
-    const visibleItems = q
-      ? enriched.filter(i => i.name.toLowerCase().includes(q) || i.code.toLowerCase().includes(q) || i.category.toLowerCase().includes(q))
-      : enriched;
+    const inStockCount = enriched.filter(i => i.currentStock > 0).length;
+    const lowOrOutCount = enriched.filter(i => i.isLowStock || i.isOutOfStock).length;
+    const pendingCount = enriched.filter(i => i.pendingRequest).length;
+    const visibleItems = this._filterItems(enriched, { includeStatus: true });
 
     return `
-      <div style="display:flex; flex-direction:column; gap:20px;">
-        <!-- Metrics Row -->
-        <div class="grid grid-cols-4 gap-md">
-          <div class="card" style="background:var(--bg-surface-1); padding:16px;">
-            <div style="font-size:0.75rem; color:var(--text-muted); font-weight:700;">TOTAL INGREDIENTS LOGGED</div>
-            <div style="font-size:1.8rem; font-weight:800; margin-top:4px;">${totalItems}</div>
-            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">Raw materials & Prep items</div>
+      <div style="display:flex; flex-direction:column; gap:16px;">
+        <!-- Horizontal 4-Card KPI Row -->
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px;">
+          <div class="card" style="background:var(--bg-surface-1); padding:14px 16px;">
+            <div style="font-size:0.72rem; color:var(--text-muted); font-weight:700;">TOTAL KITCHEN ITEMS</div>
+            <div style="font-size:1.6rem; font-weight:800; margin-top:4px;">${totalItems}</div>
           </div>
-          <div class="card" style="background:var(--bg-surface-1); padding:16px; border-left:4px solid var(--status-danger);">
-            <div style="font-size:0.75rem; color:var(--status-danger); font-weight:700;">LOW STOCK ALERTS</div>
-            <div style="font-size:1.8rem; font-weight:800; color:var(--status-danger); margin-top:4px;">${lowStockCount}</div>
-            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">Below reorder threshold</div>
+          <div class="card" style="background:var(--bg-surface-1); padding:14px 16px; border-left:4px solid var(--status-success);">
+            <div style="font-size:0.72rem; color:var(--status-success); font-weight:700;">IN KITCHEN STOCK</div>
+            <div style="font-size:1.6rem; font-weight:800; color:var(--status-success); margin-top:4px;">${inStockCount}</div>
           </div>
-          <div class="card" style="background:var(--bg-surface-1); padding:16px;">
-            <div style="font-size:0.75rem; color:var(--text-muted); font-weight:700;">RAW MATERIALS</div>
-            <div style="font-size:1.8rem; font-weight:800; margin-top:4px;">${rawMaterialsCount}</div>
-            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">Supplier ingredients</div>
+          <div class="card" style="background:var(--bg-surface-1); padding:14px 16px; border-left:4px solid var(--status-danger);">
+            <div style="font-size:0.72rem; color:var(--status-danger); font-weight:700;">LOW / OUT OF STOCK</div>
+            <div style="font-size:1.6rem; font-weight:800; color:var(--status-danger); margin-top:4px;">${lowOrOutCount}</div>
           </div>
-          <div class="card" style="background:var(--bg-surface-1); padding:16px;">
-            <div style="font-size:0.75rem; color:var(--text-muted); font-weight:700;">SEMI-FINISHED PREPS</div>
-            <div style="font-size:1.8rem; font-weight:800; color:var(--accent-primary); margin-top:4px;">${semiFinishedCount}</div>
-            <div style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">Batch preparations</div>
+          <div class="card" style="background:var(--bg-surface-1); padding:14px 16px; border-left:4px solid var(--status-warning);">
+            <div style="font-size:0.72rem; color:var(--status-warning); font-weight:700;">PENDING REQUESTS</div>
+            <div style="font-size:1.6rem; font-weight:800; color:var(--status-warning); margin-top:4px;">${pendingCount}</div>
           </div>
         </div>
 
         <!-- Inventory List Card -->
-        <div class="card" style="background:var(--bg-surface-1); padding:20px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
-            <h3 style="font-size:1.1rem; margin:0;">📋 Kitchen Ingredients & Stock Status</h3>
-            <div style="display:flex; gap:10px; align-items:center;">
-              <input type="text" id="inp-search-inv" value="${this.searchQuery}" placeholder="🔍 Search ingredient or code..." style="padding:8px 12px; border-radius:6px; font-size:0.85rem; border:1px solid var(--border-subtle); width:220px;">
-              <button type="button" class="btn-primary btn-open-request-modal" data-code="" style="padding:8px 14px; font-size:0.82rem; font-weight:700;">📩 Request Stock</button>
-            </div>
-          </div>
-
+        <div class="card" style="background:var(--bg-surface-1); padding:18px 20px;">
+          ${this._renderFilterToolbar(enriched, { showStatusChips: true })}
+          <div style="font-size:0.78rem; color:var(--text-muted); margin-bottom:10px;">Showing <strong>${visibleItems.length}</strong> of ${totalItems} kitchen ingredients</div>
           <div class="table-responsive">
             <table class="data-table" style="width:100%;">
               <thead>
                 <tr style="font-size:0.75rem; color:var(--text-muted);">
-                  <th>Code</th>
-                  <th>Ingredient Name</th>
-                  <th>Type</th>
-                  <th>Current Stock</th>
-                  <th>Reorder Level</th>
+                  <th>Ingredient</th>
+                  <th>Category</th>
+                  <th>Kitchen Stock</th>
+                  <th>Main Store</th>
                   <th>Status</th>
                   <th>Actions</th>
                 </tr>
@@ -278,32 +342,29 @@ export class KitchenInventoryView {
               <tbody>
                 ${visibleItems.length > 0 ? visibleItems.map(i => `
                   <tr>
-                    <td><code style="font-size:0.75rem; color:var(--text-muted);">${i.code}</code></td>
-                    <td><strong>${i.name}</strong></td>
-                    <td><span class="badge ${i.isSemiFinished ? 'badge-warning' : 'badge-info'}" style="font-size:0.75rem;">${i.isSemiFinished ? '🥘 Semi-Finished' : '🥩 Raw Material'}</span></td>
-                    <td style="font-weight:700;">${i.currentStock} ${i.baseUom}</td>
-                    <td style="color:var(--text-muted);">${i.reorderLevel > 0 ? `${i.reorderLevel} ${i.baseUom}` : 'N/A'}</td>
                     <td>
-                      <span class="badge ${i.isOutOfStock ? 'badge-danger' : (i.isLowStock ? 'badge-warning' : 'badge-success')}" style="font-size:0.75rem;">
+                      <strong>${i.name}</strong>
+                      <div style="font-size:0.74rem; color:var(--text-muted); font-family:monospace;">${i.code} · ${i.isSemiFinished ? 'Prep' : 'Raw'}</div>
+                    </td>
+                    <td><span class="badge badge-info" style="font-size:0.72rem;">${i.category.replace(/^CAT-/, '')}</span></td>
+                    <td style="font-weight:800; color:${i.currentStock > 0 ? 'var(--status-success)' : 'var(--status-danger)'};">${i.currentStock} ${i.baseUom}</td>
+                    <td style="color:${i.mainWarehouseStock > 0 ? 'var(--text-primary)' : 'var(--text-muted)'}; font-weight:600;">${i.mainWarehouseStock} ${i.baseUom}</td>
+                    <td>
+                      <span class="badge ${i.isOutOfStock ? 'badge-danger' : (i.isLowStock ? 'badge-warning' : 'badge-success')}" style="font-size:0.74rem;">
                         ${i.isOutOfStock ? '🔴 Out of Stock' : (i.isLowStock ? '⚠️ Low Stock' : '🟢 Available')}
                       </span>
+                      ${i.pendingRequest ? `<span class="badge badge-warning" style="font-size:0.7rem; margin-left:4px;">⏳ Requested (${i.pendingRequest.requestedQuantity || i.pendingRequest.requested_quantity || ''} ${i.baseUom})</span>` : ''}
                     </td>
                     <td>
                       <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                        <button class="btn-secondary btn-where-is-it" data-code="${i.code}" style="padding:4px 10px; font-size:0.75rem; font-weight:600;">
-                          📍 Where is it?
-                        </button>
-                        <button class="btn-primary btn-open-request-modal" data-code="${i.code}" style="padding:4px 10px; font-size:0.75rem; font-weight:700;">
-                          📩 Request
-                        </button>
+                        <button class="btn-secondary btn-where-is-it" data-code="${i.code}" style="padding:4px 9px; font-size:0.75rem; font-weight:600;">📍 Stock</button>
+                        <button class="btn-primary btn-open-request-modal" data-code="${i.code}" style="padding:4px 9px; font-size:0.75rem; font-weight:700;">📩 Request</button>
                       </div>
                     </td>
                   </tr>
                 `).join('') : `
                   <tr>
-                    <td colspan="7" style="text-align:center; padding:32px; color:var(--text-muted);">
-                      📦 No stock items found in kitchen inventory cache.
-                    </td>
+                    <td colspan="6" style="text-align:center; padding:28px; color:var(--text-muted);">No matching kitchen ingredients found.</td>
                   </tr>
                 `}
               </tbody>
@@ -315,33 +376,47 @@ export class KitchenInventoryView {
   }
 
   renderAvailableTab(enriched, tenantId) {
-    const available = enriched.filter(i => i.currentStock > 0);
+    const pool = enriched.filter(i => i.currentStock > 0);
+    const available = this._filterItems(pool, { showStatusChips: false });
     return `
-      <div class="card" style="background:var(--bg-surface-1); padding:20px;">
-        <h3 style="font-size:1.1rem; margin:0 0 16px;">🧾 Available Kitchen Stock (${available.length} items)</h3>
+      <div class="card" style="background:var(--bg-surface-1); padding:18px 20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+          <h3 style="font-size:1.05rem; margin:0;">🟢 Available in Kitchen (${available.length} of ${pool.length})</h3>
+        </div>
+        ${this._renderFilterToolbar(pool, { showStatusChips: false })}
         <div class="table-responsive">
           <table class="data-table" style="width:100%;">
             <thead>
               <tr style="font-size:0.75rem; color:var(--text-muted);">
-                <th>Code</th>
-                <th>Ingredient Name</th>
-                <th>Type</th>
-                <th>Available Qty</th>
+                <th>Ingredient</th>
+                <th>Category</th>
+                <th>Kitchen Available</th>
+                <th>Main Store</th>
+                <th>Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              ${available.map(i => `
+              ${available.length ? available.map(i => `
                 <tr>
-                  <td><code>${i.code}</code></td>
-                  <td><strong>${i.name}</strong></td>
-                  <td><span class="badge ${i.isSemiFinished ? 'badge-warning' : 'badge-info'}">${i.isSemiFinished ? '🥘 Semi-Finished' : '🥩 Raw'}</span></td>
-                  <td style="font-weight:700; color:var(--status-success);">${i.currentStock} ${i.baseUom}</td>
+                  <td><strong>${i.name}</strong><div style="font-size:0.74rem; color:var(--text-muted); font-family:monospace;">${i.code}</div></td>
+                  <td><span class="badge badge-info" style="font-size:0.72rem;">${i.category.replace(/^CAT-/, '')}</span></td>
+                  <td style="font-weight:800; color:var(--status-success);">${i.currentStock} ${i.baseUom}</td>
+                  <td style="font-weight:600;">${i.mainWarehouseStock} ${i.baseUom}</td>
                   <td>
-                    <button class="btn-secondary btn-where-is-it" data-code="${i.code}" style="padding:4px 10px; font-size:0.75rem;">📍 Where is it?</button>
+                    <span class="badge ${i.isLowStock ? 'badge-warning' : 'badge-success'}" style="font-size:0.74rem;">${i.isLowStock ? '⚠️ Low' : '🟢 Healthy'}</span>
+                    ${i.pendingRequest ? `<span class="badge badge-warning" style="font-size:0.7rem; margin-left:4px;">⏳ Requested</span>` : ''}
+                  </td>
+                  <td>
+                    <div style="display:flex; gap:6px;">
+                      <button class="btn-secondary btn-where-is-it" data-code="${i.code}" style="padding:4px 9px; font-size:0.75rem;">📍 Stock</button>
+                      <button class="btn-primary btn-open-request-modal" data-code="${i.code}" style="padding:4px 9px; font-size:0.75rem;">📩 Request</button>
+                    </div>
                   </td>
                 </tr>
-              `).join('')}
+              `).join('') : `
+                <tr><td colspan="6" style="text-align:center; padding:28px; color:var(--text-muted);">No matching ingredients currently in Kitchen stock.</td></tr>
+              `}
             </tbody>
           </table>
         </div>
@@ -350,35 +425,44 @@ export class KitchenInventoryView {
   }
 
   renderLowStockTab(enriched, tenantId) {
-    const lowStock = enriched.filter(i => i.isLowStock);
+    const pool = enriched.filter(i => i.isLowStock || i.isOutOfStock);
+    const lowStock = this._filterItems(pool, { includeStatus: false });
     return `
-      <div class="card" style="background:var(--bg-surface-1); padding:20px; border-top:4px solid var(--status-danger);">
-        <h3 style="font-size:1.1rem; margin:0 0 16px; color:var(--status-danger);">⚠️ Low Stock Alerts & Reorder Triggers (${lowStock.length} items)</h3>
+      <div class="card" style="background:var(--bg-surface-1); padding:18px 20px; border-top:4px solid var(--status-danger);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+          <h3 style="font-size:1.05rem; margin:0; color:var(--status-danger);">⚠️ Low &amp; Out-of-Stock Kitchen Items (${lowStock.length} of ${pool.length})</h3>
+        </div>
+        ${this._renderFilterToolbar(pool, { showStatusChips: false })}
         <div class="table-responsive">
           <table class="data-table" style="width:100%;">
             <thead>
               <tr style="font-size:0.75rem; color:var(--text-muted);">
-                <th>Code</th>
-                <th>Ingredient Name</th>
-                <th>Current Stock</th>
+                <th>Ingredient</th>
+                <th>Kitchen Stock</th>
+                <th>Main Store</th>
                 <th>Reorder Threshold</th>
-                <th>Deficit Shortage</th>
+                <th>Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              ${lowStock.map(i => `
+              ${lowStock.length ? lowStock.map(i => `
                 <tr>
-                  <td><code>${i.code}</code></td>
-                  <td><strong>${i.name}</strong></td>
-                  <td style="font-weight:700; color:var(--status-danger);">${i.currentStock} ${i.baseUom}</td>
-                  <td>${i.reorderLevel} ${i.baseUom}</td>
-                  <td style="font-weight:700; color:var(--status-danger);">${(i.reorderLevel - i.currentStock).toFixed(1)} ${i.baseUom}</td>
+                  <td><strong>${i.name}</strong><div style="font-size:0.74rem; color:var(--text-muted); font-family:monospace;">${i.code}</div></td>
+                  <td style="font-weight:800; color:var(--status-danger);">${i.currentStock} ${i.baseUom}</td>
+                  <td style="font-weight:700; color:${i.mainWarehouseStock > 0 ? 'var(--status-success)' : 'var(--text-muted)'};">${i.mainWarehouseStock} ${i.baseUom}</td>
+                  <td>${i.reorderLevel > 0 ? `${i.reorderLevel} ${i.baseUom}` : '—'}</td>
                   <td>
-                    <button class="btn-primary btn-open-request-modal" data-code="${i.code}" style="padding:6px 12px; font-size:0.75rem; background:var(--status-warning);">📩 Request Reorder</button>
+                    <span class="badge ${i.isOutOfStock ? 'badge-danger' : 'badge-warning'}" style="font-size:0.74rem;">${i.isOutOfStock ? '🔴 Out of Stock' : '⚠️ Below Reorder'}</span>
+                    ${i.pendingRequest ? `<span class="badge badge-warning" style="font-size:0.7rem; margin-left:4px;">⏳ Requested</span>` : ''}
+                  </td>
+                  <td>
+                    <button class="btn-primary btn-open-request-modal" data-code="${i.code}" style="padding:5px 11px; font-size:0.76rem; font-weight:700;">📩 Request</button>
                   </td>
                 </tr>
-              `).join('')}
+              `).join('') : `
+                <tr><td colspan="6" style="text-align:center; padding:28px; color:var(--text-muted);">No matching low/out-of-stock items.</td></tr>
+              `}
             </tbody>
           </table>
         </div>
@@ -387,34 +471,61 @@ export class KitchenInventoryView {
   }
 
   renderRequestsTab(session, tenantId) {
-    const requests = this._getCollection('inventory_requests', tenantId);
+    const allReqs = this._getKitchenRequests(tenantId);
+    const q = String(this.reqSearchQuery || '').toLowerCase().trim();
+    const filtered = allReqs.filter(r => {
+      const st = String(r.status || '').toUpperCase();
+      const isPending = ['PENDING', 'PENDING_FULFILLMENT', 'APPROVED'].includes(st);
+      if (this.reqStatusFilter === 'PENDING' && !isPending) return false;
+      if (this.reqStatusFilter === 'COMPLETED' && st !== 'COMPLETED') return false;
+      if (q) {
+        const hay = `${r.requestNumber || r.request_number || r.id || ''} ${r.itemCode || r.item_code || ''} ${r.itemName || r.item_name || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
 
     return `
-      <div class="card" style="background:var(--bg-surface-1); padding:20px;">
-        <h3 style="font-size:1.1rem; margin:0 0 16px;">📩 Kitchen Stock Requests & Requisitions</h3>
+      <div class="card" style="background:var(--bg-surface-1); padding:18px 20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+          <h3 style="font-size:1.05rem; margin:0;">📩 Kitchen Stock Requests (${filtered.length})</h3>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn-secondary btn-req-status-chip" data-rstatus="ALL" style="padding:5px 10px; font-size:0.78rem; font-weight:700; ${this.reqStatusFilter === 'ALL' ? 'border-color:var(--accent-primary); color:var(--accent-primary);' : ''}">All</button>
+            <button type="button" class="btn-secondary btn-req-status-chip" data-rstatus="PENDING" style="padding:5px 10px; font-size:0.78rem; font-weight:700; ${this.reqStatusFilter === 'PENDING' ? 'border-color:var(--status-warning); color:var(--status-warning);' : ''}">⏳ Pending</button>
+            <button type="button" class="btn-secondary btn-req-status-chip" data-rstatus="COMPLETED" style="padding:5px 10px; font-size:0.78rem; font-weight:700; ${this.reqStatusFilter === 'COMPLETED' ? 'border-color:var(--status-success); color:var(--status-success);' : ''}">✅ Fulfilled</button>
+            <input type="text" id="inp-search-req" value="${String(this.reqSearchQuery || '').replace(/"/g, '&quot;')}" placeholder="🔍 Search request or item..." style="padding:7px 12px; border-radius:6px; font-size:0.82rem; border:1px solid var(--border-subtle); width:210px;" />
+          </div>
+        </div>
         <div class="table-responsive">
           <table class="data-table" style="width:100%;">
             <thead>
               <tr style="font-size:0.75rem; color:var(--text-muted);">
-                <th>Req Code</th>
-                <th>Department</th>
+                <th>Request #</th>
+                <th>Ingredient</th>
+                <th>Requested Qty</th>
+                <th>Raised</th>
                 <th>Status</th>
-                <th>Created At</th>
+                <th>Fulfillment</th>
               </tr>
             </thead>
             <tbody>
-              ${requests.length > 0 ? requests.map(r => `
+              ${filtered.length > 0 ? filtered.map(r => {
+                const st = String(r.status || 'PENDING_FULFILLMENT').toUpperCase();
+                const isDone = st === 'COMPLETED';
+                const trfNo = r.fulfillmentTransferId || r.fulfillment_transfer_id || '';
+                return `
+                  <tr>
+                    <td><code>${r.requestNumber || r.request_number || r.id}</code></td>
+                    <td><strong>${r.itemName || r.item_name || '—'}</strong><div style="font-size:0.74rem; color:var(--text-muted); font-family:monospace;">${r.itemCode || r.item_code || ''}</div></td>
+                    <td style="font-weight:700;">${r.requestedQuantity || r.requested_quantity || 0} ${r.uom || ''}</td>
+                    <td style="font-size:0.8rem; color:var(--text-muted);">${new Date(r.createdAt || r.created_at || Date.now()).toLocaleString()}</td>
+                    <td><span class="badge ${isDone ? 'badge-success' : 'badge-warning'}" style="font-size:0.74rem;">${isDone ? '✅ COMPLETED' : `⏳ ${st}`}</span></td>
+                    <td style="font-size:0.8rem; color:var(--text-muted);">${trfNo ? `<code>${trfNo}</code>` : 'Awaiting Inventory Manager'}</td>
+                  </tr>
+                `;
+              }).join('') : `
                 <tr>
-                  <td><code>${r.requestNumber || r.id}</code></td>
-                  <td>${r.department || 'Kitchen'}</td>
-                  <td><span class="badge badge-warning">${r.status}</span></td>
-                  <td>${new Date(r.createdAt || Date.now()).toLocaleString()}</td>
-                </tr>
-              `).join('') : `
-                <tr>
-                  <td colspan="4" style="text-align:center; padding:32px; color:var(--text-muted);">
-                    📩 No stock requisitions currently logged.
-                  </td>
+                  <td colspan="6" style="text-align:center; padding:28px; color:var(--text-muted);">📩 No matching Kitchen stock requests found.</td>
                 </tr>
               `}
             </tbody>
@@ -550,6 +661,41 @@ export class KitchenInventoryView {
         }
       });
     }
+
+    container.querySelectorAll('.btn-status-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.statusFilter = btn.dataset.status || 'ALL';
+        this.render(container, session);
+      });
+    });
+
+    const catSel = container.querySelector('#sel-cat-filter');
+    if (catSel) {
+      catSel.addEventListener('change', (e) => {
+        this.categoryFilter = e.target.value || 'ALL';
+        this.render(container, session);
+      });
+    }
+
+    const reqSearchInp = container.querySelector('#inp-search-req');
+    if (reqSearchInp) {
+      reqSearchInp.addEventListener('input', (e) => {
+        this.reqSearchQuery = e.target.value;
+        this.render(container, session);
+        const restored = container.querySelector('#inp-search-req');
+        if (restored) {
+          restored.focus();
+          restored.setSelectionRange(restored.value.length, restored.value.length);
+        }
+      });
+    }
+
+    container.querySelectorAll('.btn-req-status-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.reqStatusFilter = btn.dataset.rstatus || 'ALL';
+        this.render(container, session);
+      });
+    });
 
     const whereBtns = container.querySelectorAll('.btn-where-is-it');
     whereBtns.forEach(btn => {
