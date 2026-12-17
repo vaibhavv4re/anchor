@@ -15,6 +15,7 @@ export class KitchenProductionView {
     this.container = null;
     this.mountEl = null;
     this.selectedBatchId = null;
+    this.showNewBatchModal = false;
     this.platformEventBus = deps.platformEventBus || platformEventBus;
   }
 
@@ -162,6 +163,8 @@ export class KitchenProductionView {
 
       <!-- BATCH EXECUTION MODAL -->
       ${this.selectedBatchId ? this.renderBatchExecutionModal() : ''}
+      <!-- NEW PRODUCTION BATCH MODAL -->
+      ${this.showNewBatchModal ? this.renderNewBatchModal(user) : ''}
     `;
 
     this.bindEvents();
@@ -231,9 +234,14 @@ export class KitchenProductionView {
 
           ${isPlanned ? `
             <div style="display:flex; flex-direction:column; gap:12px; background:var(--bg-surface-2); padding:16px; border-radius:8px;">
+              <div style="padding:10px; background:var(--bg-surface-2); border-radius:8px; margin-bottom:16px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size:0.82rem;">
+                <span>Consume From: <strong>${batch.sourceLocationCode || 'LOC-KITCHEN'}</strong></span>
+                <span>Stock Output To: <strong>${batch.targetLocationCode || 'LOC-KITCHEN'}</strong>${batch.outputItemCode ? ` (${batch.outputItemName || batch.outputItemCode})` : ' (No output SKU mapped)'}</span>
+              </div>
+
               <div>
-                <label style="font-weight:700; font-size:0.85rem; color:var(--text-secondary); display:block; margin-bottom:6px;">ACTUAL USABLE PORTIONS PRODUCED</label>
-                <input id="input-actual-portions" class="input-field" type="number" value="92" style="width:100%; padding:10px; font-size:1rem; font-weight:800;" />
+                <label style="font-weight:700; font-size:0.85rem; color:var(--text-secondary); display:block; margin-bottom:6px;">ACTUAL USABLE PORTIONS / QTY PRODUCED (${batch.outputUom || 'PORTION'})</label>
+                <input id="input-actual-portions" class="input-field" type="number" step="0.01" value="${batch.plannedPortions || 1}" style="width:100%; padding:10px; font-size:1rem; font-weight:800;" />
               </div>
 
               <button id="btn-complete-batch-submit" data-batch-id="${batch.id}" class="btn-primary" style="padding:12px; font-weight:800; font-size:0.95rem; background:#10b981; color:#fff; border:none; border-radius:8px; cursor:pointer;">
@@ -305,15 +313,134 @@ export class KitchenProductionView {
     const btnNewBatch = this.container.querySelector('#btn-open-new-batch-modal');
     if (btnNewBatch) {
       btnNewBatch.addEventListener('click', () => {
-        const batch = productionBatchModel.createProductionBatch({
-          recipeId: 'rec_butter_chicken',
-          plannedPortions: 100,
-          station: 'Curry Station',
-          plannedBy: 'Head Chef'
-        });
-        alert(`🍳 Created New Batch ${batch.batchNumber} for 100 Portions!`);
+        this.showNewBatchModal = true;
         this.updateContent();
       });
     }
+
+    this.container.querySelector('#btn-close-new-batch-modal')?.addEventListener('click', () => {
+      this.showNewBatchModal = false;
+      this.updateContent();
+    });
+
+    const btnCreateBatch = this.container.querySelector('#btn-create-batch-submit');
+    if (btnCreateBatch) {
+      btnCreateBatch.addEventListener('click', () => {
+        const recipeId = this.container.querySelector('#nb-recipe-sel')?.value || '';
+        const plannedPortions = parseFloat(this.container.querySelector('#nb-planned-qty')?.value || '0') || 0;
+        const station = this.container.querySelector('#nb-station-sel')?.value || 'Curry Station';
+        const sourceLocationCode = this.container.querySelector('#nb-source-loc')?.value || 'LOC-KITCHEN';
+        const targetLocationCode = this.container.querySelector('#nb-target-loc')?.value || 'LOC-KITCHEN';
+        const outSel = this.container.querySelector('#nb-output-sku');
+        const outputItemCode = outSel?.value || null;
+        const outputOpt = outSel && outSel.selectedIndex >= 0 ? outSel.options[outSel.selectedIndex] : null;
+        const outputItemName = outputOpt?.dataset?.name || null;
+        const outputUom = outputOpt?.dataset?.uom || 'PORTION';
+
+        if (!recipeId || plannedPortions <= 0) {
+          alert('Please select a recipe and enter a planned quantity > 0.');
+          return;
+        }
+        const batch = productionBatchModel.createProductionBatch({
+          recipeId,
+          plannedPortions,
+          station,
+          sourceLocationCode,
+          targetLocationCode,
+          outputItemCode,
+          outputItemName,
+          outputUom,
+          plannedBy: 'Head Chef'
+        });
+        this.showNewBatchModal = false;
+        this.selectedBatchId = batch.id;
+        this.updateContent();
+      });
+    }
+  }
+
+  renderNewBatchModal(user) {
+    const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
+    const allRecipes = (dg?.getCachedCollection?.('recipes') || recipeModel.getAllRecipes() || [])
+      .filter(r => String(r.status || '').toUpperCase() === 'APPROVED' || String(r.recipeCode || r.recipe_code || '').startsWith('PREP-'));
+    const allInv = (dg?.getCachedCollection?.('inventory') || [])
+      .filter(i => {
+        const st = String(i.status || 'ACTIVE').toUpperCase();
+        const code = String(i.itemCode || i.item_code || '').toUpperCase();
+        return st !== 'ARCHIVED' && st !== 'INACTIVE' && !code.startsWith('BAR');
+      });
+    const allLocs = (dg?.getCachedCollection?.('storage_locations') || [])
+      .filter(l => {
+        const c = String(l.locationCode || l.location_code || '').toUpperCase();
+        return c === 'LOC-KITCHEN' || c === 'LOC-MWH' || c === 'LOC-CHILL';
+      });
+    const locOptions = allLocs.length ? allLocs : [
+      { location_code: 'LOC-KITCHEN', location_name: 'Kitchen Store' },
+      { location_code: 'LOC-MWH', location_name: 'Main Warehouse / Dry Store' }
+    ];
+
+    return `
+      <div style="position:fixed; inset:0; background:rgba(0,0,0,0.72); display:flex; align-items:center; justify-content:center; z-index:9999; backdrop-filter:blur(4px);">
+        <div class="card animate-fade-in" style="width:92%; max-width:620px; max-height:88vh; overflow-y:auto; padding:22px; background:var(--bg-surface-1); border-radius:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border-subtle); padding-bottom:12px; margin-bottom:16px;">
+            <h3 style="margin:0; font-size:1.15rem; font-weight:800;">🍳 Start New Production Batch</h3>
+            <button type="button" id="btn-close-new-batch-modal" class="btn-secondary" style="padding:4px 10px;">✕</button>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <div>
+              <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-muted); margin-bottom:4px;">SELECT APPROVED / PREP RECIPE *</label>
+              <select id="nb-recipe-sel" style="width:100%; padding:9px 10px; border-radius:6px;">
+                ${allRecipes.length ? allRecipes.map(r => `<option value="${r.id}">${r.recipeName || r.recipe_name || r.recipeCode} (${r.recipeCode || r.recipe_code || r.id})</option>`).join('') : `<option value="">No approved recipes found</option>`}
+              </select>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+              <div>
+                <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-muted); margin-bottom:4px;">PLANNED PORTIONS / BATCH QTY *</label>
+                <input id="nb-planned-qty" type="number" min="1" step="0.5" value="20" style="width:100%; padding:9px 10px;" />
+              </div>
+              <div>
+                <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-muted); margin-bottom:4px;">STATION</label>
+                <select id="nb-station-sel" style="width:100%; padding:9px 10px; border-radius:6px;">
+                  <option value="Curry Station">Curry Station</option>
+                  <option value="Sauce & Prep">Sauce &amp; Prep</option>
+                  <option value="Tandoor">Tandoor</option>
+                  <option value="Cold Kitchen">Cold Kitchen</option>
+                  <option value="Bakery">Bakery</option>
+                </select>
+              </div>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+              <div>
+                <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-muted); margin-bottom:4px;">CONSUME INGREDIENTS FROM</label>
+                <select id="nb-source-loc" style="width:100%; padding:9px 10px; border-radius:6px;">
+                  ${locOptions.map(l => `<option value="${l.locationCode || l.location_code}">${l.locationName || l.location_name} (${l.locationCode || l.location_code})</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-muted); margin-bottom:4px;">STOCK PRODUCED OUTPUT TO *</label>
+                <select id="nb-target-loc" style="width:100%; padding:9px 10px; border-radius:6px;">
+                  ${locOptions.map(l => `<option value="${l.locationCode || l.location_code}">${l.locationName || l.location_name} (${l.locationCode || l.location_code})</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-muted); margin-bottom:4px;">OUTPUT INVENTORY ITEM TO STOCK (OPTIONAL FOR SEMI-FINISHED PREPS)</label>
+              <select id="nb-output-sku" style="width:100%; padding:9px 10px; border-radius:6px;">
+                <option value="">-- Consumption Only (No Output SKU Stocked) --</option>
+                ${allInv.map(i => {
+                  const c = i.itemCode || i.item_code;
+                  const n = i.itemName || i.item_name;
+                  const u = i.baseUom || i.base_uom || 'KG';
+                  return `<option value="${c}" data-name="${n}" data-uom="${u}">${n} (${c} · ${u})</option>`;
+                }).join('')}
+              </select>
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:8px;">
+              <button type="button" id="btn-create-batch-submit" class="btn-primary" style="padding:10px 18px; font-weight:800;">➕ Create Planned Batch</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
   }
 }

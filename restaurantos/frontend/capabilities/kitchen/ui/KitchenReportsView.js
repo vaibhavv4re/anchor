@@ -42,19 +42,52 @@ export class KitchenReportsView {
     return !isNaN(t) ? t >= since : false;
   }
 
-  /** menuItemId(:variantId) -> cost per portion, from approved recipes. */
-  _recipeCostMap(recipes) {
+  /** menuItemId/itemCode(:variantId) -> cost per portion, from approved recipes (with live ingredient fallback). */
+  _recipeCostMap(recipes, recipeIngredients = [], stockBalances = [], inventory = []) {
+    const invCostByCode = new Map();
+    inventory.forEach(i => {
+      const c = String(i.itemCode || i.item_code || '').toUpperCase();
+      const v = this._num(i.lastPurchasePrice || i.unitValuation || i.unit_valuation || 0);
+      if (c && v > 0) invCostByCode.set(c, v);
+    });
+    stockBalances.forEach(b => {
+      const c = String(b.itemCode || b.item_code || '').toUpperCase();
+      const v = this._num(b.unitCost !== undefined ? b.unitCost : b.unit_cost);
+      if (c && v > 0 && !invCostByCode.has(c)) invCostByCode.set(c, v);
+    });
+
     const map = new Map();
     recipes.forEach(r => {
-      const cost = this._num(r.costPerPortion !== undefined ? r.costPerPortion : r.cost_per_portion);
-      if (!r.menuItemId) return;
-      const key = `${r.menuItemId}:${r.variantId || ''}`;
-      const baseKey = `${r.menuItemId}:`;
-      // Prefer variant-specific, else the most recent base recipe.
-      if (r.variantId) map.set(key, cost);
-      else if (!map.has(baseKey)) map.set(baseKey, cost);
+      let cost = this._num(r.costPerPortion !== undefined ? r.costPerPortion : r.cost_per_portion);
+      if (cost <= 0) {
+        const ings = (Array.isArray(r.ingredients) && r.ingredients.length)
+          ? r.ingredients
+          : recipeIngredients.filter(ri => String(ri.recipeId || ri.recipe_id || '') === String(r.id));
+        const portions = Math.max(1, this._num(r.portionCount ?? r.portion_count ?? 1));
+        const total = ings.reduce((s, ing) => {
+          const code = String(ing.inventoryItemCode || ing.inventory_item_code || '').toUpperCase();
+          const qty = this._num(ing.quantity);
+          const uCost = this._num(ing.unitCost ?? ing.unit_cost_snapshot) || invCostByCode.get(code) || 0;
+          return s + (qty * uCost);
+        }, 0);
+        cost = total / portions;
+      }
+      const mId = r.menuItemId || r.menu_item_id;
+      const mCode = r.menuItemCode || r.menu_item_code;
+      if (!mId && !mCode) return;
+      [mId, mCode].filter(Boolean).forEach(ref => {
+        const key = `${ref}:${r.variantId || ''}`;
+        const baseKey = `${ref}:`;
+        if (r.variantId) map.set(key, cost);
+        else if (!map.has(baseKey)) map.set(baseKey, cost);
+      });
     });
-    return map;
+    return { costMap: map, invCostByCode };
+  }
+
+  _isBarMenu(m) {
+    const r = String(m?.routing || '').toUpperCase();
+    return r === 'BAR' || r === 'BAR_LINE' || r.includes('BAR');
   }
 
   _compute(session) {
@@ -62,32 +95,61 @@ export class KitchenReportsView {
     const since = Date.now() - (this.rangeDays * DAY_MS);
 
     const recipes = this._getCollection('recipes', tenantId);
+    const recipeIngredients = this._getCollection('recipe_ingredients', tenantId);
+    const inventory = this._getCollection('inventory', tenantId);
+    const stockBalances = this._getCollection('stock_balances', tenantId);
     const menuItems = this._getCollection('kitchen_menu_items', tenantId);
     const orders = this._getCollection('orders', tenantId);
     const stockTx = this._getCollection('stock_transactions', tenantId);
     const batches = this._getCollection('production_batches', tenantId);
 
-    const costMap = this._recipeCostMap(recipes);
+    const { costMap, invCostByCode } = this._recipeCostMap(recipes, recipeIngredients, stockBalances, inventory);
     const priceMap = new Map();
+    const barMenuRefs = new Set();
     menuItems.forEach(m => {
       const price = this._num(m.sellingPrice !== undefined ? m.sellingPrice : m.selling_price);
       if (m.id) priceMap.set(m.id, price);
+      if (m.itemCode || m.item_code) priceMap.set(m.itemCode || m.item_code, price);
+      if (this._isBarMenu(m)) {
+        if (m.id) barMenuRefs.add(String(m.id));
+        if (m.itemCode || m.item_code) barMenuRefs.add(String(m.itemCode || m.item_code));
+      }
+    });
+
+    const barInvCodes = new Set();
+    inventory.forEach(i => {
+      const code = String(i.itemCode || i.item_code || '').toUpperCase();
+      const cat = String(i.categoryCode || i.category_code || i.itemType || i.item_type || '').toUpperCase();
+      const loc = String(i.defaultLocationCode || i.default_location_code || '').toUpperCase();
+      if (code.startsWith('BAR') || loc === 'LOC-BAR' || /(LIQUOR|SPIRIT|BEER|WINE|WHISKY|VODKA|GIN|RUM|BAR_)/i.test(cat)) {
+        barInvCodes.add(code);
+      }
     });
 
     let revenue = 0, theoreticalCost = 0, soldPortions = 0, voidValue = 0, voidCount = 0;
     const topItems = new Map(); // name -> { qty, revenue, cost }
 
     orders.forEach(o => {
+      if (String(o.orderStatus || o.order_status || o.status || '').toUpperCase() === 'CANCELLED') return;
       const when = o.createdAt || o.created_at || o.orderDate || (o.data && o.data.createdAt);
       if (!this._inRange(when, since)) return;
       const items = (o.items && o.items.length ? o.items : (o.data && o.data.items)) || [];
       items.forEach(it => {
+        const itemId = it.itemId || it.menuItemId || it.id;
+        const itemCode = it.itemCode || it.item_code;
+        const routing = String(it.routing || it.station || '').toUpperCase();
+        if (routing.includes('BAR') || barMenuRefs.has(String(itemId || '')) || barMenuRefs.has(String(itemCode || '')) || String(itemCode || '').toUpperCase().startsWith('RC-BAR')) {
+          return; // Exclude Bar items from Kitchen Reports
+        }
         const qty = this._num(it.qty !== undefined ? it.qty : it.quantity);
         const status = String(it.itemStatus || it.status || '').toUpperCase();
-        const itemId = it.itemId || it.menuItemId || it.id;
-        const cost = costMap.get(`${itemId}:${it.variantId || ''}`) ?? costMap.get(`${itemId}:`) ?? 0;
-        const price = this._num(it.unitPrice || it.price || priceMap.get(itemId) || 0);
-        if (status === 'VOID' || status === 'VOIDED' || status === 'CANCELLED') {
+        const cost = costMap.get(`${itemId}:${it.variantId || ''}`)
+          ?? costMap.get(`${itemCode}:${it.variantId || ''}`)
+          ?? costMap.get(`${itemId}:`)
+          ?? costMap.get(`${itemCode}:`)
+          ?? 0;
+        const price = this._num(it.unitPrice || it.price || priceMap.get(itemId) || priceMap.get(itemCode) || 0);
+        if (status === 'VOID' || status === 'VOIDED' || status === 'CANCELLED' || it.cancelled) {
           voidValue += qty * price; voidCount += qty;
           return;
         }
@@ -101,21 +163,26 @@ export class KitchenReportsView {
       });
     });
 
-    // Actual consumption / waste from the stock ledger.
+    // Actual consumption / waste from the Kitchen stock ledger (excluding Bar & Retail).
     let actualConsumption = 0, wasteValue = 0;
     const consumedByItem = new Map();
     stockTx.forEach(t => {
       const when = t.occurredAt || t.occurred_at || t.createdAt || t.created_at;
       if (!this._inRange(when, since)) return;
+      const loc = String(t.locationCode || t.location_code || '').toUpperCase();
+      const code = String(t.itemCode || t.item_code || 'item').toUpperCase();
+      if (loc === 'LOC-BAR' || loc === 'LOC-RETAIL' || barInvCodes.has(code)) return;
+
       const type = String(t.transactionType || t.transaction_type || '').toUpperCase();
-      const qty = this._num(t.quantity);
-      const cost = this._num(t.unitCost !== undefined ? t.unitCost : t.unit_cost);
+      const qty = Math.abs(this._num(t.quantity));
+      const cost = this._num(t.unitCost !== undefined ? t.unitCost : t.unit_cost) || invCostByCode.get(code) || 0;
       const value = qty * cost;
-      if (type === 'CONSUMPTION' || type === 'ISSUE' || type === 'USAGE') {
-        actualConsumption += value;
-        const code = t.itemCode || t.item_code || 'item';
-        consumedByItem.set(code, (consumedByItem.get(code) || 0) + value);
-      } else if (type === 'WASTE' || type === 'SPOILAGE' || type === 'DAMAGE') {
+      if (type === 'SALE_CONSUMPTION' || type === 'CONSUMPTION' || type === 'ISSUE' || type === 'USAGE' || type === 'ACTUAL_CONSUMPTION' || type === 'PRODUCTION_BATCH') {
+        if (this._num(t.quantity) < 0 || type !== 'PRODUCTION_BATCH') {
+          actualConsumption += value;
+          consumedByItem.set(code, (consumedByItem.get(code) || 0) + value);
+        }
+      } else if (type === 'WASTE' || type === 'SPOILAGE' || type === 'DAMAGE' || type === 'WASTAGE') {
         wasteValue += value;
       }
     });

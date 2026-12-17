@@ -355,5 +355,72 @@ test("Chef role is authorized to create/update recipes, recipe_ingredients, and 
   assert.equal(canAccessCollection("role-chef", "recipe_ingredients", "POST").allowed, true);
   assert.equal(canAccessCollection("role-chef", "recipe_ingredients", "PATCH").allowed, true);
   assert.equal(canAccessCollection("role-chef", "kitchen_menu_items", "PATCH").allowed, true);
+  assert.equal(canAccessCollection("role-chef", "production_batches", "PATCH").allowed, true);
   assert.equal(canAccessCollection("role-chef", "recipes", "DELETE").allowed, false);
+});
+
+test("POST /api/production/batches/:id/complete deducts source ingredients and credits target output location for chef", async (t) => {
+  const recordedMovements = [];
+  let savedBatch = null;
+
+  const waiterDb = createMockDb("role-waiter");
+  const waiterUrl = await startTestServer(t, waiterDb);
+  const forbiddenRes = await fetch(`${waiterUrl}/api/production/batches/batch_1/complete`, {
+    method: "POST",
+    headers: { Authorization: "Bearer test-token", "Content-Type": "application/json" },
+    body: JSON.stringify({ sourceLocationCode: "LOC-MWH", targetLocationCode: "LOC-KITCHEN" })
+  });
+  assert.equal(forbiddenRes.status, 403);
+
+  const chefDb = createMockDb("role-chef", {
+    query: async (s, params) => {
+      if (s.includes("INSERT INTO anchor_local_stock_operations")) {
+        return { rowCount: 1, rows: [{ id: params[0] }] };
+      }
+      if (s.includes("SELECT COUNT(*)::int AS cnt FROM anchor_local_stock_transactions")) {
+        return { rowCount: 1, rows: [{ cnt: 0 }] };
+      }
+      if (s.includes("FROM anchor_local_inventory")) {
+        return { rowCount: 1, rows: [{ item_code: "RM001", negative_stock_policy: "ALLOW_WITH_ALERT" }] };
+      }
+      if (s.includes("INSERT INTO anchor_local_stock_transactions")) {
+        recordedMovements.push({ itemCode: params[5], locationCode: params[7], quantity: Number(params[8]) });
+        return { rowCount: 1, rows: [{ id: params[0] }] };
+      }
+      if (s.includes("INSERT INTO anchor_local_stock_balances")) {
+        return { rowCount: 1, rows: [{ quantity: 5 }] };
+      }
+      if (s.includes("INSERT INTO anchor_local_operational_records")) {
+        savedBatch = JSON.parse(params[2]);
+        return { rowCount: 1, rows: [] };
+      }
+      return null;
+    }
+  });
+
+  const chefUrl = await startTestServer(t, chefDb);
+  const res = await fetch(`${chefUrl}/api/production/batches/batch_1/complete`, {
+    method: "POST",
+    headers: { Authorization: "Bearer test-token", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      batchNumber: "PB-001",
+      sourceLocationCode: "LOC-MWH",
+      targetLocationCode: "LOC-KITCHEN",
+      outputItemCode: "SFG001",
+      outputItemName: "Makhani Gravy Base",
+      outputUom: "KG",
+      actualOutputQty: 5,
+      ingredientsConsumed: [{ itemCode: "RM001", itemName: "Tomatoes", quantity: 2, uom: "KG" }],
+      batch: { id: "batch_1", batchNumber: "PB-001", recipeName: "Makhani Gravy" }
+    })
+  });
+  const body = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(body));
+  assert.equal(body.batch.status, "COMPLETED");
+  assert.equal(body.batch.targetLocationCode, "LOC-KITCHEN");
+  assert.equal(savedBatch.status, "COMPLETED");
+  assert.deepEqual(recordedMovements, [
+    { itemCode: "RM001", locationCode: "LOC-MWH", quantity: -2 },
+    { itemCode: "SFG001", locationCode: "LOC-KITCHEN", quantity: 5 }
+  ]);
 });

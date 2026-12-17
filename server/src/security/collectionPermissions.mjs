@@ -104,7 +104,7 @@ export const COLLECTION_PERMISSIONS = Object.freeze({
   production_batches: {
     read: Object.freeze([...INVENTORY_ROLES, "role-chef", "role-bartender"]),
     create: Object.freeze([...INVENTORY_ROLES, "role-chef", "role-bartender"]),
-    update: INVENTORY_ROLES,
+    update: Object.freeze([...INVENTORY_ROLES, "role-chef", "role-bartender"]),
     delete: ADMIN_ROLES,
     sensitive: true
   },

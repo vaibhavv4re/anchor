@@ -5,6 +5,7 @@ import { normalizeRoleId } from "../../businessos/platform/authorization/roleCat
 import { resolveMenuVariant, resolveEffectiveUnitPrice } from "./services/menuPricingService.mjs";
 import { computeSessionBillPreview, generateBillRevision, settleSessionAndIssueInvoices } from "./services/billingService.mjs";
 import {
+  postStockOperation,
   consumeInventoryForReadyTicket,
   reverseInventoryForCancelledOrderOrTicket,
   reverseStockConsumptionForOperation,
@@ -491,6 +492,81 @@ export function createLocalApi(database, { realtime = null } = {}) {
       emit(actor.tenant_id,"TICKET_UPDATED",{ticketId:updated.id,orderId:updated.orderId,station:updated.station,status:updated.status});
       if(updated.status==="SERVED")emit(actor.tenant_id,"ORDER_UPDATED",{orderId:updated.orderId,action:"SERVED"});
       return send(response,200,{ticket:updated});
+    }
+
+    const batchCompleteMatch=url.pathname.match(/^\/api\/production\/batches\/([A-Za-z0-9._:-]+)\/complete$/i);
+    if(request.method==="POST"&&batchCompleteMatch){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-chef","role-inventory","role-inventory-manager","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const batchId=batchCompleteMatch[1];
+      const body=await readJson(request);
+      const sourceLoc=String(body.sourceLocationCode||"LOC-KITCHEN").toUpperCase();
+      const targetLoc=String(body.targetLocationCode||"LOC-KITCHEN").toUpperCase();
+      const ings=Array.isArray(body.ingredientsConsumed)?body.ingredientsConsumed:[];
+      const movements=[];
+      for(const ing of ings){
+        const code=String(ing.itemCode||ing.inventoryItemCode||"").trim();
+        const qty=Number(ing.quantity??ing.actualQty??0);
+        if(code&&Number.isFinite(qty)&&qty>0){
+          movements.push({
+            itemCode:code,
+            itemName:String(ing.itemName||code),
+            locationCode:sourceLoc,
+            quantity:-Math.abs(qty),
+            uom:String(ing.uom||"KG"),
+            notes:`Production batch ${batchId} consumption`
+          });
+        }
+      }
+      const outputCode=String(body.outputItemCode||"").trim();
+      const outputQty=Number(body.actualOutputQty??body.actualPortionsProduced??0);
+      if(outputCode&&Number.isFinite(outputQty)&&outputQty>0){
+        movements.push({
+          itemCode:outputCode,
+          itemName:String(body.outputItemName||outputCode),
+          locationCode:targetLoc,
+          quantity:Math.abs(outputQty),
+          uom:String(body.outputUom||"KG"),
+          notes:`Production batch ${batchId} output stocked to ${targetLoc}`
+        });
+      }
+      const result=await database.transaction(async client=>{
+        let stockResult={duplicate:false,operationId:`prod_batch_${batchId}`,status:"POSTED",transactionCount:0};
+        if(movements.length>0){
+          stockResult=await postStockOperation(client,{
+            tenantId:actor.tenant_id,
+            operationId:`prod_batch_${batchId}`,
+            operationType:"PRODUCTION_BATCH",
+            referenceType:"PRODUCTION_BATCH",
+            referenceId:batchId,
+            actorId:actor.staff_id,
+            movements,
+            metadata:{batchNumber:body.batchNumber||batchId,sourceLocationCode:sourceLoc,targetLocationCode:targetLoc,outputItemCode:outputCode||null}
+          });
+        }
+        const batchRecord={
+          ...(body.batch&&typeof body.batch==="object"?body.batch:{}),
+          id:batchId,
+          status:"COMPLETED",
+          sourceLocationCode:sourceLoc,
+          targetLocationCode:targetLoc,
+          outputItemCode:outputCode||null,
+          completedBy:actor.name,
+          completedAt:new Date().toISOString()
+        };
+        await client.query(
+          `INSERT INTO anchor_local_operational_records (id,tenant_id,collection,data,updated_at)
+           VALUES ($1,$2,'production_batches',$3::jsonb,NOW())
+           ON CONFLICT (tenant_id,collection,id) DO UPDATE SET data=EXCLUDED.data,updated_at=NOW()`,
+          [batchId,actor.tenant_id,JSON.stringify(batchRecord)]
+        );
+        return {stockResult,batch:batchRecord};
+      });
+      emit(actor.tenant_id,"STOCK_UPDATED",{action:"PRODUCTION_BATCH",batchId,targetLocationCode:targetLoc});
+      emit(actor.tenant_id,"COLLECTION_UPDATED",{collection:"production_batches",action:"UPDATED",id:batchId});
+      return send(response,200,result);
     }
 
     const sessionPatchMatch=url.pathname.match(/^\/api\/sessions\/([A-Za-z0-9._:-]+)$/);

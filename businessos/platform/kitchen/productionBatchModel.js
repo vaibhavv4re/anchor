@@ -67,36 +67,54 @@ class ProductionBatchModel {
   /**
    * 1. Create Planned Production Batch
    */
-  createProductionBatch({ recipeId, plannedPortions = 50, station = 'Curry Station', plannedBy = 'Store Manager', tenantId = null }) {
+  createProductionBatch({
+    recipeId,
+    plannedPortions = 50,
+    station = 'Curry Station',
+    sourceLocationCode = 'LOC-KITCHEN',
+    targetLocationCode = 'LOC-KITCHEN',
+    outputItemCode = null,
+    outputItemName = null,
+    outputUom = 'PORTION',
+    plannedBy = 'Head Chef',
+    tenantId = null
+  }) {
     const targetTenantId = this._getTenantId(tenantId);
     const batches = offlineStore.getCollection('production_batches') || [];
     const recipe = recipeModel.getById(recipeId) || recipeModel.getAllRecipes(targetTenantId)[0];
+    let rawIngredients = (recipe && Array.isArray(recipe.ingredients) && recipe.ingredients.length)
+      ? recipe.ingredients
+      : [];
+    if (recipe && rawIngredients.length === 0) {
+      const allRi = offlineStore.getCollection('recipe_ingredients', targetTenantId) || [];
+      rawIngredients = allRi.filter(ri => String(ri.recipeId || ri.recipe_id || '') === String(recipe.id));
+    }
 
-    const batchId = `BATCH-2026-${String(1001 + batches.length).padStart(4, '0')}`;
+    const batchId = `BATCH-${new Date().getFullYear()}-${String(1001 + batches.length).padStart(4, '0')}`;
     let totalPlannedBomCost = 0;
     const plannedIngredients = [];
 
-    if (recipe && Array.isArray(recipe.ingredients)) {
-      recipe.ingredients.forEach(ing => {
-        const invItemId = ing.inventoryItemId || ing.ingredientId || `invitem_${(ing.name || 'item').toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
-        const itemMaster = inventoryItemModel.getItemById(invItemId, targetTenantId);
-        const baseUnit = itemMaster ? itemMaster.baseUnit : (ing.unit || 'KG');
-        const perPortionQty = parseFloat(ing.quantity || ing.qty) || 0.2;
-        const totalPlannedQty = Math.round(perPortionQty * plannedPortions * 1000) / 1000;
-        const wac = inventoryProjectionService.getWeightedAverageCost(invItemId, targetTenantId);
-        const lineCost = Math.round(totalPlannedQty * wac * 100) / 100;
-        totalPlannedBomCost += lineCost;
+    rawIngredients.forEach(ing => {
+      const itemCode = String(ing.inventoryItemCode || ing.inventory_item_code || ing.inventoryItemId || ing.ingredientId || '');
+      if (!itemCode) return;
+      const itemMaster = inventoryItemModel.getItemById(itemCode, targetTenantId);
+      const baseUnit = ing.uom || ing.baseUom || (itemMaster ? (itemMaster.baseUom || itemMaster.baseUnit) : 'KG') || 'KG';
+      const perPortionQty = parseFloat(ing.quantity || ing.qty) || 0;
+      const totalPlannedQty = Math.round(perPortionQty * plannedPortions * 10000) / 10000;
+      const wac = parseFloat(ing.unitCost ?? ing.unit_cost_snapshot) || inventoryProjectionService.getWeightedAverageCost(itemCode, targetTenantId) || 0;
+      const lineCost = Math.round(totalPlannedQty * wac * 100) / 100;
+      totalPlannedBomCost += lineCost;
 
-        plannedIngredients.push({
-          inventoryItemId: invItemId,
-          name: ing.name || (itemMaster ? itemMaster.name : invItemId),
-          plannedQty: totalPlannedQty,
-          unit: baseUnit,
-          weightedAverageCost: wac,
-          lineCost
-        });
+      plannedIngredients.push({
+        inventoryItemId: itemCode,
+        inventoryItemCode: itemCode,
+        name: ing.inventoryItemName || ing.inventory_item_name || ing.name || (itemMaster ? (itemMaster.itemName || itemMaster.name) : itemCode),
+        plannedQty: totalPlannedQty,
+        unit: baseUnit,
+        weightedAverageCost: wac,
+        lineCost
       });
-    }
+    });
 
     const plannedCostPerPortion = plannedPortions > 0 ? Math.round((totalPlannedBomCost / plannedPortions) * 100) / 100 : 0;
 
@@ -104,10 +122,15 @@ class ProductionBatchModel {
       id: batchId,
       batchNumber: batchId,
       recipeId: recipe ? recipe.id : recipeId,
-      recipeName: recipe ? (recipe.recipeName || recipe.name) : 'Batch Recipe',
+      recipeName: recipe ? (recipe.recipeName || recipe.recipe_name || recipe.name) : 'Batch Recipe',
       station,
+      sourceLocationCode: String(sourceLocationCode || 'LOC-KITCHEN').toUpperCase(),
+      targetLocationCode: String(targetLocationCode || 'LOC-KITCHEN').toUpperCase(),
+      outputItemCode: outputItemCode ? String(outputItemCode).trim() : null,
+      outputItemName: outputItemName || null,
+      outputUom: outputUom || 'PORTION',
       status: 'PLANNED',
-      plannedPortions: parseInt(plannedPortions) || 50,
+      plannedPortions: parseFloat(plannedPortions) || 50,
       actualPortionsProduced: 0,
       yieldPercent: 0,
       plannedCostPerPortion,
@@ -195,7 +218,34 @@ class ProductionBatchModel {
     batch.completedAt = new Date().toISOString();
 
     offlineStore.setCollection('production_batches', batches);
-    this._mirrorUpdate(batch);
+    const dg = this._getDataGateway();
+    if (dg && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function') {
+      Promise.resolve(
+        dg.cloudAdapter._request('POST', `/api/production/batches/${encodeURIComponent(batch.id)}/complete`, {
+          batchNumber: batch.batchNumber,
+          sourceLocationCode: batch.sourceLocationCode || 'LOC-KITCHEN',
+          targetLocationCode: batch.targetLocationCode || 'LOC-KITCHEN',
+          outputItemCode: batch.outputItemCode || null,
+          outputItemName: batch.outputItemName || null,
+          outputUom: batch.outputUom || 'PORTION',
+          actualPortionsProduced: actualProduced,
+          actualOutputQty: actualProduced,
+          ingredientsConsumed: processedActualIngredients.map(pi => ({
+            itemCode: pi.inventoryItemId,
+            itemName: pi.name,
+            quantity: pi.actualQty,
+            uom: pi.unit
+          })),
+          batch
+        })
+      ).then(async () => {
+        if (typeof dg.getCollection === 'function') {
+          await dg.getCollection('stock_balances', targetTenantId).catch(() => {});
+        }
+      }).catch(e => console.warn('[productionBatchModel] LAN batch completion failed:', e.message));
+    } else {
+      this._mirrorUpdate(batch);
+    }
     platformEventBus.publish('kitchen:batch:completed', batch);
     return batch;
   }
