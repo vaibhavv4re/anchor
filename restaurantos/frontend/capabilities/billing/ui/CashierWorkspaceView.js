@@ -338,7 +338,6 @@ export class CashierWorkspaceView {
       const revisions = billRevisionModel.getRevisionsForSession(s.id, tenantId);
       const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
       const invoice = invoiceModel.getInvoiceForSession(s.id, tenantId);
-      const payment = paymentModel.getPaymentForSession(s.id, tenantId);
 
       const isPaid = isBillFinanciallySettled(s, latestRev);
       const isRecalled = s.status === SessionMilestones.WAITER_REVISION_REQUIRED || (latestRev && latestRev.revisionStatus === 'RECALLED');
