@@ -2254,9 +2254,21 @@ export class CashierWorkspaceView {
         const remainingBalance = Math.max(0, Math.round((billTotal - totalCollected - totalWaived) * 100) / 100);
         const financiallySettled = remainingBalance <= 0.01;
         if (financiallySettled) {
-          sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
-          tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
-          platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
+          // Complete the supported paid-session lifecycle. PAYMENT_RECEIVED is
+          // the financial milestone; CLOSED releases the active session and
+          // moves the physical table into CLEANING (never straight to AVAILABLE).
+          const paymentTransition = sessionStateMachine.transitionMilestone(
+            sessionId, SessionMilestones.PAYMENT_RECEIVED, cashierId
+          );
+          if (!paymentTransition || !paymentTransition.success) {
+            throw new Error((paymentTransition && paymentTransition.error) || 'Unable to confirm the paid-session milestone.');
+          }
+          const closeTransition = sessionStateMachine.transitionMilestone(
+            sessionId, SessionMilestones.CLOSED, cashierId
+          );
+          if (!closeTransition || !closeTransition.success) {
+            throw new Error((closeTransition && closeTransition.error) || 'Payment is recorded, but the table session could not be closed.');
+          }
         }
         sessionModel.updateSession(sessionId, {
           billStatus: financiallySettled ? 'PAID' : 'PARTIALLY_PAID',
