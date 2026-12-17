@@ -45,11 +45,13 @@ export function isBillFinanciallySettled(session = {}, latestRevision = null) {
     const paymentStatus = normalized(latestRevision.paymentStatus || latestRevision.payment_status);
     const revisionStatus = normalized(latestRevision.status);
     const settlementType = normalized(latestRevision.settlementType || latestRevision.settlement_type);
-    return paymentStatus === 'PAID'
-      || paymentStatus === 'SETTLED'
-      || paymentStatus === 'SETTLED_WITH_WAIVER'
-      || revisionStatus === 'PAID'
-      || settlementType === 'COMPLIMENTARY';
+    if (paymentStatus) {
+      return paymentStatus === 'PAID'
+        || paymentStatus === 'SETTLED'
+        || paymentStatus === 'SETTLED_WITH_WAIVER'
+        || settlementType === 'COMPLIMENTARY';
+    }
+    return revisionStatus === 'PAID' || settlementType === 'COMPLIMENTARY';
   }
 
   const sessionStatus = normalized(session.status);
