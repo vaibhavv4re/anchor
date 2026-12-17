@@ -132,9 +132,18 @@ class PaymentModel {
     const cid = correlationId || 'CID-' + Math.floor(10000 + Math.random() * 90000);
     const opId = operationId || cid;
     const dg = this._getDataGateway();
+    // Local payment rows are authoritative for retries after a partially completed
+    // settlement, even when the cloud operation marker was never persisted.
+    const existingPayment = this.getAllPayments(targetTenantId).find(payment =>
+      (operationId && payment.operationId === opId)
+      || (correlationId && payment.correlationId === cid)
+    );
+    if (existingPayment) return existingPayment;
     if (dg && typeof dg.isOperationProcessed === 'function' && dg.isOperationProcessed(opId)) {
-      const existingPayment = this.getAllPayments(targetTenantId).find(p => p.correlationId === cid);
-      if (existingPayment) return existingPayment;
+      const cloudMarkedPayment = this.getAllPayments(targetTenantId).find(payment =>
+        payment.operationId === opId || payment.correlationId === cid
+      );
+      if (cloudMarkedPayment) return cloudMarkedPayment;
     }
     if (dg && typeof dg.markOperationProcessed === 'function') {
       dg.markOperationProcessed(opId);
@@ -195,6 +204,7 @@ class PaymentModel {
       receivedAt: now.toISOString(),
       createdAt: now.toISOString(),
       correlationId: cid,
+      operationId: opId,
       settlementId: effectiveSettlementId
     };
 
