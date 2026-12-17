@@ -123,3 +123,34 @@ test('projects commercial waiver records to the production Supabase schema', () 
   assert.equal(projected.data.operationId, 'waiver-operation-1');
   assert.equal(projected.created_at, record.createdAt);
 });
+
+test('uses the latest issued invoice when a newer unissued revision exists', () => {
+  seed();
+  const revisions = offlineStore.getCollection('bill_revisions');
+  revisions[0].revisionNumber = 2;
+  revisions[0].revision_number = 2;
+  revisions[0].invoiceStatus = 'ISSUED';
+  revisions[0].invoiceNumber = 'INV/26-27/ISSUED';
+  revisions.push({
+    id: 'revision-waiver-draft', tenantId, tenant_id: tenantId,
+    sessionId, session_id: sessionId, revisionNumber: 3, revision_number: 3,
+    grandTotal: 2200, invoiceStatus: 'NOT_ISSUED',
+    invoiceNumber: null, status: 'GENERATED'
+  });
+  offlineStore.setCollection('bill_revisions', revisions);
+
+  const waiver = commercialWaiverModel.recordWaiver({
+    ...params, invoiceNumbers: ['INV/26-27/ISSUED']
+  });
+  assert.equal(waiver.amount, 362.09);
+
+  const settled = billRevisionModel.markRevisionPaid(sessionId, tenantId);
+  assert.equal(settled.id, 'revision-waiver-test');
+  assert.equal(settled.paymentStatus, 'SETTLED_WITH_WAIVER');
+  assert.equal(settled.grandTotal, 1862.09);
+
+  const saved = offlineStore.getCollection('bill_revisions');
+  const draft = saved.find(row => row.id === 'revision-waiver-draft');
+  assert.equal(draft.paymentStatus, undefined);
+  assert.equal(draft.grandTotal, 2200);
+});
