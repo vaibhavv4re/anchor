@@ -198,6 +198,9 @@ test('replaying persisted PAYMENT_RECEIVED repairs table state and closes into C
 
 test('partial payment plus waiver can be replayed end-to-end without duplicate money or reopening a closed session', () => {
   seed({ collected: 0 });
+  const seededSessions = offlineStore.getCollection('table_sessions');
+  seededSessions[0].tableNumber = 1;
+  offlineStore.setCollection('table_sessions', seededSessions);
   const settlementId = 'SET-WVR-END-TO-END';
   const paymentArgs = {
     sessionId, invoiceNumber: 'INV/26-27/TEST', amount: 1500,
