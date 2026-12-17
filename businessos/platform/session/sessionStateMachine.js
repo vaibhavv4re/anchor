@@ -116,7 +116,24 @@ class SessionStateMachine {
     if (!session) return { success: false, error: 'Session not found' };
 
     const currentMilestone = session.status;
-    if (currentMilestone === newMilestone) return { success: true, session };
+    if (currentMilestone === newMilestone) {
+      // Reconcile the physical-table side effect if a prior attempt persisted
+      // the session milestone but stopped before updating the table state.
+      let tableResult = { success: true };
+      if (newMilestone === SessionMilestones.PAYMENT_RECEIVED) {
+        tableResult = tableStateMachine.transitionTableState(
+          session.tableNumber, PhysicalTableStates.PAID_CLEARING, { sessionId, actorId }
+        );
+      } else if (newMilestone === SessionMilestones.CLOSED) {
+        tableResult = tableStateMachine.transitionTableState(
+          session.tableNumber, PhysicalTableStates.CLEANING, { sessionId, actorId }
+        );
+      }
+      if (!tableResult || !tableResult.success) {
+        return { success: false, error: (tableResult && tableResult.error) || 'Physical table state could not be reconciled', session };
+      }
+      return { success: true, session };
+    }
     if (newMilestone === SessionMilestones.CLOSED && currentMilestone !== SessionMilestones.PAYMENT_RECEIVED) {
       // A settled session follows the paid-session close path. The empty-session
       // recovery guard intentionally rejects financial activity and must not
@@ -141,14 +158,18 @@ class SessionStateMachine {
     const updated = sessionModel.updateSession(sessionId, { status: newMilestone, ...extraUpdates });
     if (!updated) return { success: false, error: 'Session could not be updated' };
 
+    let tableResult = { success: true };
     if (newMilestone === SessionMilestones.BILL_GENERATED) {
-      tableStateMachine.transitionTableState(updated.tableNumber, PhysicalTableStates.PAYMENT_PENDING);
+      tableResult = tableStateMachine.transitionTableState(updated.tableNumber, PhysicalTableStates.PAYMENT_PENDING, { sessionId, actorId });
     } else if (newMilestone === SessionMilestones.WAITER_REVISION_REQUIRED) {
-      tableStateMachine.transitionTableState(updated.tableNumber, PhysicalTableStates.ORDER_IN_PROGRESS);
+      tableResult = tableStateMachine.transitionTableState(updated.tableNumber, PhysicalTableStates.ORDER_IN_PROGRESS, { sessionId, actorId });
     } else if (newMilestone === SessionMilestones.PAYMENT_RECEIVED) {
-      tableStateMachine.transitionTableState(updated.tableNumber, PhysicalTableStates.PAID_CLEARING);
+      tableResult = tableStateMachine.transitionTableState(updated.tableNumber, PhysicalTableStates.PAID_CLEARING, { sessionId, actorId });
     } else if (newMilestone === SessionMilestones.CLOSED) {
-      tableStateMachine.transitionTableState(updated.tableNumber, PhysicalTableStates.CLEANING);
+      tableResult = tableStateMachine.transitionTableState(updated.tableNumber, PhysicalTableStates.CLEANING, { sessionId, actorId });
+    }
+    if (!tableResult || !tableResult.success) {
+      return { success: false, error: (tableResult && tableResult.error) || 'Physical table state transition failed', session: updated };
     }
 
     // Publish platform event
