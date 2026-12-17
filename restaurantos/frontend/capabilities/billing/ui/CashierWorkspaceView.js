@@ -29,6 +29,40 @@ import { CashRegisterPanel } from '../../common/ui/CashRegisterPanel.js';
 import { CashierEmergencyBillModal } from './CashierEmergencyBillModal.js';
 import { CashierBillEditModal } from './CashierBillEditModal.js';
 
+/**
+ * Resolve settlement from the latest bill revision, not from the existence of
+ * any payment row. A payment row represents a successful tender, which may
+ * still be only a partial collection against the invoice obligation.
+ *
+ * When a revision exists it is authoritative; stale session-level flags must
+ * not override a PARTIALLY_PAID / UNPAID revision. Session flags are retained
+ * only as a compatibility fallback for legacy sessions without revisions.
+ */
+export function isBillFinanciallySettled(session = {}, latestRevision = null) {
+  const normalized = value => String(value || '').trim().toUpperCase();
+
+  if (latestRevision) {
+    const paymentStatus = normalized(latestRevision.paymentStatus || latestRevision.payment_status);
+    const revisionStatus = normalized(latestRevision.status);
+    const settlementType = normalized(latestRevision.settlementType || latestRevision.settlement_type);
+    return paymentStatus === 'PAID'
+      || paymentStatus === 'SETTLED'
+      || paymentStatus === 'SETTLED_WITH_WAIVER'
+      || revisionStatus === 'PAID'
+      || settlementType === 'COMPLIMENTARY';
+  }
+
+  const sessionStatus = normalized(session.status);
+  const billStatus = normalized(session.billStatus || session.bill_status);
+  const paymentStatus = normalized(session.paymentStatus || session.payment_status);
+  const settlementType = normalized(session.settlementType || session.settlement_type);
+  return sessionStatus === SessionMilestones.PAYMENT_RECEIVED
+    || billStatus === 'PAID'
+    || paymentStatus === 'SETTLED'
+    || paymentStatus === 'SETTLED_WITH_WAIVER'
+    || settlementType === 'COMPLIMENTARY';
+}
+
 export class CashierWorkspaceView {
   constructor(deps = {}) {
     this.container = null;
@@ -291,7 +325,6 @@ export class CashierWorkspaceView {
       if (s.status === 'CLOSED') return false;
       const revisions = billRevisionModel.getRevisionsForSession(s.id, tenantId);
       const invoice = invoiceModel.getInvoiceForSession(s.id, tenantId);
-      const payment = paymentModel.getPaymentForSession(s.id, tenantId);
       return revisions.length > 0 || invoice !== null || payment !== null || s.status === SessionMilestones.BILL_GENERATED || s.status === SessionMilestones.WAITER_REVISION_REQUIRED;
     });
   }
@@ -307,7 +340,7 @@ export class CashierWorkspaceView {
       const invoice = invoiceModel.getInvoiceForSession(s.id, tenantId);
       const payment = paymentModel.getPaymentForSession(s.id, tenantId);
 
-      const isPaid = payment !== null || (latestRev && latestRev.paymentStatus === 'PAID') || s.status === SessionMilestones.PAYMENT_RECEIVED || s.billStatus === 'PAID';
+      const isPaid = isBillFinanciallySettled(s, latestRev);
       const isRecalled = s.status === SessionMilestones.WAITER_REVISION_REQUIRED || (latestRev && latestRev.revisionStatus === 'RECALLED');
       const isIssued = (invoice !== null || (latestRev && latestRev.invoiceStatus === 'ISSUED')) && !isPaid;
 
