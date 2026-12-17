@@ -70,12 +70,13 @@ class CommercialWaiverModel {
       (row.sessionId === sessionId || row.session_id === sessionId)
       && (row.tenantId || row.tenant_id) === tenant
     ).sort((a, b) => Number(a.revisionNumber || a.revision_number || 0) - Number(b.revisionNumber || b.revision_number || 0));
-    const latest = revisions[revisions.length - 1];
-    if (!latest) throw new Error('WAIVER_BILL_REVISION_NOT_FOUND');
-    if (String(latest.invoiceStatus || latest.invoice_status || '').toUpperCase() !== 'ISSUED'
-      && !(latest.invoiceNumber || latest.invoice_number)) {
-      throw new Error('WAIVER_REQUIRES_ISSUED_INVOICE');
-    }
+    // Use the most recent issued invoice snapshot, not a later unissued draft.
+    // This matters when a bill has been recalled/revised after invoice issuance.
+    const latest = [...revisions].reverse().find(revision =>
+      String(revision.invoiceStatus || revision.invoice_status || '').toUpperCase() === 'ISSUED'
+      || Boolean(revision.invoiceNumber || revision.invoice_number)
+    );
+    if (!latest) throw new Error('WAIVER_REQUIRES_ISSUED_INVOICE');
     const billTotal = money(latest.grandTotal || latest.grand_total);
     const collected = money(payments.reduce((sum, row) => sum + Number(row.amount || 0), 0) + money(additionalCollection));
     const waived = this.getTotalForSession(sessionId, tenant);
