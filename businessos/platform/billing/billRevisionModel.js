@@ -518,7 +518,11 @@ class BillRevisionModel {
         if (sIdx >= 0) {
           sessions[sIdx].billStatus = 'PAID';
           sessions[sIdx].bill_status = 'PAID';
-          sessions[sIdx].status = 'PAYMENT_RECEIVED';
+          // Reconciliation may be retried after the session was already closed.
+          // Never reopen a CLOSED session just to refresh financial projections.
+          if (String(sessions[sIdx].status || '').toUpperCase() !== 'CLOSED') {
+            sessions[sIdx].status = 'PAYMENT_RECEIVED';
+          }
           sessions[sIdx].paymentStatus = isSettledWithWaiver ? 'SETTLED_WITH_WAIVER' : 'SETTLED';
           sessions[sIdx].settlementType = all[idx].settlementType;
           sessions[sIdx].amountCollected = totalSettled;
