@@ -2229,14 +2229,19 @@ export class CashierWorkspaceView {
                 .join('|').replace(/[^a-zA-Z0-9_-]/g, '_'))
             : null;
           if (waiveRemaining) {
-            const alreadyCollectedForAttempt = paymentModel.getPaymentsForSession(sessionId)
-              .filter(row => row.settlementId === settlementId)
-              .reduce((sum, row) => sum + Number(row.amount || 0), 0);
-            commercialWaiverModel.validateWaiver({
-              sessionId, amount: waiverAmount, reason: waiverReason,
-              cashierId, cashierName, tenantId: tenant.tenantId,
-              additionalCollection: Math.max(0, Math.round((collectedNow - alreadyCollectedForAttempt) * 100) / 100)
-            });
+            const waiverOperationId = settlementId + '-WAIVER';
+            const existingWaiver = commercialWaiverModel.getForSession(sessionId, tenant.tenantId)
+              .find(row => row.operationId === waiverOperationId);
+            if (!existingWaiver) {
+              const alreadyCollectedForAttempt = paymentModel.getPaymentsForSession(sessionId)
+                .filter(row => row.settlementId === settlementId)
+                .reduce((sum, row) => sum + Number(row.amount || 0), 0);
+              commercialWaiverModel.validateWaiver({
+                sessionId, amount: waiverAmount, reason: waiverReason,
+                cashierId, cashierName, tenantId: tenant.tenantId,
+                additionalCollection: Math.max(0, Math.round((collectedNow - alreadyCollectedForAttempt) * 100) / 100)
+              });
+            }
           }
           paymentRecords = splitMode
             ? paymentModel.recordPaymentBatch({
