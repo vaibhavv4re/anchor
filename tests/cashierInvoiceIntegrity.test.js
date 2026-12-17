@@ -100,6 +100,14 @@ test('latest partial revision overrides stale paid session flags', () => {
   assert.equal(isBillFinanciallySettled(staleSession, partialRevision), false);
 });
 
+test('explicit partial payment status wins over a stale PAID revision status', () => {
+  assert.equal(isBillFinanciallySettled({}, {
+    status: 'PAID',
+    paymentStatus: 'PARTIALLY_PAID',
+    outstandingAmount: 39
+  }), false);
+});
+
 test('cashier recognises fully paid, waiver-settled and complimentary revisions', () => {
   const session = { status: 'BILL_GENERATED', billStatus: 'PARTIALLY_PAID' };
   assert.equal(isBillFinanciallySettled(session, { paymentStatus: 'PAID' }), true);
