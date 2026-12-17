@@ -459,7 +459,13 @@ class BillRevisionModel {
 
   markRevisionPaid(sessionId, tenantId = null) {
     const targetTenantId = this._getTenantId(tenantId);
-    const latest = this.getLatestRevisionForSession(sessionId, targetTenantId);
+    const revisions = this.getRevisionsForSession(sessionId, targetTenantId);
+    // Settlement must reconcile against the issued fiscal snapshot. A later
+    // unissued draft/revision must never hide or replace the invoice being paid.
+    const latest = [...revisions].reverse().find(revision =>
+      String(revision.invoiceStatus || revision.invoice_status || '').toUpperCase() === 'ISSUED'
+      || Boolean(revision.invoiceNumber || revision.invoice_number)
+    ) || null;
     if (!latest) return null;
 
     // Verify settled amount against payable amount
