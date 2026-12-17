@@ -325,6 +325,7 @@ export class CashierWorkspaceView {
       if (s.status === 'CLOSED') return false;
       const revisions = billRevisionModel.getRevisionsForSession(s.id, tenantId);
       const invoice = invoiceModel.getInvoiceForSession(s.id, tenantId);
+      const payment = paymentModel.getPaymentForSession(s.id, tenantId);
       return revisions.length > 0 || invoice !== null || payment !== null || s.status === SessionMilestones.BILL_GENERATED || s.status === SessionMilestones.WAITER_REVISION_REQUIRED;
     });
   }
