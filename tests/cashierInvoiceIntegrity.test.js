@@ -69,3 +69,49 @@ test('duplicate fiscal documents are reported as a mismatch', () => {
   assert.equal(result.complete, false);
   assert.match(result.label, /Mismatch/);
 });
+
+
+import { isBillFinanciallySettled } from '../restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js';
+
+test('cashier does not classify a partial payment as a settled bill', () => {
+  const session = {
+    status: 'BILL_GENERATED',
+    billStatus: 'PARTIALLY_PAID',
+    paymentStatus: 'PARTIALLY_PAID'
+  };
+  const revision = {
+    status: 'PARTIALLY_PAID',
+    paymentStatus: 'PARTIALLY_PAID',
+    grandTotal: 1539,
+    settledAmount: 1500,
+    outstandingAmount: 39
+  };
+  assert.equal(isBillFinanciallySettled(session, revision), false);
+});
+
+test('latest partial revision overrides stale paid session flags', () => {
+  const staleSession = {
+    status: 'PAYMENT_RECEIVED',
+    billStatus: 'PAID',
+    paymentStatus: 'SETTLED'
+  };
+  const partialRevision = {
+    status: 'PARTIALLY_PAID',
+    paymentStatus: 'PARTIALLY_PAID',
+    outstandingAmount: 39
+  };
+  assert.equal(isBillFinanciallySettled(staleSession, partialRevision), false);
+});
+
+test('cashier recognises fully paid, waiver-settled and complimentary revisions', () => {
+  const session = { status: 'BILL_GENERATED', billStatus: 'PARTIALLY_PAID' };
+  assert.equal(isBillFinanciallySettled(session, { paymentStatus: 'PAID' }), true);
+  assert.equal(isBillFinanciallySettled(session, { payment_status: 'SETTLED_WITH_WAIVER' }), true);
+  assert.equal(isBillFinanciallySettled(session, { settlementType: 'COMPLIMENTARY' }), true);
+});
+
+test('legacy sessions without a bill revision retain settled-state compatibility', () => {
+  assert.equal(isBillFinanciallySettled({ status: 'PAYMENT_RECEIVED' }), true);
+  assert.equal(isBillFinanciallySettled({ bill_status: 'PAID' }), true);
+  assert.equal(isBillFinanciallySettled({ status: 'BILL_GENERATED', billStatus: 'PARTIALLY_PAID' }), false);
+});
