@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CashierWorkspaceView } from '../restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js';
+import { CashierWorkspaceView, isBillFinanciallySettled } from '../restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js';
 
 const classify = (revision, invoices) =>
   CashierWorkspaceView.prototype.getBillFiscalInvoiceStatus.call({}, revision, invoices);
@@ -69,9 +69,6 @@ test('duplicate fiscal documents are reported as a mismatch', () => {
   assert.equal(result.complete, false);
   assert.match(result.label, /Mismatch/);
 });
-
-
-import { isBillFinanciallySettled } from '../restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js';
 
 test('cashier does not classify a partial payment as a settled bill', () => {
   const session = {
