@@ -248,6 +248,7 @@ class RecipeModel {
     const rawMasterInv = offlineStore.getCollection('inventory', tenantId) || [];
     const allMasterInv = [...masterItems, ...rawMasterInv];
     const supplierCatalog = offlineStore.getCollection('supplier_catalog', tenantId) || offlineStore.getCollection('supplier_catalogue', tenantId) || [];
+    const stockBalances = offlineStore.getCollection('stock_balances', tenantId) || [];
     const ingredients = recipe.ingredients || [];
     let totalCost = 0;
 
@@ -273,6 +274,18 @@ class RecipeModel {
         );
         if (catEntry) {
           unitCost = parseFloat(catEntry.current_price || catEntry.last_purchase_price || catEntry.cataloguePrice || catEntry.unit_price || catEntry.unitPrice || 0);
+        }
+      }
+
+      // Fallback 1b: Lookup live stock_balances unit_cost (from opening stock / GRN / transfer)
+      if (unitCost <= 0 && line.inventoryItemCode && stockBalances.length > 0) {
+        const codeUpper = String(line.inventoryItemCode).toUpperCase();
+        const balMatch = stockBalances.find(b =>
+          String(b.itemCode || b.item_code || '').toUpperCase() === codeUpper &&
+          (parseFloat(b.unitCost ?? b.unit_cost ?? 0) || 0) > 0
+        );
+        if (balMatch) {
+          unitCost = parseFloat(balMatch.unitCost ?? balMatch.unit_cost ?? 0) || 0;
         }
       }
 

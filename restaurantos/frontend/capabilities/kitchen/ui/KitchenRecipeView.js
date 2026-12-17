@@ -69,10 +69,30 @@ export class KitchenRecipeView {
 
     this.activeFilter = 'ALL'; // ALL | LINKED | MISSING
     this.searchQuery = '';
+    this.invSearchQuery = '';
+    this.showAllInventory = false;
+    this.selectedInvCode = '';
     this.currentView = 'LIST'; // 'LIST' | 'BUILDER'
     this.selectedMenuItem = null;
     this.selectedVariantId = null;
     this.activeRecipe = null;
+  }
+
+  _isBarMenuItem(item) {
+    const routing = String(item?.routing || '').toUpperCase();
+    return routing === 'BAR' || routing === 'BAR_LINE' || routing.includes('BAR');
+  }
+
+  _isActiveInventoryItem(inv) {
+    const st = String(inv?.status || 'ACTIVE').toUpperCase();
+    return st !== 'ARCHIVED' && st !== 'INACTIVE';
+  }
+
+  _isBarInventoryItem(inv) {
+    const code = String(inv?.itemCode || inv?.item_code || '').toUpperCase();
+    const cat = String(inv?.categoryCode || inv?.category_code || inv?.itemType || inv?.item_type || '').toUpperCase();
+    const loc = String(inv?.defaultLocationCode || inv?.default_location_code || '').toUpperCase();
+    return code.startsWith('BAR') || loc === 'LOC-BAR' || /(LIQUOR|SPIRIT|BEER|WINE|WHISKY|VODKA|GIN|RUM|BAR_)/i.test(cat);
   }
 
   _getCollection(name, tenantId) {
@@ -99,11 +119,13 @@ export class KitchenRecipeView {
   }
 
   renderListView(mount, session, tenantId) {
-    const menuItems = kitchenMenuModel.getAll(tenantId, { showArchived: false });
+    const allMenuItems = kitchenMenuModel.getAll(tenantId, { showArchived: false });
+    const menuItems = allMenuItems.filter(item => !this._isBarMenuItem(item));
     const masterInv = this._getCollection('inventory', tenantId);
 
     const filteredMenuItems = menuItems.filter(item => {
-      const hasRecipe = Boolean(item.recipeId || item.recipe_id);
+      const mId = item.id || item._id || item.itemCode || item.item_code;
+      const hasRecipe = Boolean(item.recipeId || item.recipe_id || recipeModel.getActiveRecipeForMenuItem(mId));
       if (this.activeFilter === 'LINKED' && !hasRecipe) return false;
       if (this.activeFilter === 'MISSING' && hasRecipe) return false;
       if (this.searchQuery.trim() !== '') {
@@ -115,7 +137,15 @@ export class KitchenRecipeView {
       return true;
     });
 
-    const linkageStats = kitchenMenuModel.getRecipeLinkageStats(tenantId);
+    const linkedCount = menuItems.filter(item => {
+      const mId = item.id || item._id || item.itemCode || item.item_code;
+      return Boolean(item.recipeId || item.recipe_id || recipeModel.getActiveRecipeForMenuItem(mId));
+    }).length;
+    const linkageStats = {
+      total: menuItems.length,
+      linkedCount,
+      missingCount: Math.max(0, menuItems.length - linkedCount)
+    };
 
     mount.innerHTML = `
       <div class="animate-fade-in" style="display:flex; flex-direction:column; gap:20px;">
@@ -269,6 +299,15 @@ export class KitchenRecipeView {
   renderBuilderView(mount, session, tenantId) {
     const menuItem = this.selectedMenuItem;
     const masterInv = this._getCollection('inventory', tenantId);
+    const stockBalances = this._getCollection('stock_balances', tenantId);
+    const resolveInvUnitCost = (invItem) => {
+      if (!invItem) return 0;
+      const direct = parseFloat(invItem.lastPurchasePrice || invItem.unitValuation || invItem.unit_valuation || 0) || 0;
+      if (direct > 0) return direct;
+      const code = String(invItem.itemCode || invItem.item_code || '').toUpperCase();
+      const bal = stockBalances.find(b => String(b.itemCode || b.item_code || '').toUpperCase() === code && (parseFloat(b.unitCost ?? b.unit_cost ?? 0) || 0) > 0);
+      return bal ? (parseFloat(bal.unitCost ?? bal.unit_cost ?? 0) || 0) : 0;
+    };
 
     const mId = menuItem.id || menuItem._id || menuItem.itemCode || menuItem.item_code;
     const mCode = menuItem.itemCode || menuItem.item_code || 'CODE';
@@ -286,7 +325,10 @@ export class KitchenRecipeView {
       if (revisions.length > 0) {
         activeRecipe = revisions[0];
       } else {
-        activeRecipe = recipeModel.createRecipe({
+        // Keep unsaved in memory until Chef adds an ingredient or clicks Save/Approve.
+        activeRecipe = {
+          id: null,
+          _isUnsavedNew: true,
           recipeCode: `RCP-${mCode}-${currentVariantId ? currentVariantId.replace(/[^a-zA-Z0-9]/g, '').toUpperCase() : 'BASE'}`,
           recipeName: activeVariant ? `${mName} (${activeVariant.variantName}) BOM Recipe` : `${mName} Base Recipe`,
           menuItemId: mId,
@@ -296,11 +338,36 @@ export class KitchenRecipeView {
           bomMode: activeVariant ? (activeVariant.bomMode || 'INDEPENDENT') : 'INDEPENDENT',
           scalingFactor: activeVariant ? (activeVariant.scalingFactor || 1.0) : 1.0,
           version: 'v1.0',
+          status: 'DRAFT',
           yieldQuantity: 1,
           yieldUom: 'PORTION',
           portionCount: 1,
+          prepTimeMinutes: 15,
+          cookTimeMinutes: 10,
+          ingredients: [],
           tenantId
-        });
+        };
+      }
+    }
+
+    // Hydrate ingredients from recipe_ingredients collection if recipe record doesn't embed them.
+    if (activeRecipe && activeRecipe.id && (!Array.isArray(activeRecipe.ingredients) || activeRecipe.ingredients.length === 0)) {
+      const allRi = this._getCollection('recipe_ingredients', tenantId);
+      const matchedRi = allRi.filter(ri => String(ri.recipeId || ri.recipe_id || '') === String(activeRecipe.id));
+      if (matchedRi.length > 0) {
+        activeRecipe.ingredients = matchedRi.map(ri => ({
+          id: ri.id,
+          inventoryItemCode: ri.inventoryItemCode || ri.inventory_item_code,
+          inventoryItemName: ri.inventoryItemName || ri.inventory_item_name || ri.inventoryItemCode || ri.inventory_item_code,
+          itemType: ri.itemType || ri.item_type || 'Raw Material',
+          recipeQty: Number(ri.recipeQty ?? ri.quantity ?? 0),
+          recipeUom: ri.recipeUom || ri.uom || 'KG',
+          quantity: Number(ri.quantity ?? 0),
+          baseUom: ri.baseUom || ri.uom || 'KG',
+          uom: ri.uom || 'KG',
+          unitCost: Number(ri.unitCost ?? ri.unit_cost_snapshot ?? 0),
+          recipeWastagePercent: Number(ri.recipeWastagePercent ?? ri.recipe_wastage_percent ?? 0)
+        }));
       }
     }
 
@@ -520,44 +587,67 @@ export class KitchenRecipeView {
             </div>
 
             ${!isApproved ? `
-              <div style="display:flex; gap:12px; margin-top:20px; padding:16px; background:var(--bg-surface-2); border-radius:8px; align-items:flex-end; flex-wrap:wrap;">
-                <div style="flex:2; min-width:240px;">
-                  <label style="display:block; font-size:0.75rem; color:var(--text-muted); font-weight:700; margin-bottom:4px;">SELECT INGREDIENT FROM MASTER INVENTORY</label>
-                  <select id="sel-master-inv-item" style="width:100%; padding:8px 12px;">
-                    <option value="">-- Choose Raw Material or Semi-Finished Prep --</option>
-                    ${masterInv.map(inv => {
+              <div style="display:flex; flex-direction:column; gap:12px; margin-top:20px; padding:16px; background:var(--bg-surface-2); border-radius:8px; border:1px solid var(--border-subtle);">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                  <label for="inp-inv-search" style="font-size:0.75rem; color:var(--text-muted); font-weight:700;">SEARCH &amp; SELECT KITCHEN INGREDIENT</label>
+                  <label style="display:flex; align-items:center; gap:6px; font-size:0.75rem; color:var(--text-secondary); cursor:pointer;">
+                    <input type="checkbox" id="chk-show-all-inv" ${this.showAllInventory ? 'checked' : ''} />
+                    Show Bar / All Inventory Items
+                  </label>
+                </div>
+                <input type="hidden" id="sel-master-inv-item" value="${this.selectedInvCode || ''}" />
+                <input type="text" id="inp-inv-search" value="${(this.invSearchQuery || '').replace(/"/g, '&quot;')}" placeholder="🔍 Type ingredient name or SKU (e.g. Chicken, Paneer, Oil, Ghee)..." style="width:100%; padding:9px 12px; box-sizing:border-box;" />
+                <div id="inv-search-results" style="max-height:190px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; background:var(--bg-surface-1); border:1px solid var(--border-subtle); border-radius:6px; padding:6px;">
+                  ${(() => {
+                    const q = String(this.invSearchQuery || '').toLowerCase().trim();
+                    const basePool = (this.showAllInventory ? masterInv : masterInv.filter(inv => !this._isBarInventoryItem(inv)))
+                      .filter(inv => this._isActiveInventoryItem(inv));
+                    const matches = basePool.filter(inv => {
+                      if (!q) return true;
+                      const c = String(inv.itemCode || inv.item_code || '').toLowerCase();
+                      const n = String(inv.itemName || inv.item_name || '').toLowerCase();
+                      const cat = String(inv.categoryCode || inv.category_code || inv.itemType || inv.item_type || '').toLowerCase();
+                      return c.includes(q) || n.includes(q) || cat.includes(q);
+                    }).slice(0, 40);
+                    if (!matches.length) {
+                      return `<div style="padding:10px; font-size:0.8rem; color:var(--text-muted); text-align:center;">No matching kitchen ingredients found.</div>`;
+                    }
+                    return matches.map(inv => {
                       const c = inv.itemCode || inv.item_code || inv.id || inv._id || inv.uuid || '';
                       const n = inv.itemName || inv.item_name || 'Item';
                       const t = inv.itemType || inv.item_type || 'Raw Material';
-                      const p = inv.lastPurchasePrice || inv.unitValuation || inv.unit_valuation || 0;
+                      const p = resolveInvUnitCost(inv);
                       const u = inv.baseUom || inv.base_uom || 'KG';
+                      const isSel = String(this.selectedInvCode) === String(c);
                       return `
-                        <option value="${c}">
-                          ${c} — ${n} (${t}) — Base UOM: ${u} (₹${p}/${u})
-                        </option>
-                      `;
-                    }).join('')}
-                  </select>
+                        <button type="button" class="btn-pick-inv" data-code="${c}" style="display:flex; justify-content:space-between; align-items:center; text-align:left; padding:7px 10px; border-radius:5px; border:1px solid ${isSel ? 'var(--accent-primary)' : 'transparent'}; background:${isSel ? 'rgba(16,185,129,0.14)' : 'transparent'}; color:var(--text-main); cursor:pointer; font-size:0.82rem;">
+                          <span><strong>${n}</strong> <span style="color:var(--text-muted); font-size:0.75rem;">(${c} · ${t})</span></span>
+                          <span style="color:var(--accent-primary); font-weight:700; white-space:nowrap;">₹${p}/${u}</span>
+                        </button>`;
+                    }).join('');
+                  })()}
                 </div>
-                <div style="width:110px;">
-                  <label style="display:block; font-size:0.75rem; color:var(--text-muted); font-weight:700; margin-bottom:4px;">RECIPE QTY</label>
-                  <input type="number" id="inp-add-qty" value="100" step="0.1" style="width:100%; padding:8px 12px;">
+                <div style="display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap;">
+                  <div style="width:110px;">
+                    <label style="display:block; font-size:0.75rem; color:var(--text-muted); font-weight:700; margin-bottom:4px;">RECIPE QTY</label>
+                    <input type="number" id="inp-add-qty" value="100" step="0.1" style="width:100%; padding:8px 12px;">
+                  </div>
+                  <div style="width:140px;">
+                    <label style="display:block; font-size:0.75rem; color:var(--text-muted); font-weight:700; margin-bottom:4px;">RECIPE UOM</label>
+                    <select id="sel-add-recipe-uom" style="width:100%; padding:8px 12px;">
+                      <option value="G" selected>G (Grams)</option>
+                      <option value="KG">KG (Kilograms)</option>
+                      <option value="MG">MG (Milligrams)</option>
+                    </select>
+                  </div>
+                  <div style="width:100px;">
+                    <label style="display:block; font-size:0.75rem; color:var(--text-muted); font-weight:700; margin-bottom:4px;">WASTAGE %</label>
+                    <input type="number" id="inp-add-wastage" value="0" min="0" max="100" style="width:100%; padding:8px 12px;">
+                  </div>
+                  <button class="btn-primary" id="btn-add-ingredient-line" style="padding:8px 20px; font-weight:700;">
+                    ➕ Add to BOM
+                  </button>
                 </div>
-                <div style="width:120px;">
-                  <label style="display:block; font-size:0.75rem; color:var(--text-muted); font-weight:700; margin-bottom:4px;">RECIPE UOM</label>
-                  <select id="sel-add-recipe-uom" style="width:100%; padding:8px 12px;">
-                    <option value="G" selected>G (Grams)</option>
-                    <option value="KG">KG (Kilograms)</option>
-                    <option value="MG">MG (Milligrams)</option>
-                  </select>
-                </div>
-                <div style="width:100px;">
-                  <label style="display:block; font-size:0.75rem; color:var(--text-muted); font-weight:700; margin-bottom:4px;">WASTAGE %</label>
-                  <input type="number" id="inp-add-wastage" value="0" min="0" max="100" style="width:100%; padding:8px 12px;">
-                </div>
-                <button class="btn-primary" id="btn-add-ingredient-line" style="padding:8px 20px; font-weight:700;">
-                  ➕ Add to BOM
-                </button>
               </div>
             ` : ''}
           </div>
@@ -621,28 +711,83 @@ export class KitchenRecipeView {
         if (prepTimeInp) prepTimeInp.addEventListener('change', (e) => { activeRecipe.prepTimeMinutes = parseInt(e.target.value) || 15; });
         if (cookTimeInp) cookTimeInp.addEventListener('change', (e) => { activeRecipe.cookTimeMinutes = parseInt(e.target.value) || 10; });
 
-        const masterSel = mount.querySelector('#sel-master-inv-item');
-        if (masterSel) {
-          masterSel.addEventListener('change', () => {
-            const selectedCode = masterSel.value;
-            const invItem = masterInv.find(i => String(i.itemCode || i.item_code || i.id || i._id || i.uuid || '') === String(selectedCode));
-            if (invItem) {
-              const baseUom = invItem.baseUom || invItem.base_uom || 'KG';
-              const uomOpts = getRecipeUomFamilyOptions(baseUom);
-              const recipeUomSel = mount.querySelector('#sel-add-recipe-uom');
-              if (recipeUomSel) {
-                recipeUomSel.innerHTML = uomOpts.map(o => `
-                  <option value="${o.code}" ${o.isDefault ? 'selected' : ''}>${o.label}</option>
-                `).join('');
-              }
-              const qtyInp = mount.querySelector('#inp-add-qty');
-              if (qtyInp) {
-                const defaultUom = (uomOpts.find(o => o.isDefault) || uomOpts[0]).code;
-                if (defaultUom === 'G') qtyInp.value = 100;
-                else if (defaultUom === 'ML') qtyInp.value = 15;
-                else qtyInp.value = 1;
-              }
+        const selectInventoryCode = (selectedCode) => {
+          this.selectedInvCode = selectedCode;
+          const hiddenSel = mount.querySelector('#sel-master-inv-item');
+          if (hiddenSel) hiddenSel.value = selectedCode;
+          const invItem = masterInv.find(i => String(i.itemCode || i.item_code || i.id || i._id || i.uuid || '') === String(selectedCode));
+          if (invItem) {
+            const baseUom = invItem.baseUom || invItem.base_uom || 'KG';
+            const uomOpts = getRecipeUomFamilyOptions(baseUom);
+            const recipeUomSel = mount.querySelector('#sel-add-recipe-uom');
+            if (recipeUomSel) {
+              recipeUomSel.innerHTML = uomOpts.map(o => `
+                <option value="${o.code}" ${o.isDefault ? 'selected' : ''}>${o.label}</option>
+              `).join('');
             }
+            const qtyInp = mount.querySelector('#inp-add-qty');
+            if (qtyInp) {
+              const defaultUom = (uomOpts.find(o => o.isDefault) || uomOpts[0]).code;
+              if (defaultUom === 'G') qtyInp.value = 100;
+              else if (defaultUom === 'ML') qtyInp.value = 15;
+              else qtyInp.value = 1;
+            }
+          }
+        };
+
+        const bindPickerClicks = () => {
+          mount.querySelectorAll('.btn-pick-inv').forEach(btn => {
+            btn.addEventListener('click', () => {
+              selectInventoryCode(btn.dataset.code);
+              mount.querySelectorAll('.btn-pick-inv').forEach(b => {
+                const active = b.dataset.code === btn.dataset.code;
+                b.style.borderColor = active ? 'var(--accent-primary)' : 'transparent';
+                b.style.background = active ? 'rgba(16,185,129,0.14)' : 'transparent';
+              });
+            });
+          });
+        };
+        bindPickerClicks();
+        if (this.selectedInvCode) selectInventoryCode(this.selectedInvCode);
+
+        const invSearchInp = mount.querySelector('#inp-inv-search');
+        if (invSearchInp) {
+          invSearchInp.addEventListener('input', (e) => {
+            this.invSearchQuery = e.target.value;
+            const resultsEl = mount.querySelector('#inv-search-results');
+            if (!resultsEl) return;
+            const q = String(this.invSearchQuery || '').toLowerCase().trim();
+            const basePool = (this.showAllInventory ? masterInv : masterInv.filter(inv => !this._isBarInventoryItem(inv)))
+              .filter(inv => this._isActiveInventoryItem(inv));
+            const matches = basePool.filter(inv => {
+              if (!q) return true;
+              const c = String(inv.itemCode || inv.item_code || '').toLowerCase();
+              const n = String(inv.itemName || inv.item_name || '').toLowerCase();
+              const cat = String(inv.categoryCode || inv.category_code || inv.itemType || inv.item_type || '').toLowerCase();
+              return c.includes(q) || n.includes(q) || cat.includes(q);
+            }).slice(0, 40);
+            resultsEl.innerHTML = matches.length ? matches.map(inv => {
+              const c = inv.itemCode || inv.item_code || inv.id || inv._id || inv.uuid || '';
+              const n = inv.itemName || inv.item_name || 'Item';
+              const t = inv.itemType || inv.item_type || 'Raw Material';
+              const p = resolveInvUnitCost(inv);
+              const u = inv.baseUom || inv.base_uom || 'KG';
+              const isSel = String(this.selectedInvCode) === String(c);
+              return `
+                <button type="button" class="btn-pick-inv" data-code="${c}" style="display:flex; justify-content:space-between; align-items:center; text-align:left; padding:7px 10px; border-radius:5px; border:1px solid ${isSel ? 'var(--accent-primary)' : 'transparent'}; background:${isSel ? 'rgba(16,185,129,0.14)' : 'transparent'}; color:var(--text-main); cursor:pointer; font-size:0.82rem;">
+                  <span><strong>${n}</strong> <span style="color:var(--text-muted); font-size:0.75rem;">(${c} · ${t})</span></span>
+                  <span style="color:var(--accent-primary); font-weight:700; white-space:nowrap;">₹${p}/${u}</span>
+                </button>`;
+            }).join('') : `<div style="padding:10px; font-size:0.8rem; color:var(--text-muted); text-align:center;">No matching kitchen ingredients found.</div>`;
+            bindPickerClicks();
+          });
+        }
+
+        const showAllChk = mount.querySelector('#chk-show-all-inv');
+        if (showAllChk) {
+          showAllChk.addEventListener('change', (e) => {
+            this.showAllInventory = Boolean(e.target.checked);
+            renderBuilderPage();
           });
         }
 
@@ -723,7 +868,7 @@ export class KitchenRecipeView {
                 quantity: normalizedQty,
                 baseUom: baseUom,
                 uom: baseUom,
-                unitCost: invItem ? (parseFloat(invItem.lastPurchasePrice) || parseFloat(invItem.unitValuation) || parseFloat(invItem.unit_valuation) || 0) : 0,
+                unitCost: resolveInvUnitCost(invItem),
                 recipeWastagePercent: wastage
               });
             }
@@ -732,15 +877,42 @@ export class KitchenRecipeView {
           });
         }
 
-        const saveDraftBtn = mount.querySelector('#btn-save-draft');
-        if (saveDraftBtn) {
-          saveDraftBtn.addEventListener('click', () => {
+        const ensurePersistedRecipe = () => {
+          if (activeRecipe._isUnsavedNew) {
+            const created = recipeModel.createRecipe({
+              recipeCode: activeRecipe.recipeCode,
+              recipeName: activeRecipe.recipeName,
+              menuItemId: activeRecipe.menuItemId,
+              menuItemCode: activeRecipe.menuItemCode,
+              variantId: activeRecipe.variantId,
+              variantName: activeRecipe.variantName,
+              bomMode: activeRecipe.bomMode,
+              scalingFactor: activeRecipe.scalingFactor,
+              version: activeRecipe.version,
+              yieldQuantity: activeRecipe.yieldQuantity,
+              yieldUom: activeRecipe.yieldUom,
+              portionCount: activeRecipe.portionCount,
+              prepTimeMinutes: activeRecipe.prepTimeMinutes,
+              cookTimeMinutes: activeRecipe.cookTimeMinutes,
+              ingredients: activeRecipe.ingredients,
+              tenantId
+            });
+            activeRecipe = created;
+          } else {
             recipeModel.updateRecipe(activeRecipe.id, {
               yieldQuantity: activeRecipe.yieldQuantity,
               yieldUom: activeRecipe.yieldUom,
               portionCount: activeRecipe.portionCount,
               ingredients: activeRecipe.ingredients
             });
+          }
+          return activeRecipe;
+        };
+
+        const saveDraftBtn = mount.querySelector('#btn-save-draft');
+        if (saveDraftBtn) {
+          saveDraftBtn.addEventListener('click', () => {
+            ensurePersistedRecipe();
             alert('💾 Recipe Draft saved successfully!');
             renderBuilderPage();
           });
@@ -754,12 +926,7 @@ export class KitchenRecipeView {
               return;
             }
             if (confirm('🔒 Approve this recipe revision? It will be locked and linked to the menu item.')) {
-              recipeModel.updateRecipe(activeRecipe.id, {
-                yieldQuantity: activeRecipe.yieldQuantity,
-                yieldUom: activeRecipe.yieldUom,
-                portionCount: activeRecipe.portionCount,
-                ingredients: activeRecipe.ingredients
-              });
+              ensurePersistedRecipe();
               activeRecipe = recipeModel.approveRecipe(activeRecipe.id);
               alert(`🎉 Recipe "${activeRecipe.recipeName}" Approved & Locked! Menu item linked successfully.`);
               renderBuilderPage();

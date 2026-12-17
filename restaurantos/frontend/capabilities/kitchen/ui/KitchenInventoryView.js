@@ -104,7 +104,7 @@ export class KitchenInventoryView {
         ${this.locationModalItem ? this.renderLocationModalHTML(tenantId) : ''}
 
         <!-- Stock Request Modal -->
-        ${this.requestModalItem ? this.renderRequestModalHTML(tenantId) : ''}
+        ${(this.requestModalItem || this._openRequestModal) ? this.renderRequestModalHTML(tenantId) : ''}
 
         <!-- Request Details / Audit Modal -->
         ${this.requestDetailModalItem ? this.renderRequestAuditModalHTML(tenantId) : ''}
@@ -117,14 +117,41 @@ export class KitchenInventoryView {
   }
 
   // --- DATA COMPUTATION ---
+  _isActiveInventoryItem(item) {
+    const st = String(item?.status || 'ACTIVE').toUpperCase();
+    return st !== 'ARCHIVED' && st !== 'INACTIVE';
+  }
+
+  _isBarInventoryItem(item) {
+    const code = String(item?.itemCode || item?.item_code || '').toUpperCase();
+    const cat = String(item?.categoryCode || item?.category_code || item?.category || item?.itemType || item?.item_type || '').toUpperCase();
+    const loc = String(item?.defaultLocationCode || item?.default_location_code || '').toUpperCase();
+    return code.startsWith('BAR') || loc === 'LOC-BAR' || /(LIQUOR|SPIRIT|BEER|WINE|WHISKY|VODKA|GIN|RUM|BAR_)/i.test(cat);
+  }
+
+  _resolveKitchenLocationCodes(tenantId) {
+    const locs = this._getCollection('storage_locations', tenantId);
+    const matched = locs
+      .filter(l => {
+        const code = String(l.locationCode || l.location_code || '').toUpperCase();
+        const name = String(l.locationName || l.location_name || '').toLowerCase();
+        return code === 'LOC-KITCHEN' || name.includes('kitchen');
+      })
+      .map(l => String(l.locationCode || l.location_code || '').toUpperCase())
+      .filter(Boolean);
+    return new Set(matched.length ? matched : ['LOC-KITCHEN']);
+  }
+
   getEnrichedInventory(tenantId) {
-    const items = this._getCollection('inventory', tenantId);
+    const items = this._getCollection('inventory', tenantId)
+      .filter(item => this._isActiveInventoryItem(item) && !this._isBarInventoryItem(item));
     const balances = this._getCollection('stock_balances', tenantId);
+    const kitchenLocCodes = this._resolveKitchenLocationCodes(tenantId);
 
     return items.map(item => {
       const code = String(item.itemCode || item.item_code || item.id || '');
       const name = item.itemName || item.item_name || 'Ingredient';
-      const category = item.categoryCode || item.category || 'GENERAL';
+      const category = item.categoryCode || item.category_code || item.category || 'GENERAL';
       const baseUom = item.baseUom || item.base_uom || 'KG';
       const itemType = (item.itemType || item.item_type || '').toUpperCase();
 
@@ -133,11 +160,17 @@ export class KitchenInventoryView {
         const tMatch = !tenantId || b.tenantId === tenantId || b.tenant_id === tenantId;
         return iMatch && tMatch;
       });
-      const currentStock = itemBals.length
-        ? itemBals.reduce((sum, b) => sum + (parseFloat(b.quantity !== undefined ? b.quantity : (b.data?.quantity || 0)) || 0), 0)
-        : (item.currentStock !== undefined ? item.currentStock : (item.openingStock !== undefined ? item.openingStock : 0));
+      const kitchenBals = itemBals.filter(b => {
+        const loc = String(b.locationCode || b.location_code || b.data?.locationCode || '').toUpperCase();
+        return kitchenLocCodes.has(loc);
+      });
+      const currentStock = kitchenBals.reduce(
+        (sum, b) => sum + (parseFloat(b.quantity !== undefined ? b.quantity : (b.data?.quantity || 0)) || 0),
+        0
+      );
 
       const reorderLevel = parseFloat(item.reorderLevel || item.reorder_level) || 0;
+      const isOutOfStock = currentStock <= 0;
       const isLowStock = reorderLevel > 0 && currentStock <= reorderLevel;
 
       return {
@@ -150,8 +183,9 @@ export class KitchenInventoryView {
         isSemiFinished: itemType.includes('SEMI') || itemType.includes('PREP'),
         currentStock,
         reorderLevel,
+        isOutOfStock,
         isLowStock,
-        locationsCount: itemBals.length || 1,
+        locationsCount: kitchenBals.length,
         lastUpdated: item.updatedAt || item.createdAt || new Date().toISOString()
       };
     });
@@ -187,6 +221,10 @@ export class KitchenInventoryView {
     const lowStockCount = enriched.filter(i => i.isLowStock).length;
     const rawMaterialsCount = enriched.filter(i => !i.isSemiFinished).length;
     const semiFinishedCount = enriched.filter(i => i.isSemiFinished).length;
+    const q = String(this.searchQuery || '').toLowerCase().trim();
+    const visibleItems = q
+      ? enriched.filter(i => i.name.toLowerCase().includes(q) || i.code.toLowerCase().includes(q) || i.category.toLowerCase().includes(q))
+      : enriched;
 
     return `
       <div style="display:flex; flex-direction:column; gap:20px;">
@@ -220,6 +258,7 @@ export class KitchenInventoryView {
             <h3 style="font-size:1.1rem; margin:0;">📋 Kitchen Ingredients & Stock Status</h3>
             <div style="display:flex; gap:10px; align-items:center;">
               <input type="text" id="inp-search-inv" value="${this.searchQuery}" placeholder="🔍 Search ingredient or code..." style="padding:8px 12px; border-radius:6px; font-size:0.85rem; border:1px solid var(--border-subtle); width:220px;">
+              <button type="button" class="btn-primary btn-open-request-modal" data-code="" style="padding:8px 14px; font-size:0.82rem; font-weight:700;">📩 Request Stock</button>
             </div>
           </div>
 
@@ -237,7 +276,7 @@ export class KitchenInventoryView {
                 </tr>
               </thead>
               <tbody>
-                ${enriched.length > 0 ? enriched.map(i => `
+                ${visibleItems.length > 0 ? visibleItems.map(i => `
                   <tr>
                     <td><code style="font-size:0.75rem; color:var(--text-muted);">${i.code}</code></td>
                     <td><strong>${i.name}</strong></td>
@@ -245,14 +284,19 @@ export class KitchenInventoryView {
                     <td style="font-weight:700;">${i.currentStock} ${i.baseUom}</td>
                     <td style="color:var(--text-muted);">${i.reorderLevel > 0 ? `${i.reorderLevel} ${i.baseUom}` : 'N/A'}</td>
                     <td>
-                      <span class="badge ${i.isLowStock ? 'badge-danger' : 'badge-success'}" style="font-size:0.75rem;">
-                        ${i.isLowStock ? '⚠️ Low Stock' : '🟢 Available'}
+                      <span class="badge ${i.isOutOfStock ? 'badge-danger' : (i.isLowStock ? 'badge-warning' : 'badge-success')}" style="font-size:0.75rem;">
+                        ${i.isOutOfStock ? '🔴 Out of Stock' : (i.isLowStock ? '⚠️ Low Stock' : '🟢 Available')}
                       </span>
                     </td>
                     <td>
-                      <button class="btn-secondary btn-where-is-it" data-code="${i.code}" style="padding:4px 10px; font-size:0.75rem; font-weight:600;">
-                        📍 Where is it?
-                      </button>
+                      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button class="btn-secondary btn-where-is-it" data-code="${i.code}" style="padding:4px 10px; font-size:0.75rem; font-weight:600;">
+                          📍 Where is it?
+                        </button>
+                        <button class="btn-primary btn-open-request-modal" data-code="${i.code}" style="padding:4px 10px; font-size:0.75rem; font-weight:700;">
+                          📩 Request
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 `).join('') : `
@@ -271,7 +315,7 @@ export class KitchenInventoryView {
   }
 
   renderAvailableTab(enriched, tenantId) {
-    const available = enriched.filter(i => !i.isLowStock);
+    const available = enriched.filter(i => i.currentStock > 0);
     return `
       <div class="card" style="background:var(--bg-surface-1); padding:20px;">
         <h3 style="font-size:1.1rem; margin:0 0 16px;">🧾 Available Kitchen Stock (${available.length} items)</h3>
@@ -423,7 +467,62 @@ export class KitchenInventoryView {
   }
 
   renderRequestModalHTML(tenantId) {
-    return '';
+    const enriched = this.getEnrichedInventory(tenantId);
+    const item = this.requestModalItem;
+    const kitchenLoc = [...this._resolveKitchenLocationCodes(tenantId)][0] || 'LOC-KITCHEN';
+    const balances = this._getCollection('stock_balances', tenantId);
+    const getMwhStock = (code) => balances
+      .filter(b => String(b.itemCode || b.item_code) === String(code) && String(b.locationCode || b.location_code || '').toUpperCase() === 'LOC-MWH')
+      .reduce((s, b) => s + (parseFloat(b.quantity ?? b.data?.quantity ?? 0) || 0), 0);
+    const selectedCode = item ? item.code : (enriched[0]?.code || '');
+    const mwhAvail = selectedCode ? getMwhStock(selectedCode) : 0;
+
+    return `
+      <div class="lock-screen-overlay animate-fade-in" style="z-index:1100;">
+        <div class="card" style="max-width:500px; width:95%; padding:22px; background:var(--bg-surface-1); border:1px solid var(--border-subtle);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+            <h3 style="margin:0; font-size:1.15rem;">📩 Request Stock from Main Store</h3>
+            <button type="button" id="btn-close-request-modal" class="btn-secondary" style="padding:4px 10px;">✕</button>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <div>
+              <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-muted); margin-bottom:4px;">KITCHEN INGREDIENT</label>
+              ${item ? `
+                <div style="padding:10px 12px; background:var(--bg-surface-2); border-radius:6px; border:1px solid var(--border-subtle);">
+                  <strong>${item.name}</strong> <code style="color:var(--text-muted);">(${item.code})</code>
+                  <div style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">
+                    Kitchen On-Hand: <strong>${item.currentStock} ${item.baseUom}</strong> · Main Warehouse: <strong>${mwhAvail} ${item.baseUom}</strong>
+                  </div>
+                </div>
+                <input type="hidden" id="inp-kit-req-code" value="${item.code}" />
+              ` : `
+                <select id="inp-kit-req-code" style="width:100%; padding:9px 10px; border-radius:6px;">
+                  ${enriched.map(i => `<option value="${i.code}">${i.name} (${i.code}) — Kitchen: ${i.currentStock} ${i.baseUom}</option>`).join('')}
+                </select>
+              `}
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 120px; gap:10px;">
+              <div>
+                <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-muted); margin-bottom:4px;">REQUESTED QUANTITY *</label>
+                <input type="number" id="inp-kit-req-qty" min="0.01" step="0.01" value="${item && item.reorderLevel > item.currentStock ? Number((item.reorderLevel - item.currentStock).toFixed(2)) : 5}" style="width:100%; padding:9px 10px;" />
+              </div>
+              <div>
+                <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-muted); margin-bottom:4px;">UOM</label>
+                <input type="text" id="inp-kit-req-uom" value="${item ? item.baseUom : (enriched[0]?.baseUom || 'KG')}" readonly style="width:100%; padding:9px 10px; opacity:0.8;" />
+              </div>
+            </div>
+            <div>
+              <label style="display:block; font-size:0.75rem; font-weight:700; color:var(--text-muted); margin-bottom:4px;">NOTES (OPTIONAL)</label>
+              <input type="text" id="inp-kit-req-notes" placeholder="e.g. Urgent for dinner prep (${kitchenLoc})" style="width:100%; padding:9px 10px;" />
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:6px;">
+              <button type="button" id="btn-cancel-kit-req" class="btn-secondary" style="padding:8px 16px;">Cancel</button>
+              <button type="button" id="btn-submit-kit-req" class="btn-primary" style="padding:8px 18px; font-weight:700;">📩 Send to Inventory Manager</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   renderRequestAuditModalHTML(tenantId) {
@@ -439,6 +538,19 @@ export class KitchenInventoryView {
       });
     });
 
+    const searchInp = container.querySelector('#inp-search-inv');
+    if (searchInp) {
+      searchInp.addEventListener('input', (e) => {
+        this.searchQuery = e.target.value;
+        this.render(container, session);
+        const restored = container.querySelector('#inp-search-inv');
+        if (restored) {
+          restored.focus();
+          restored.setSelectionRange(restored.value.length, restored.value.length);
+        }
+      });
+    }
+
     const whereBtns = container.querySelectorAll('.btn-where-is-it');
     whereBtns.forEach(btn => {
       btn.addEventListener('click', () => {
@@ -453,6 +565,90 @@ export class KitchenInventoryView {
       closeLocBtn.addEventListener('click', () => {
         this.locationModalItem = null;
         this.render(container, session);
+      });
+    }
+
+    container.querySelectorAll('.btn-open-request-modal').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const code = btn.dataset.code;
+        const enriched = this.getEnrichedInventory(tenantId);
+        this.requestModalItem = code ? (enriched.find(i => i.code === code) || null) : null;
+        if (!code && enriched.length === 0) {
+          alert('No active kitchen inventory items available to request.');
+          return;
+        }
+        this._openRequestModal = true;
+        this.render(container, session);
+      });
+    });
+
+    const closeReqModal = () => {
+      this._openRequestModal = false;
+      this.requestModalItem = null;
+      this.render(container, session);
+    };
+    container.querySelector('#btn-close-request-modal')?.addEventListener('click', closeReqModal);
+    container.querySelector('#btn-cancel-kit-req')?.addEventListener('click', closeReqModal);
+
+    const reqSelect = container.querySelector('select#inp-kit-req-code');
+    if (reqSelect) {
+      reqSelect.addEventListener('change', () => {
+        const enriched = this.getEnrichedInventory(tenantId);
+        const picked = enriched.find(i => i.code === reqSelect.value);
+        const uomInp = container.querySelector('#inp-kit-req-uom');
+        if (picked && uomInp) uomInp.value = picked.baseUom;
+      });
+    }
+
+    const submitReqBtn = container.querySelector('#btn-submit-kit-req');
+    if (submitReqBtn) {
+      submitReqBtn.addEventListener('click', async () => {
+        const code = container.querySelector('#inp-kit-req-code')?.value;
+        const qty = parseFloat(container.querySelector('#inp-kit-req-qty')?.value || '0') || 0;
+        const notes = String(container.querySelector('#inp-kit-req-notes')?.value || '').trim();
+        const enriched = this.getEnrichedInventory(tenantId);
+        const picked = enriched.find(i => i.code === code);
+        if (!picked || qty <= 0) {
+          alert('Please select an ingredient and enter a quantity > 0.');
+          return;
+        }
+        const kitchenLoc = [...this._resolveKitchenLocationCodes(tenantId)][0] || 'LOC-KITCHEN';
+        const gw = this.dataGateway || (typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null);
+        if (!gw || typeof gw.create !== 'function') {
+          alert('Data gateway unavailable; cannot submit request.');
+          return;
+        }
+        submitReqBtn.disabled = true;
+        submitReqBtn.textContent = 'Sending...';
+        try {
+          const reqNo = `REQ-KIT-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+          await gw.create('inventory_requests', {
+            id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            tenantId: tenantId || 'tenant_h0qc7wf',
+            requestNumber: reqNo,
+            department: 'Kitchen',
+            fromLocationCode: 'LOC-MWH',
+            toLocationCode: kitchenLoc,
+            itemCode: picked.code,
+            itemName: picked.name,
+            requestedQuantity: qty,
+            uom: picked.baseUom,
+            onHandAtRequest: picked.currentStock,
+            requestedBy: session?.employeeName || session?.userName || 'Chef',
+            notes,
+            status: 'PENDING_FULFILLMENT',
+            createdAt: new Date().toISOString()
+          });
+          this._openRequestModal = false;
+          this.requestModalItem = null;
+          this.activeTab = 'REQUESTS';
+          alert(`📩 Request ${reqNo} sent to Inventory Manager for ${qty} ${picked.baseUom} of ${picked.name}.`);
+          this.render(container, session);
+        } catch (err) {
+          alert('Failed to submit stock request: ' + (err?.message || err));
+          submitReqBtn.disabled = false;
+          submitReqBtn.textContent = '📩 Send to Inventory Manager';
+        }
       });
     }
   }

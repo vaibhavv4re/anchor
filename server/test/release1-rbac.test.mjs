@@ -347,3 +347,13 @@ test("Cancelling all queued lines in an order marks order_status='CANCELLED' and
   assert.equal(body.orderStatus, "CANCELLED");
   assert.equal(body.subtotal, 0);
 });
+
+test("Chef role is authorized to create/update recipes, recipe_ingredients, and link kitchen_menu_items", async () => {
+  const { canAccessCollection } = await import("../src/security/collectionPermissions.mjs");
+  assert.equal(canAccessCollection("role-chef", "recipes", "POST").allowed, true);
+  assert.equal(canAccessCollection("role-chef", "recipes", "PATCH").allowed, true);
+  assert.equal(canAccessCollection("role-chef", "recipe_ingredients", "POST").allowed, true);
+  assert.equal(canAccessCollection("role-chef", "recipe_ingredients", "PATCH").allowed, true);
+  assert.equal(canAccessCollection("role-chef", "kitchen_menu_items", "PATCH").allowed, true);
+  assert.equal(canAccessCollection("role-chef", "recipes", "DELETE").allowed, false);
+});

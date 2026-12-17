@@ -274,3 +274,35 @@ test("LanDataAdapter._normalizeRow preserves waiter_id and waiter_name for table
   assert.equal(normalized.waiterId, "emp_dxi8hrt");
   assert.equal(normalized.waiterName, "Captain 2");
 });
+
+test("LanDataAdapter._normalizeRow preserves snake_case recipe and recipe_ingredient fields", () => {
+  const adapter = new LanDataAdapter({ baseUrl: "http://127.0.0.1:4100" });
+  const rec = adapter._normalizeRow({
+    id: "rcp-1",
+    menu_item_id: "menu-1",
+    recipe_code: "RCP-1",
+    recipe_name: "Test Curry",
+    yield_quantity: "2",
+    yield_uom: "PORTION",
+    portion_count: "2"
+  });
+  assert.equal(rec.menuItemId, "menu-1");
+  assert.equal(rec.recipeCode, "RCP-1");
+  assert.equal(rec.recipeName, "Test Curry");
+  assert.equal(rec.yieldQuantity, 2);
+  assert.equal(rec.portionCount, 2);
+
+  const ing = adapter._normalizeRow({
+    id: "ri-1",
+    recipe_id: "rcp-1",
+    inventory_item_code: "KIT001",
+    inventory_item_name: "Onion",
+    recipe_wastage_percent: "5",
+    unit_cost_snapshot: "40"
+  });
+  assert.equal(ing.recipeId, "rcp-1");
+  assert.equal(ing.inventoryItemCode, "KIT001");
+  assert.equal(ing.inventoryItemName, "Onion");
+  assert.equal(ing.recipeWastagePercent, 5);
+  assert.equal(ing.unitCost, 40);
+});

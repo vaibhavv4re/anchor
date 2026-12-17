@@ -333,6 +333,110 @@ export async function upsertCollectionRecord(db, tenantId, actorId, name, idArg,
       );
       return { ...body, id };
     }
+    case "recipes": {
+      const recipeCode = String(body.recipeCode || body.recipe_code || id);
+      const recipeName = String(body.recipeName || body.recipe_name || recipeCode);
+      const menuItemId = body.menuItemId || body.menu_item_id || null;
+      const version = String(body.version || "v1.0");
+      const status = String(body.status || "DRAFT").toUpperCase();
+      const yieldQty = Number(body.yieldQuantity ?? body.yield_quantity ?? 1) || 1;
+      const yieldUom = String(body.yieldUom || body.yield_uom || "PORTION");
+      const portionCount = Math.max(1, parseInt(body.portionCount ?? body.portion_count ?? 1, 10) || 1);
+      const prepMins = Math.max(0, parseInt(body.prepTimeMinutes ?? body.prep_time_minutes ?? 15, 10) || 0);
+      const cookMins = Math.max(0, parseInt(body.cookTimeMinutes ?? body.cook_time_minutes ?? 15, 10) || 0);
+      const totalCost = Number(body.totalCost ?? body.total_cost ?? 0) || 0;
+      const costPerPortion = Number(body.costPerPortion ?? body.cost_per_portion ?? 0) || 0;
+      const costSnapshot = body.costSnapshotAtApproval ?? body.cost_snapshot_at_approval ?? null;
+      const instructions = body.instructions ?? null;
+      await db.query(
+        `INSERT INTO anchor_local_recipes
+         (id,tenant_id,recipe_code,recipe_name,menu_item_id,version,status,yield_quantity,yield_uom,portion_count,
+          prep_time_minutes,cook_time_minutes,total_cost,cost_per_portion,cost_snapshot_at_approval,instructions,data,updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17::jsonb,NOW())
+         ON CONFLICT (id) DO UPDATE SET
+           recipe_code=EXCLUDED.recipe_code,
+           recipe_name=EXCLUDED.recipe_name,
+           menu_item_id=EXCLUDED.menu_item_id,
+           version=EXCLUDED.version,
+           status=EXCLUDED.status,
+           yield_quantity=EXCLUDED.yield_quantity,
+           yield_uom=EXCLUDED.yield_uom,
+           portion_count=EXCLUDED.portion_count,
+           prep_time_minutes=EXCLUDED.prep_time_minutes,
+           cook_time_minutes=EXCLUDED.cook_time_minutes,
+           total_cost=EXCLUDED.total_cost,
+           cost_per_portion=EXCLUDED.cost_per_portion,
+           cost_snapshot_at_approval=EXCLUDED.cost_snapshot_at_approval,
+           instructions=EXCLUDED.instructions,
+           data=EXCLUDED.data,
+           updated_at=NOW()`,
+        [
+          id, tenantId, recipeCode, recipeName, menuItemId, version, status, yieldQty, yieldUom, portionCount,
+          prepMins, cookMins, totalCost, costPerPortion, costSnapshot ? JSON.stringify(costSnapshot) : null,
+          instructions, JSON.stringify({ ...body, id, recipeCode, recipeName, menuItemId, status })
+        ]
+      );
+      if (Array.isArray(body.ingredients)) {
+        await db.query("DELETE FROM anchor_local_recipe_ingredients WHERE tenant_id=$1 AND recipe_id=$2", [tenantId, id]);
+        for (const ing of body.ingredients) {
+          const itemCode = String(ing.inventoryItemCode || ing.inventory_item_code || "");
+          if (!itemCode) continue;
+          const ingId = String(ing.id || `ri-${id}-${itemCode}`);
+          const itemName = String(ing.inventoryItemName || ing.inventory_item_name || itemCode);
+          const itemType = String(ing.itemType || ing.item_type || "RAW_MATERIAL");
+          const qty = Number(ing.quantity ?? 0) || 0;
+          const uom = String(ing.uom || ing.baseUom || "KG");
+          const wastage = Number(ing.recipeWastagePercent ?? ing.recipe_wastage_percent ?? 0) || 0;
+          const unitCost = Number(ing.unitCost ?? ing.unit_cost_snapshot ?? 0) || 0;
+          const lineCost = Number(ing.lineCost ?? ing.line_cost ?? (qty * unitCost)) || 0;
+          await db.query(
+            `INSERT INTO anchor_local_recipe_ingredients
+             (id,recipe_id,tenant_id,inventory_item_code,inventory_item_name,item_type,quantity,uom,recipe_wastage_percent,unit_cost_snapshot,line_cost,data)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
+             ON CONFLICT (id) DO UPDATE SET
+               inventory_item_code=EXCLUDED.inventory_item_code,
+               inventory_item_name=EXCLUDED.inventory_item_name,
+               item_type=EXCLUDED.item_type,
+               quantity=EXCLUDED.quantity,
+               uom=EXCLUDED.uom,
+               recipe_wastage_percent=EXCLUDED.recipe_wastage_percent,
+               unit_cost_snapshot=EXCLUDED.unit_cost_snapshot,
+               line_cost=EXCLUDED.line_cost,
+               data=EXCLUDED.data`,
+            [ingId, id, tenantId, itemCode, itemName, itemType, qty, uom, wastage, unitCost, lineCost, JSON.stringify({ ...ing, id: ingId, recipeId: id })]
+          );
+        }
+      }
+      return { ...body, id, recipeCode, recipeName, menuItemId, status };
+    }
+    case "recipe_ingredients": {
+      const recipeId = String(body.recipeId || body.recipe_id || "");
+      const itemCode = String(body.inventoryItemCode || body.inventory_item_code || "");
+      const itemName = String(body.inventoryItemName || body.inventory_item_name || itemCode);
+      const itemType = String(body.itemType || body.item_type || "RAW_MATERIAL");
+      const qty = Number(body.quantity ?? 0) || 0;
+      const uom = String(body.uom || body.baseUom || "KG");
+      const wastage = Number(body.recipeWastagePercent ?? body.recipe_wastage_percent ?? 0) || 0;
+      const unitCost = Number(body.unitCost ?? body.unit_cost_snapshot ?? 0) || 0;
+      const lineCost = Number(body.lineCost ?? body.line_cost ?? (qty * unitCost)) || 0;
+      await db.query(
+        `INSERT INTO anchor_local_recipe_ingredients
+         (id,recipe_id,tenant_id,inventory_item_code,inventory_item_name,item_type,quantity,uom,recipe_wastage_percent,unit_cost_snapshot,line_cost,data)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
+         ON CONFLICT (id) DO UPDATE SET
+           inventory_item_code=EXCLUDED.inventory_item_code,
+           inventory_item_name=EXCLUDED.inventory_item_name,
+           item_type=EXCLUDED.item_type,
+           quantity=EXCLUDED.quantity,
+           uom=EXCLUDED.uom,
+           recipe_wastage_percent=EXCLUDED.recipe_wastage_percent,
+           unit_cost_snapshot=EXCLUDED.unit_cost_snapshot,
+           line_cost=EXCLUDED.line_cost,
+           data=EXCLUDED.data`,
+        [id, recipeId, tenantId, itemCode, itemName, itemType, qty, uom, wastage, unitCost, lineCost, JSON.stringify({ ...body, id, recipeId })]
+      );
+      return { ...body, id, recipeId };
+    }
     default:
       return null;
   }
@@ -359,7 +463,9 @@ export async function deleteCollectionRecord(db, tenantId, name, id) {
     kitchen_menu_items: "anchor_local_menu_items",
     dining_areas: "anchor_local_dining_areas",
     tables_master: "anchor_local_tables",
-    inventory: "anchor_local_inventory"
+    inventory: "anchor_local_inventory",
+    recipes: "anchor_local_recipes",
+    recipe_ingredients: "anchor_local_recipe_ingredients"
   };
   const tbl = tableMap[name];
   if (!tbl) return false;

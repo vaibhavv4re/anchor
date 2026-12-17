@@ -2660,12 +2660,53 @@ export class InventoryWorkspaceView {
         const consumer = req ? this._reqConsumerLabel(req).name : '';
         btn.disabled = true; btn.textContent = 'Fulfilling…';
         try {
-          const model = consumer.indexOf('Retail') >= 0 ? retailReplenishmentModel
-            : consumer.indexOf('Bar') >= 0 ? barReplenishmentModel : null;
-          if (!model) { alert('No fulfillment model for this consumer.'); btn.disabled = false; btn.textContent = '🚚 Fulfill'; return; }
-          const res = consumer.indexOf('Retail') >= 0
-            ? await model.fulfillRetailReplenishmentRequest(reqId, { fulfilledBy: session?.employeeName || 'Inventory Manager', session }, tenantId)
-            : await model.fulfillBarReplenishmentRequest(reqId, { fulfilledBy: session?.employeeName || 'Inventory Manager', session }, tenantId);
+          let res;
+          if (consumer.indexOf('Retail') >= 0) {
+            res = await retailReplenishmentModel.fulfillRetailReplenishmentRequest(reqId, { fulfilledBy: session?.employeeName || 'Inventory Manager', session }, tenantId);
+          } else if (consumer.indexOf('Bar') >= 0) {
+            res = await barReplenishmentModel.fulfillBarReplenishmentRequest(reqId, { fulfilledBy: session?.employeeName || 'Inventory Manager', session }, tenantId);
+          } else if (req && (consumer.indexOf('Kitchen') >= 0 || (req.toLocationCode || req.to_location_code || '') === 'LOC-KITCHEN')) {
+            const fromLoc = req.fromLocationCode || req.from_location_code || 'LOC-MWH';
+            const toLoc = req.toLocationCode || req.to_location_code || 'LOC-KITCHEN';
+            const itemCode = req.itemCode || req.item_code;
+            const itemName = req.itemName || req.item_name || itemCode;
+            const qty = parseFloat(req.requestedQuantity || req.requested_quantity || 0);
+            const uom = req.uom || req.baseUom || 'KG';
+            const actor = session?.employeeName || 'Inventory Manager';
+            const transferRes = barReplenishmentModel.stockTransferRepository.postTransfer({
+              fromLocationCode: fromLoc,
+              toLocationCode: toLoc,
+              notes: `Fulfillment of ${req.requestNumber || req.request_number || reqId} for Kitchen`,
+              lines: [{ itemCode, itemName, quantity: qty, baseUom: uom }]
+            }, session);
+            if (!transferRes.success) throw new Error(transferRes.error || 'Failed to post warehouse stock transfer.');
+            if (transferRes.syncPromise) await transferRes.syncPromise;
+            const fulfilledAt = new Date().toISOString();
+            const transferNo = transferRes.transfer?.transferNo || transferRes.transfer?.id || null;
+            const updatedReq = {
+              ...req,
+              status: 'COMPLETED',
+              fulfillmentTransferId: transferNo,
+              fulfillment_transfer_id: transferNo,
+              fulfilledQuantity: qty,
+              fulfilled_quantity: qty,
+              fulfilledBy: actor,
+              fulfilled_by: actor,
+              fulfilledAt,
+              fulfilled_at: fulfilledAt,
+              updatedAt: fulfilledAt,
+              updated_at: fulfilledAt
+            };
+            const dg = window.__APP__?.platform?.dataGateway;
+            if (dg && typeof dg.update === 'function') {
+              await dg.update('inventory_requests', req.id, updatedReq, session);
+            }
+            res = { success: true, transferNo, request: updatedReq };
+          } else {
+            alert('No fulfillment model for this consumer.');
+            btn.disabled = false; btn.textContent = '🚚 Fulfill';
+            return;
+          }
           if (res && res.success) {
             await this.render(mount.closest('#workspace-root-mount') || mount, session);
           } else {
@@ -2737,8 +2778,14 @@ export class InventoryWorkspaceView {
 
           <!-- Line Items Selector -->
           <div style="background:var(--bg-surface-2); padding:18px; border-radius:8px; border:1px solid var(--border-subtle); margin-top:8px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
               <div style="font-weight:700; font-size:0.9rem; color:var(--accent-primary);">+ Add Line Items to Transfer</div>
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <button type="button" class="btn-secondary trf-dept-tab active" data-dept="FOOD" style="padding:5px 12px; font-size:0.78rem; font-weight:700;">🍽️ Food / Kitchen</button>
+                <button type="button" class="btn-secondary trf-dept-tab" data-dept="BAR" style="padding:5px 12px; font-size:0.78rem; font-weight:700;">🍸 Bar</button>
+                <button type="button" class="btn-secondary trf-dept-tab" data-dept="ALL" style="padding:5px 12px; font-size:0.78rem; font-weight:700;">📋 All</button>
+                <input type="text" id="trf-item-search" placeholder="🔍 Search item or SKU..." style="padding:5px 10px; font-size:0.8rem; border-radius:6px; border:1px solid var(--border-subtle); width:180px;" />
+              </div>
               <div id="trf-source-avail-badge" style="font-size:0.8rem; font-weight:700;"></div>
             </div>
             
@@ -2784,20 +2831,56 @@ export class InventoryWorkspaceView {
       </div>
     `;
 
+    let activeTransferDept = 'FOOD';
+    const isBarTrfItem = (i) => {
+      const code = String(i.itemCode || i.item_code || '').toUpperCase();
+      const cat = String(i.categoryCode || i.category_code || i.itemType || i.item_type || '').toUpperCase();
+      const loc = String(i.defaultLocationCode || i.default_location_code || '').toUpperCase();
+      return code.startsWith('BAR') || loc === 'LOC-BAR' || /(LIQUOR|SPIRIT|BEER|WINE|WHISKY|VODKA|GIN|RUM|BAR_)/i.test(cat);
+    };
+
     const updateItemOptions = () => {
       const fromLoc = mount.querySelector('#trf-from-loc').value;
       const itemSel = mount.querySelector('#trf-item-sel');
+      const searchQ = String(mount.querySelector('#trf-item-search')?.value || '').toLowerCase().trim();
       if (!itemSel) return;
 
-      itemSel.innerHTML = items.map(i => {
+      const filtered = items.filter(i => {
+        const st = String(i.status || 'ACTIVE').toUpperCase();
+        if (st === 'ARCHIVED' || st === 'INACTIVE') return false;
+        const bar = isBarTrfItem(i);
+        if (activeTransferDept === 'FOOD' && bar) return false;
+        if (activeTransferDept === 'BAR' && !bar) return false;
+        if (searchQ) {
+          const c = String(i.itemCode || i.item_code || '').toLowerCase();
+          const n = String(i.itemName || i.item_name || '').toLowerCase();
+          if (!c.includes(searchQ) && !n.includes(searchQ)) return false;
+        }
+        return true;
+      });
+
+      itemSel.innerHTML = filtered.length ? filtered.map(i => {
         const code = i.itemCode || i.item_code;
         const name = i.itemName || i.item_name;
         const uom = i.baseUom || i.base_uom || 'KG';
         const avail = getStockAtLoc(code, fromLoc);
         const stockStatus = avail > 0 ? `🟢 ${avail} ${uom} Available` : `🔴 0 ${uom} (OUT OF STOCK)`;
         return `<option value="${code}" data-name="${name}" data-uom="${uom}" data-avail="${avail}">${name} (${code}) — ${stockStatus}</option>`;
-      }).join('');
+      }).join('') : `<option value="">No matching ${activeTransferDept === 'BAR' ? 'Bar' : (activeTransferDept === 'FOOD' ? 'Food / Kitchen' : '')} items</option>`;
     };
+
+    mount.querySelectorAll('.trf-dept-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeTransferDept = btn.dataset.dept || 'FOOD';
+        mount.querySelectorAll('.trf-dept-tab').forEach(b => b.classList.toggle('active', b === btn));
+        updateItemOptions();
+        populateTrfUom();
+      });
+    });
+    mount.querySelector('#trf-item-search')?.addEventListener('input', () => {
+      updateItemOptions();
+      populateTrfUom();
+    });
 
     // Optional pack entry for transfers: offer the item's purchase pack (e.g.
     // CASE) alongside its base unit (pieces). The factor shown here is the same

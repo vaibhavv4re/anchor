@@ -1596,6 +1596,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
       if(request.method==="PATCH"){
         const body=await readJson(request);
         const saved=await upsertCollectionRecord(database,actor.tenant_id,actor.staff_id,colName,recId,body);
+        if(!saved)return send(response,501,{error:"COLLECTION_WRITE_NOT_IMPLEMENTED",collection:colName});
         if(access.sensitive){
           await database.query(
             "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'COLLECTION_UPDATED',$3,$4,$5::jsonb)",
@@ -1631,6 +1632,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
       if(request.method==="POST"){
         const body=await readJson(request);
         const saved=await upsertCollectionRecord(database,actor.tenant_id,actor.staff_id,colName,null,body);
+        if(!saved)return send(response,501,{error:"COLLECTION_WRITE_NOT_IMPLEMENTED",collection:colName});
         if(access.sensitive){
           await database.query(
             "INSERT INTO anchor_audit_events(tenant_id,actor_id,action,entity_type,entity_id,details) VALUES($1,$2,'COLLECTION_CREATED',$3,$4,$5::jsonb)",

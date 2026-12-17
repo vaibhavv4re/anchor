@@ -378,4 +378,34 @@ test("real PostgreSQL: Release 3 inventory integrity (idempotency, concurrency, 
     [tenantId]
   );
   assert.equal(Number(balAfterLegacyReplay.rows[0].quantity), Number(balBeforeLegacyReplay.rows[0].quantity));
+
+  // 14. Recipe & ingredient persistence via collectionRouter (create -> update/replace ingredients -> approve)
+  const { upsertCollectionRecord } = await import("../src/services/collectionRouter.mjs");
+  const rcpId = `rcp_test_${suffix}`;
+  await upsertCollectionRecord(db, tenantId, mgrId, "recipes", rcpId, {
+    id: rcpId,
+    recipeCode: `RCP-TEST-${suffix}`,
+    recipeName: "Test Soup",
+    menuItemId: "menu_test_1",
+    status: "DRAFT",
+    ingredients: [
+      { id: `ri_old_${suffix}`, inventoryItemCode: "RM0207", inventoryItemName: "Old Crab", quantity: 0.1, uom: "KG" }
+    ]
+  });
+  await upsertCollectionRecord(db, tenantId, mgrId, "recipes", rcpId, {
+    id: rcpId,
+    recipeCode: `RCP-TEST-${suffix}`,
+    recipeName: "Test Soup",
+    menuItemId: "menu_test_1",
+    status: "APPROVED",
+    ingredients: [
+      { id: `ri_new_${suffix}`, inventoryItemCode: "RM2043", inventoryItemName: "Fresh Cooking Cream", quantity: 0.2, uom: "LTR" }
+    ]
+  });
+  const savedRec = await db.query("SELECT status FROM anchor_local_recipes WHERE tenant_id=$1 AND id=$2", [tenantId, rcpId]);
+  assert.equal(savedRec.rows[0].status, "APPROVED");
+  const savedIngs = await db.query("SELECT inventory_item_code, quantity FROM anchor_local_recipe_ingredients WHERE tenant_id=$1 AND recipe_id=$2", [tenantId, rcpId]);
+  assert.equal(savedIngs.rowCount, 1);
+  assert.equal(savedIngs.rows[0].inventory_item_code, "RM2043");
+  assert.equal(Number(savedIngs.rows[0].quantity), 0.2);
 });
