@@ -2215,25 +2215,47 @@ export class CashierWorkspaceView {
           const waiverReason = String(waiverReasonInput && waiverReasonInput.value || '').trim();
           if (waiveRemaining && waiverAmount <= 0) throw new Error('There is no remaining balance to waive.');
           if (waiveRemaining && !waiverReason) throw new Error('A reason is required to waive the remaining balance.');
+          const tenant = tenantModel.getPrimaryTenant() || {};
+          // Stable final-settlement identity survives repeated clicks/reloads.
+          const tenderFingerprint = JSON.stringify(splitMode
+            ? splitEntries.map(entry => ({
+                paymentMethod: String(entry.paymentMethod || '').toUpperCase(),
+                amount: Math.round(Number(entry.amount || 0) * 100) / 100,
+                referenceNo: String(entry.referenceNo || '').trim()
+              }))
+            : [{ paymentMethod: String(selectedMethod || '').toUpperCase(), amount: Math.round(collectedNow * 100) / 100, referenceNo: String(refNo || '').trim() }]);
+          const settlementId = waiveRemaining
+            ? ('SET-WVR-' + [sessionId, invoiceNo, collectedNow.toFixed(2), waiverAmount.toFixed(2), tenderFingerprint]
+                .join('|').replace(/[^a-zA-Z0-9_-]/g, '_'))
+            : null;
           if (waiveRemaining) {
-            const tenant = tenantModel.getPrimaryTenant() || {};
+            const alreadyCollectedForAttempt = paymentModel.getPaymentsForSession(sessionId)
+              .filter(row => row.settlementId === settlementId)
+              .reduce((sum, row) => sum + Number(row.amount || 0), 0);
             commercialWaiverModel.validateWaiver({
               sessionId, amount: waiverAmount, reason: waiverReason,
               cashierId, cashierName, tenantId: tenant.tenantId,
-              additionalCollection: collectedNow
+              additionalCollection: Math.max(0, Math.round((collectedNow - alreadyCollectedForAttempt) * 100) / 100)
             });
           }
           paymentRecords = splitMode
-            ? paymentModel.recordPaymentBatch({ sessionId, invoiceNumber: invoiceNo, expectedAmount: amount, entries: splitEntries, receivedBy: cashierId, receivedByName: cashierName })
-            : [paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount: collectedNow, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName })];
+            ? paymentModel.recordPaymentBatch({
+                sessionId, invoiceNumber: invoiceNo, expectedAmount: amount, entries: splitEntries,
+                receivedBy: cashierId, receivedByName: cashierName, settlementId
+              })
+            : [paymentModel.recordPayment({
+                sessionId, invoiceNumber: invoiceNo, amount: collectedNow, paymentMethod: selectedMethod,
+                referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName,
+                settlementId, correlationId: settlementId ? settlementId + '-1' : null,
+                operationId: settlementId ? settlementId + '-1' : null
+              })];
           if (waiveRemaining) {
-            const tenant = tenantModel.getPrimaryTenant() || {};
             commercialWaiverModel.recordWaiver({
               sessionId, amount: waiverAmount, reason: waiverReason,
               invoiceNumbers: [invoiceNo, barInvoiceNo].filter(Boolean),
               billNumber: latestRev && latestRev.billNumber,
               cashierId, cashierName, tenantId: tenant.tenantId,
-              operationId: 'WVR-' + sessionId + '-' + Date.now()
+              operationId: settlementId + '-WAIVER'
             });
             billRevisionModel.markRevisionPaid(sessionId, tenant.tenantId);
             sessionAuditModel.logEvent({
@@ -2254,20 +2276,28 @@ export class CashierWorkspaceView {
         const remainingBalance = Math.max(0, Math.round((billTotal - totalCollected - totalWaived) * 100) / 100);
         const financiallySettled = remainingBalance <= 0.01;
         if (financiallySettled) {
-          // Complete the supported paid-session lifecycle. PAYMENT_RECEIVED is
-          // the financial milestone; CLOSED releases the active session and
-          // moves the physical table into CLEANING (never straight to AVAILABLE).
-          const paymentTransition = sessionStateMachine.transitionMilestone(
-            sessionId, SessionMilestones.PAYMENT_RECEIVED, cashierId
-          );
-          if (!paymentTransition || !paymentTransition.success) {
-            throw new Error((paymentTransition && paymentTransition.error) || 'Unable to confirm the paid-session milestone.');
+          // Money rows are already immutable/idempotent. A retry after a close
+          // interruption completes only the missing lifecycle/table side effect.
+          const currentSession = sessionModel.getSession(sessionId);
+          let lifecycleResult = { success: true };
+          if (currentSession && currentSession.status !== SessionMilestones.CLOSED) {
+            lifecycleResult = sessionStateMachine.transitionMilestone(
+              sessionId, SessionMilestones.PAYMENT_RECEIVED, cashierId
+            );
+            if (lifecycleResult && lifecycleResult.success) {
+              lifecycleResult = sessionStateMachine.transitionMilestone(
+                sessionId, SessionMilestones.CLOSED, cashierId
+              );
+            }
+          } else if (currentSession && currentSession.status === SessionMilestones.CLOSED) {
+            lifecycleResult = sessionStateMachine.transitionMilestone(
+              sessionId, SessionMilestones.CLOSED, cashierId
+            );
           }
-          const closeTransition = sessionStateMachine.transitionMilestone(
-            sessionId, SessionMilestones.CLOSED, cashierId
-          );
-          if (!closeTransition || !closeTransition.success) {
-            throw new Error((closeTransition && closeTransition.error) || 'Payment is recorded, but the table session could not be closed.');
+          if (!lifecycleResult || !lifecycleResult.success) {
+            alert('Payment and waiver are recorded. Table release is pending: '
+              + ((lifecycleResult && lifecycleResult.error) || 'Please retry settlement to complete table cleaning.'));
+            return;
           }
         }
         sessionModel.updateSession(sessionId, {
