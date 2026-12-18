@@ -123,20 +123,24 @@ powershell -ExecutionPolicy Bypass -File server\ops\start-anchor-lan.ps1
   - Open `http(s)://127.0.0.1:4100/health/ready` → returns `{"status":"ready","checks":{"postgres":true},"mode":"local-only"}`.
 
 ### Step 7 — Install Print Agent & Configure Printers (`/printers`)
-> **Order matters for USB printers:** Start the Print Agent on the Windows PC connected to each USB thermal printer **first**, so its printers auto-appear in the `/printers` dropdown. *(LAN printers using `RAW_TCP_9100` need no agent.)*
+> **Order matters for USB printers:** Provision and start the Print Agent on the Windows PC connected to each USB thermal printer **first**, so its printers auto-appear in the `/printers` dropdown. *(LAN printers using `RAW_TCP_9100` need no agent.)* Print agents authenticate with dedicated **DPAPI-protected device credentials**, never a staff PIN.
 
-1. **Test manually on each USB printer PC** (Kitchen PC, Bar PC, Cashier PC):
+1. **Provision a device credential in `/printers`:**
+   - Open `http(s)://<SERVER-IP>:4100/printers` and sign in with a **Manager, Admin, or Owner PIN**.
+   - Register the PC (e.g., `KITCHEN-PC`, `BAR-PC`, `CASHIER-PC`) to generate its one-time `DeviceSecret`.
+2. **Store DPAPI credential & register auto-start Scheduled Task on each USB printer PC:**
    ```powershell
-   powershell -ExecutionPolicy Bypass -File server\agent\print-agent.ps1 -ServerUrl "http(s)://<SERVER-IP>:4100" -Pin "<STAFF-PIN>" -AgentId "KITCHEN-PC"
-   ```
-2. **Register auto-start on logon with restart-on-failure** (so staff never run it manually):
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File server\ops\install-print-agent-task.ps1 -ServerUrl "http(s)://<SERVER-IP>:4100" -AgentId "KITCHEN-PC" -Pin "<STAFF-PIN>"
+   # Prompts securely for the provisioned DeviceSecret and writes DPAPI-encrypted
+   # %ProgramData%\AnchorLAN\print-agent\device-cred.json (no secrets on command line)
+   powershell -ExecutionPolicy Bypass -File server\ops\install-print-agent-task.ps1 -ServerUrl "http(s)://<SERVER-IP>:4100" -DeviceId "KITCHEN-PC"
    Start-ScheduledTask -TaskName "AnchorPrintAgent"
    ```
+   *(Optional manual foreground test after `device-cred.json` is provisioned:)*
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File server\agent\print-agent.ps1 -ServerUrl "http(s)://<SERVER-IP>:4100" -DeviceId "KITCHEN-PC"
+   ```
 3. **Map printers in the browser:**
-   - Open `http(s)://<SERVER-IP>:4100/printers` and sign in with a **Manager, Admin, or Owner PIN**.
-   - Check the **Connected Print Agents** panel at the top: each running PC shows **ONLINE** with its printer count.
+   - Check the **Connected Print Agents** panel at the top of `/printers`: each running PC shows **ONLINE** with its printer count.
    - In **Add Printer**, choose Station (`KITCHEN` / `BAR` / `CASHIER`) and Transport (`Windows USB Spooler` or `LAN Thermal RAW TCP 9100`).
    - Select the PC from **Select Windows PC (Print Agent)** and pick the printer from **Select Available Printer** (auto-fills `Target` and suggests `Printer Name`).
    - Keep **Auto-print KOT/BOT** and **Enabled** checked, then click **Save Printer**.
@@ -250,6 +254,7 @@ node --test server/test/*.test.mjs
 ---
 
 ## 3. Document History
+- **2026-12-18**: Aligned Step 7 Print Agent installation and manual test commands with DPAPI device-credential authentication (`-DeviceId` / `device-cred.json`, removing legacy `-Pin` references).
 - **2026-12-16**: Documented **Fresh PC Golden Copy** backup/restore runbook and recorded verified local backup (`C:\ProgramData\AnchorLAN\backups\anchor_lan-20261216-154117.dump`).
 - **2026-12-12**: Reorganized into chronological Steps 1–9 with `✅ Verify` checkpoints; added Local HTTPS (`setup-local-https.ps1`, `TLS_CERT_PATH` / `TLS_KEY_PATH`), Firewall (`setup-firewall.ps1`), Startup (`start-anchor-lan.ps1`), Print Agent auto-start task (`install-print-agent-task.ps1` aligned to `-Pin`), `/printers` live agent discovery dropdowns, and `/captain` waiter-only tablet PWA.
 - **2026-12-11**: Added Go-Live test transaction cleanup (`server/ops/reset-test-transactions.mjs`).

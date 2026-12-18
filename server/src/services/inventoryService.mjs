@@ -28,6 +28,50 @@ export function buildStockOperationFingerprint({ operationType, movements = [] }
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
+export async function backfillLegacyStockOperationFingerprints(client) {
+  const missing = await client.query(
+    `SELECT tenant_id, operation_id, operation_type
+     FROM anchor_local_stock_operations
+     WHERE status <> 'EXCEPTION'
+       AND (metadata IS NULL OR metadata->>'payloadFingerprint' IS NULL)
+       AND COALESCE((metadata->>'quarantinedMissingTransactions')::boolean, false) = false`
+  );
+  let backfilled = 0;
+  let quarantined = 0;
+  for (const op of missing.rows || []) {
+    const txns = await client.query(
+      "SELECT item_code, location_code, quantity FROM anchor_local_stock_transactions WHERE tenant_id=$1 AND operation_id=$2",
+      [op.tenant_id, op.operation_id]
+    );
+    if (txns.rows?.length) {
+      const fp = buildStockOperationFingerprint({
+        operationType: op.operation_type,
+        movements: txns.rows.map((r) => ({
+          itemCode: r.item_code,
+          locationCode: r.location_code,
+          quantity: r.quantity
+        }))
+      });
+      await client.query(
+        `UPDATE anchor_local_stock_operations
+         SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('payloadFingerprint', $3::text)
+         WHERE tenant_id=$1 AND operation_id=$2`,
+        [op.tenant_id, op.operation_id, fp]
+      );
+      backfilled += 1;
+    } else {
+      await client.query(
+        `UPDATE anchor_local_stock_operations
+         SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"quarantinedMissingTransactions":true}'::jsonb
+         WHERE tenant_id=$1 AND operation_id=$2`,
+        [op.tenant_id, op.operation_id]
+      );
+      quarantined += 1;
+    }
+  }
+  return { backfilled, quarantined };
+}
+
 /**
  * Authoritative stock operation & ledger poster.
  * Guarantees:
@@ -76,12 +120,41 @@ export async function postStockOperation(client, {
 
   if (opIns.rowCount === 0) {
     const existingRes = await client.query(
-      "SELECT status, metadata FROM anchor_local_stock_operations WHERE tenant_id=$1 AND operation_id=$2",
+      "SELECT operation_type, status, metadata FROM anchor_local_stock_operations WHERE tenant_id=$1 AND operation_id=$2",
       [tenantId, operationId]
     );
     const existing = existingRes.rows?.[0] || null;
-    if (existing?.metadata?.payloadFingerprint && existing.metadata.payloadFingerprint !== payloadFingerprint) {
-      throw httpError(409, "IDEMPOTENCY_KEY_REUSED");
+    const existingFp = existing?.metadata?.payloadFingerprint || null;
+    if (existingFp) {
+      if (existingFp !== payloadFingerprint) {
+        throw httpError(409, "IDEMPOTENCY_KEY_REUSED");
+      }
+    } else if (existing?.status !== "EXCEPTION") {
+      // Legacy backfilled header without stored fingerprint: reconstruct from immutable ledger rows or quarantine.
+      const legacyRows = await client.query(
+        "SELECT item_code, location_code, quantity FROM anchor_local_stock_transactions WHERE tenant_id=$1 AND operation_id=$2",
+        [tenantId, operationId]
+      );
+      if (!legacyRows.rows?.length) {
+        throw httpError(409, "IDEMPOTENCY_KEY_REUSED");
+      }
+      const reconstructedFp = buildStockOperationFingerprint({
+        operationType: existing?.operation_type || operationType,
+        movements: legacyRows.rows.map((r) => ({
+          itemCode: r.item_code,
+          locationCode: r.location_code,
+          quantity: r.quantity
+        }))
+      });
+      if (reconstructedFp !== payloadFingerprint) {
+        throw httpError(409, "IDEMPOTENCY_KEY_REUSED");
+      }
+      await client.query(
+        `UPDATE anchor_local_stock_operations
+         SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('payloadFingerprint', $3::text)
+         WHERE tenant_id=$1 AND operation_id=$2`,
+        [tenantId, operationId, reconstructedFp]
+      );
     }
     const txnCountRes = await client.query(
       "SELECT COUNT(*)::int AS cnt FROM anchor_local_stock_transactions WHERE tenant_id=$1 AND operation_id=$2",

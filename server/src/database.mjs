@@ -1,5 +1,6 @@
 import pg from "pg";
 import { readFile } from "node:fs/promises";
+import { backfillLegacyStockOperationFingerprints } from "./services/inventoryService.mjs";
 const { Pool } = pg;
 
 export const ORDERED_FILE_MIGRATIONS = [
@@ -111,6 +112,7 @@ export function createDatabase(databaseUrl) {
       try {
         await client.query("BEGIN");
         await runMigrationsWithClient(client);
+        await backfillLegacyStockOperationFingerprints(client);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK");
