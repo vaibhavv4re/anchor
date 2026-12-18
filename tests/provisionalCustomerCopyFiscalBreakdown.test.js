@@ -42,8 +42,12 @@ test('provisional customer copy renders FOOD and BAR fiscal totals separately', 
   assert.match(html, /TOTAL DISCOUNTS:/);
   assert.match(html, /Guest courtesy/);
   assert.match(html, /5%/);
-  assert.match(html, /GRAND TOTAL:/);
+  assert.match(html, /BILL TOTAL:/);
   assert.match(html, /1105\.49/);
+  assert.match(html, /ROUND OFF:/);
+  assert.match(html, /\+₹0\.51/);
+  assert.match(html, /TOTAL PAYABLE:/);
+  assert.match(html, /1106\.00/);
   assert.equal((html.match(/SERVICE CHARGE \(5%\)/g) || []).length, 1, 'service charge line must appear exactly once');
 });
 
