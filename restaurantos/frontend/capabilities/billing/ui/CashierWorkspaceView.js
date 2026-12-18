@@ -17,7 +17,7 @@ import { invoiceModel } from '../../../../../businessos/platform/billing/invoice
 import { paymentModel } from '../../../../../businessos/platform/billing/paymentModel.js';
 import { invoiceCorrectionModel } from '../../../../../businessos/platform/billing/invoiceCorrectionModel.js';
 import { commercialWaiverModel } from '../../../../../businessos/platform/billing/commercialWaiverModel.js';
-import { hasInvoiceIssuedInPeriod } from '../../../../../businessos/platform/billing/billReportingUtils.js';
+import { hasInvoiceIssuedInPeriod, calculateCeilingRoundOff } from '../../../../../businessos/platform/billing/billReportingUtils.js';
 import { invoiceCorrectionDocumentModel } from '../../../../../businessos/platform/billing/invoiceCorrectionDocumentModel.js';
 import { printHtmlDocument } from '../../../shared/printing/standardPrint.js';
 import { sessionAuditModel } from '../../../../../businessos/platform/session/sessionAuditModel.js';
@@ -557,6 +557,13 @@ export class CashierWorkspaceView {
       items = [], fiscalSections = [], grossSales = 0, discountsTotal = 0, discountRecords = [],
       taxableAmount = 0, taxLines = [], charges = [], cgst = 0, sgst = 0, serviceCharge = 0, grandTotal = 0
     } = ctx;
+    const rounding = (ctx.grandTotalPayable != null && Number(ctx.grandTotalPayable) > 0 && ctx.billTotalBeforeRounding != null)
+      ? {
+          billTotalBeforeRounding: Number(ctx.billTotalBeforeRounding),
+          roundOffAmount: Number(ctx.roundOffAmount || 0),
+          grandTotalPayable: Number(ctx.grandTotalPayable)
+        }
+      : calculateCeilingRoundOff(grandTotal);
 
     const money = (v) => `₹${(Number(v) || 0).toFixed(2)}`;
     const row = (label, value, color = 'var(--text-secondary)', bold = false) => `
@@ -610,9 +617,15 @@ export class CashierWorkspaceView {
         ${sectionCards}
         ${billChargeRows ? `<div class="card" style="background:var(--bg-surface-2); padding:12px 16px; border:1px solid var(--border-subtle);"><div style="font-weight:800; margin-bottom:6px;">Bill-level charges</div>${billChargeRows}</div>` : ''}
         <div class="card" style="background:var(--bg-surface-2); padding:16px; border:1px solid var(--border-subtle);">
-          <div style="display:flex; justify-content:space-between; align-items:center; max-width:360px; margin-left:auto;">
-            <span style="font-size:1.25rem; font-weight:800; color:var(--accent-primary);">GRAND TOTAL</span>
-            <span style="font-size:1.25rem; font-weight:800; color:var(--accent-primary);">${money(grandTotal)}</span>
+          <div style="display:flex; flex-direction:column; gap:4px; max-width:360px; margin-left:auto;">
+            ${rounding.roundOffAmount > 0 ? `
+              ${row('Bill Total (Before Rounding)', money(rounding.billTotalBeforeRounding), 'var(--text-secondary)')}
+              ${row('Round Off (Ceiling)', '+' + money(rounding.roundOffAmount), 'var(--text-secondary)')}
+            ` : ''}
+            <div style="display:flex; justify-content:space-between; align-items:center;${rounding.roundOffAmount > 0 ? ' border-top:1px solid var(--border-subtle); padding-top:6px; margin-top:2px;' : ''}">
+              <span style="font-size:1.25rem; font-weight:800; color:var(--accent-primary);">GRAND TOTAL PAYABLE</span>
+              <span style="font-size:1.25rem; font-weight:800; color:var(--accent-primary);">${money(rounding.grandTotalPayable)}</span>
+            </div>
           </div>
           <div style="max-width:360px; margin-left:auto; font-size:0.72rem; color:var(--text-muted); text-align:right; margin-top:6px;">
             Gross ${money(grossSales)}${discountsTotal > 0 ? ` − discounts ${money(discountsTotal)}` : ''} • one payment settles Food + Bar
@@ -633,8 +646,9 @@ export class CashierWorkspaceView {
           ${row('Taxable Value:', money(taxableAmount), 'var(--text-primary)', true)}
           ${taxLines.length > 0 ? taxLines.map(t => row(`${t.type} (${t.rate}%):`, money(t.amount))).join('') : (row('CGST (2.5%):', money(cgst)) + row('SGST (2.5%):', money(sgst)))}
           ${charges.length > 0 ? charges.map(c => row(`${String(c.type || '').replace('_', ' ')} (${c.rate}%):`, money(c.amount))).join('') : (serviceCharge > 0 ? row('Service Charge (5%):', money(serviceCharge)) : '')}
+          ${rounding.roundOffAmount > 0 ? (row('Bill Total (Before Rounding):', money(rounding.billTotalBeforeRounding)) + row('Round Off (Ceiling):', '+' + money(rounding.roundOffAmount))) : ''}
           <div style="display:flex; justify-content:space-between; color:var(--accent-primary); font-size:1.25rem; font-weight:800; border-top:2px solid var(--border-subtle); padding-top:8px; margin-top:4px;">
-            <span>GRAND TOTAL:</span> <span>${money(grandTotal)}</span>
+            <span>GRAND TOTAL PAYABLE:</span> <span>${money(rounding.grandTotalPayable)}</span>
           </div>
         </div>
       </div>`;
@@ -1921,9 +1935,23 @@ export class CashierWorkspaceView {
 
     // Amount due: mixed settlements carry combinedGrandTotal on the invoice
     // records (each record's own grandTotal is only its section subtotal).
-    const billTotal = Number((invoice && invoice.combinedGrandTotal)
+    const rawBillTotal = Number((invoice && invoice.combinedGrandTotal)
       ? invoice.combinedGrandTotal
       : (invoice ? invoice.grandTotal : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0))));
+    const rounding = (invoice && Number(invoice.settlementGrandTotalPayable || invoice.grandTotalPayable) > 0)
+      ? {
+          billTotalBeforeRounding: Number(invoice.settlementBillTotalBeforeRounding ?? invoice.billTotalBeforeRounding ?? rawBillTotal),
+          roundOffAmount: Number(invoice.settlementRoundOffAmount ?? invoice.roundOffAmount ?? 0),
+          grandTotalPayable: Number(invoice.settlementGrandTotalPayable ?? invoice.grandTotalPayable)
+        }
+      : (latestRev && Number(latestRev.grandTotalPayable) > 0 && Number(latestRev.billTotalBeforeRounding) > 0)
+        ? {
+            billTotalBeforeRounding: Number(latestRev.billTotalBeforeRounding),
+            roundOffAmount: Number(latestRev.roundOffAmount || 0),
+            grandTotalPayable: Number(latestRev.grandTotalPayable)
+          }
+        : calculateCeilingRoundOff(rawBillTotal);
+    const billTotal = rounding.grandTotalPayable;
     const tenantForSettlement = tenantModel.getPrimaryTenant() || {};
     const tenantIdForSettlement = tenantForSettlement.tenantId || 'tenant_h0qc7wf';
     const previouslyCollected = paymentModel.getPaymentsForSession(sessionId, tenantIdForSettlement)
@@ -1959,6 +1987,7 @@ export class CashierWorkspaceView {
         <div style="margin-bottom:12px; background:var(--bg-surface-2); padding:12px; border-radius:6px; text-align:center;">
           <div style="font-size:0.85rem; color:var(--text-muted);">Amount Due:</div>
           <div id="payment-amount-due" style="font-size:2rem; font-weight:800; color:var(--accent-primary);">₹${amount.toFixed(2)}</div>
+          ${rounding.roundOffAmount > 0 ? `<div style="font-size:0.74rem; color:var(--text-secondary); margin-top:4px;">Bill Total: ₹${rounding.billTotalBeforeRounding.toFixed(2)} + Round Off: +₹${rounding.roundOffAmount.toFixed(2)} = Payable: ₹${rounding.grandTotalPayable.toFixed(2)}</div>` : ''}
         </div>
 
         <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:14px; padding:10px 12px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:8px;">

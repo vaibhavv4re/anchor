@@ -13,6 +13,7 @@ import { billRevisionModel } from '../../../../../businessos/platform/billing/bi
 import { invoiceModel, buildSplitInvoicePrintDocuments } from '../../../../../businessos/platform/billing/invoiceModel.js';
 import { paymentModel } from '../../../../../businessos/platform/billing/paymentModel.js';
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
+import { calculateCeilingRoundOff } from '../../../../../businessos/platform/billing/billReportingUtils.js';
 import { tableMasterModel, getTableDisplayLabel } from '../../../../../businessos/platform/layout/tableMasterModel.js';
 
 /**
@@ -210,7 +211,21 @@ export class TaxInvoicePrintModal {
     const invoiceNo = this.provisional ? 'PENDING FINAL INVOICE' : (invoice ? invoice.invoiceNumber : (payment ? payment.invoiceNumber : (activeRev && activeRev.invoiceNumber ? activeRev.invoiceNumber : 'DRAFT PREVIEW')));
     const isPaid = payment !== null;
 
-    return { restaurantName, gstin, fssai, address, phone, tableNo, tableCode, waiterName, items, grossSales, discountsTotal, discountRecords, taxableAmount, taxLines, charges, serviceCharge, serviceChargePercent, grandTotal, fiscalSections, invoiceNo, isPaid,
+    return { restaurantName, gstin, fssai, address, phone, tableNo, tableCode, waiterName, items, grossSales, discountsTotal, discountRecords, taxableAmount, taxLines, charges, serviceCharge, serviceChargePercent, grandTotal,
+      ...((invoice && Number(invoice.settlementGrandTotalPayable || invoice.grandTotalPayable) > 0)
+        ? {
+            billTotalBeforeRounding: Number(invoice.settlementBillTotalBeforeRounding ?? invoice.billTotalBeforeRounding ?? grandTotal),
+            roundOffAmount: Number(invoice.settlementRoundOffAmount ?? invoice.roundOffAmount ?? 0),
+            grandTotalPayable: Number(invoice.settlementGrandTotalPayable ?? invoice.grandTotalPayable)
+          }
+        : (!this.provisional && activeRev && Number(activeRev.grandTotalPayable) > 0)
+          ? {
+              billTotalBeforeRounding: Number(activeRev.billTotalBeforeRounding ?? grandTotal),
+              roundOffAmount: Number(activeRev.roundOffAmount || 0),
+              grandTotalPayable: Number(activeRev.grandTotalPayable)
+            }
+          : calculateCeilingRoundOff(grandTotal)),
+      fiscalSections, invoiceNo, isPaid,
       barInvoiceNo: barInv ? barInv.invoiceNumber : null,
       settlementId: (invoice && (invoice.settlementId || invoice.correlationId)) || (barInv && barInv.correlationId) || null,
       hasIssuedInvoice: sessionInvoices.length > 0,
@@ -245,7 +260,8 @@ export class TaxInvoicePrintModal {
   /**
    * Render fiscal totals per section; the bill-level service charge appears once.
    */
-  _fiscalTotalsHtml(sections = [], serviceCharge = 0, serviceChargePercent = 0, docTotal = 0, discountRecords = [], discountsTotal = 0) {
+  _fiscalTotalsHtml(sections = [], serviceCharge = 0, serviceChargePercent = 0, docTotal = 0, discountRecords = [], discountsTotal = 0, rounding = null) {
+    const r = rounding || calculateCeilingRoundOff(docTotal);
     const money = value => `₹${(Number(value) || 0).toFixed(2)}`;
     const discountRows = Number(discountsTotal) > 0
       ? `<div style="display:flex;justify-content:space-between;font-weight:400;"><span>TOTAL DISCOUNTS:</span><span>-${money(discountsTotal)}</span></div>${(discountRecords || []).map(d => `<div style="font-size:0.75rem;text-align:right;color:#333;">• ${d.reason || d.discountType || 'Discount'}${Number(d.discountPercent) > 0 ? ` (${Number(d.discountPercent)}%)` : ''}: -${money(d.discountAmount)}</div>`).join('')}`
@@ -257,7 +273,8 @@ export class TaxInvoicePrintModal {
       return `<div style="margin:4px 0;padding:3px 0;border-top:1px solid #999;"><div style="font-weight:400;text-transform:uppercase;margin-bottom:2px;">${label}</div><div style="display:flex;justify-content:space-between;"><span>Section Subtotal:</span><span>${money(s.subtotal)}</span></div>${Number(s.discounts)>0?`<div style="display:flex;justify-content:space-between;"><span>Discount:</span><span>-${money(s.discounts)}</span></div>`:''}<div style="display:flex;justify-content:space-between;font-weight:400;"><span>Taxable Value:</span><span>${money(s.taxableAmount)}</span></div>${taxRows}${otherCharges}<div style="display:flex;justify-content:space-between;font-weight:400;border-top:1px solid #777;margin-top:4px;padding-top:3px;"><span>Section Total:</span><span>${money(s.sectionTotal)}</span></div></div>`;
     }).join('');
     const chargeRow = Number(serviceCharge)>0 ? `<div style="display:flex;justify-content:space-between;border-top:1px solid #999;padding-top:5px;margin-top:5px;"><span>SERVICE CHARGE (${Number(serviceChargePercent)||0}%):</span><span>${money(serviceCharge)}</span></div>` : '';
-    return `<div style="border-top:1px dashed #000;border-bottom:1px dashed #000;padding:4px 0;margin-bottom:5px;font-size:0.75rem;">${discountRows}${sectionRows}${chargeRow}<div style="display:flex;justify-content:space-between;font-size:0.95rem;font-weight:400;border-top:1px solid #777;margin-top:4px;padding-top:3px;"><span>GRAND TOTAL:</span><span>${money(docTotal)}</span></div></div>`;
+    const roundRows = Number(r.roundOffAmount)>0 ? `<div style="display:flex;justify-content:space-between;border-top:1px dotted #999;padding-top:3px;margin-top:3px;"><span>BILL TOTAL:</span><span>${money(r.billTotalBeforeRounding)}</span></div><div style="display:flex;justify-content:space-between;"><span>ROUND OFF:</span><span>+${money(r.roundOffAmount)}</span></div>` : '';
+    return `<div style="border-top:1px dashed #000;border-bottom:1px dashed #000;padding:4px 0;margin-bottom:5px;font-size:0.75rem;">${discountRows}${sectionRows}${chargeRow}${roundRows}<div style="display:flex;justify-content:space-between;font-size:0.95rem;font-weight:400;border-top:1px solid #777;margin-top:4px;padding-top:3px;"><span>TOTAL PAYABLE:</span><span>${money(r.grandTotalPayable)}</span></div></div>`;
   }
 
   /**
@@ -270,8 +287,12 @@ export class TaxInvoicePrintModal {
       name, gstin, fssai, address, phone, title, invoiceNo, isDraft,
       tableNo, tableCode, waiterName, isPaid,
       sections, items, grossSales, discountsTotal, discountRecords, taxableAmount,
-      taxLines, charges, serviceCharge, serviceChargePercent, docTotal, barInvoiceNo, settlementId
+      taxLines, charges, serviceCharge, serviceChargePercent, docTotal, barInvoiceNo, settlementId,
+      billTotalBeforeRounding, roundOffAmount, grandTotalPayable
     } = o;
+    const rounding = (grandTotalPayable != null && Number(grandTotalPayable) > 0 && billTotalBeforeRounding != null)
+      ? { billTotalBeforeRounding: Number(billTotalBeforeRounding), roundOffAmount: Number(roundOffAmount || 0), grandTotalPayable: Number(grandTotalPayable) }
+      : calculateCeilingRoundOff(docTotal);
 
     const itemRows = (sections && sections.length) ? this._itemsTableHtml({ items }, sections) : this._itemsTableHtml({ items }, []);
 
@@ -315,7 +336,7 @@ export class TaxInvoicePrintModal {
           ${itemRows}
         </table>
 
-${this.provisional && sections && sections.some(section => section && Array.isArray(section.items) && section.items.length) ? this._fiscalTotalsHtml(sections, serviceCharge, serviceChargePercent, docTotal, discountRecords, discountsTotal) : `        <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; padding:8px 0; margin-bottom:12px; font-size:0.75rem;">
+${this.provisional && sections && sections.some(section => section && Array.isArray(section.items) && section.items.length) ? this._fiscalTotalsHtml(sections, serviceCharge, serviceChargePercent, docTotal, discountRecords, discountsTotal, rounding) : `        <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; padding:8px 0; margin-bottom:12px; font-size:0.75rem;">
           <div style="display:flex; justify-content:space-between;"><span>GROSS SUBTOTAL:</span> <span>₹${(grossSales || 0).toFixed(2)}</span></div>
           ${(discountsTotal > 0) ? `
             <div style="display:flex; justify-content:space-between; font-weight:400;"><span>LESS DISCOUNTS:</span> <span>-₹${(discountsTotal || 0).toFixed(2)}</span></div>
@@ -328,7 +349,10 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
             <div style="display:flex; justify-content:space-between;"><span>${String(c.type || '').replace('_', ' ')} (${c.rate}%):</span> <span>₹${(c.amount || 0).toFixed(2)}</span></div>`).join('')}
           ${(!(charges || []).length && serviceCharge > 0) ? `
             <div style="display:flex; justify-content:space-between;"><span>SERVICE CHARGE:</span> <span>₹${(serviceCharge || 0).toFixed(2)}</span></div>` : ''}
-          <div style="display:flex; justify-content:space-between; font-size:0.95rem; font-weight:400; border-top:2px solid #000; margin-top:6px; padding-top:6px;"><span>GRAND TOTAL:</span> <span>₹${(docTotal || 0).toFixed(2)}</span></div>
+          ${rounding.roundOffAmount > 0 ? `
+            <div style="display:flex; justify-content:space-between; border-top:1px dotted #000; padding-top:4px; margin-top:4px;"><span>BILL TOTAL:</span> <span>₹${rounding.billTotalBeforeRounding.toFixed(2)}</span></div>
+            <div style="display:flex; justify-content:space-between;"><span>ROUND OFF:</span> <span>+₹${rounding.roundOffAmount.toFixed(2)}</span></div>` : ''}
+          <div style="display:flex; justify-content:space-between; font-size:0.95rem; font-weight:400; border-top:2px solid #000; margin-top:6px; padding-top:6px;"><span>TOTAL PAYABLE:</span> <span>₹${rounding.grandTotalPayable.toFixed(2)}</span></div>
         </div>`}
 
         ${barInvoiceNo ? `
@@ -388,6 +412,7 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
       sections: sections, items: m.items, grossSales: m.grossSales, discountsTotal: m.discountsTotal,
       discountRecords: m.discountRecords, taxableAmount: m.taxableAmount, taxLines: m.taxLines,
       charges: m.charges, serviceCharge: m.serviceCharge, serviceChargePercent: m.serviceChargePercent, docTotal: m.grandTotal,
+      billTotalBeforeRounding: m.billTotalBeforeRounding, roundOffAmount: m.roundOffAmount, grandTotalPayable: m.grandTotalPayable,
       barInvoiceNo, settlementId
     });
   }

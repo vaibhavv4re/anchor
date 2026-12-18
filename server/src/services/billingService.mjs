@@ -5,26 +5,15 @@
 import { randomUUID, createHash } from "node:crypto";
 import { taxConfigurationModel } from "../../../businessos/platform/accounting/taxConfigurationModel.js";
 import { calculateSplitInvoiceTotals } from "../../../businessos/platform/billing/invoiceModel.js";
+import { calculateCeilingRoundOff } from "../../../businessos/platform/billing/billReportingUtils.js";
 import { getIstFinancialYear } from "../utils/istDate.mjs";
 
 const roundMoney = v => Math.round((Number(v) || 0) * 100) / 100;
 
+export { calculateCeilingRoundOff };
+
 export function getCurrentFinancialYear(date = new Date()) {
   return getIstFinancialYear(date);
-}
-
-/**
- * Integer-paise ceiling round-off to the next whole rupee.
- */
-export function calculateCeilingRoundOff(amountBeforeRounding) {
-  const beforePaise = Math.max(0, Math.round((Number(amountBeforeRounding) || 0) * 100));
-  const payablePaise = Math.ceil(beforePaise / 100) * 100;
-  const roundOffPaise = payablePaise - beforePaise;
-  return {
-    billTotalBeforeRounding: beforePaise / 100,
-    roundOffAmount: roundOffPaise / 100,
-    grandTotalPayable: payablePaise / 100
-  };
 }
 
 /**
