@@ -89,6 +89,25 @@ export class LanDataAdapter {
     if (item.menu_item_id && !item.menuItemId) item.menuItemId = item.menu_item_id;
     if (item.inventory_item_code && !item.inventoryItemCode) item.inventoryItemCode = item.inventory_item_code;
     if (item.inventory_item_name && !item.inventoryItemName) item.inventoryItemName = item.inventory_item_name;
+    if (item.revision_number !== undefined && item.revisionNumber === undefined) item.revisionNumber = Number(item.revision_number);
+    if (item.revision_status && !item.revisionStatus) item.revisionStatus = item.revision_status;
+    if (item.invoice_status && !item.invoiceStatus) item.invoiceStatus = item.invoice_status;
+    if (item.payment_status && !item.paymentStatus) item.paymentStatus = item.payment_status;
+    if (item.created_at && !item.createdAt) item.createdAt = item.created_at;
+    if (item.updated_at && !item.updatedAt) item.updatedAt = item.updated_at;
+    if (item.issued_at && !item.issuedAt) item.issuedAt = item.issued_at;
+    if (item.finalized_at && !item.finalizedAt) item.finalizedAt = item.finalized_at;
+    if (item.received_at && !item.receivedAt) item.receivedAt = item.received_at;
+    if (item.received_by && !item.receivedBy) item.receivedBy = item.received_by;
+    if (item.received_by_name && !item.receivedByName) item.receivedByName = item.received_by_name;
+    if (!item.receivedAt && item.receivedBy && item.createdAt) item.receivedAt = item.createdAt;
+    if (item.payment_method && !item.paymentMethod) item.paymentMethod = item.payment_method;
+    if (item.reference_no && !item.referenceNo) item.referenceNo = item.reference_no;
+    if (item.settlement_id && !item.settlementId) item.settlementId = item.settlement_id;
+    if (item.correlation_id && !item.correlationId) item.correlationId = item.correlation_id;
+    if (item.cashier_id && !item.cashierId) item.cashierId = item.cashier_id;
+    if (item.cashier_name && !item.cashierName) item.cashierName = item.cashier_name;
+    if (item.settled_by && !item.settledBy) item.settledBy = item.settled_by;
     return item;
   }
 

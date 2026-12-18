@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hashPin, verifyPin, issueToken, tokenHash, generateDeviceSecret, hashSecret, verifySecret } from "./security.mjs";
 import { normalizeRoleId } from "../../businessos/platform/authorization/roleCatalog.js";
 import { resolveMenuVariant, resolveEffectiveUnitPrice } from "./services/menuPricingService.mjs";
-import { computeSessionBillPreview, generateBillRevision, settleSessionAndIssueInvoices } from "./services/billingService.mjs";
+import { computeSessionBillPreview, generateBillRevision, issueSessionInvoices, settleSessionAndIssueInvoices } from "./services/billingService.mjs";
 import {
   postStockOperation,
   consumeInventoryForReadyTicket,
@@ -581,15 +581,15 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const sessionId=sessionPatchMatch[1];
       const body=await readJson(request);
       const requestedBillStatus=body.billStatus!==undefined?String(body.billStatus).toUpperCase():(body.bill_status!==undefined?String(body.bill_status).toUpperCase():null);
-      if(requestedBillStatus&&["PAID","SETTLED"].includes(requestedBillStatus)){
-        return send(response,403,{error:"BILL_SETTLEMENT_REQUIRED",message:"Bill settlement must use /api/sessions/:id/settle"});
-      }
       const updated=await database.transaction(async client=>{
         const cur=await client.query("SELECT * FROM anchor_local_table_sessions WHERE tenant_id=$1 AND id=$2 FOR UPDATE",[actor.tenant_id,sessionId]);
         if(!cur.rowCount)throw httpError(404,"SESSION_NOT_FOUND");
         const prev=cur.rows[0];
         const prevStatus=String(prev.status||"OPEN").toUpperCase();
         const prevBillStatus=String(prev.bill_status||"UNBILLED").toUpperCase();
+        if(requestedBillStatus&&["PAID","SETTLED"].includes(requestedBillStatus)&&prevBillStatus!==requestedBillStatus){
+          throw httpError(403,"BILL_SETTLEMENT_REQUIRED");
+        }
         const nextStatus=body.status!==undefined?String(body.status).toUpperCase():prevStatus;
         const nextBillStatus=requestedBillStatus||prevBillStatus;
         if(role==="role-waiter"){
@@ -976,14 +976,28 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const role=normalizeRoleId(actor.role_id);
       if(!["role-cashier","role-retail-manager","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
       const body=await readJson(request);
+      const targetSessionId=body.sessionId||body.session_id||null;
+      if(targetSessionId){
+        const issued=await database.transaction(client=>issueSessionInvoices(client,{
+          tenantId:actor.tenant_id,
+          actorId:actor.staff_id,
+          actorName:actor.name,
+          sessionId:String(targetSessionId),
+          discountRecords:Array.isArray(body.discountRecords)?body.discountRecords:null,
+          includeServiceCharge:body.includeServiceCharge!==undefined?Boolean(body.includeServiceCharge):null,
+          correlationId:body.correlationId||body.idempotencyKey||null
+        }));
+        emit(actor.tenant_id,"SESSION_SETTLED",{invoiceId:issued.invoices[0]?.id||null,sessionId:String(targetSessionId)});
+        return send(response,201,{invoice:issued.invoices[0]||null,invoices:issued.invoices,billRevision:issued.billRevision});
+      }
       const invId=String(body.id||body.invoiceId||`inv_${randomUUID().slice(0,8)}`);
       await database.query(
         `INSERT INTO anchor_local_invoices (id,tenant_id,session_id,bill_revision_id,invoice_number,bill_number,bill_class,grand_total,status,data)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)
          ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,grand_total=EXCLUDED.grand_total,data=EXCLUDED.data`,
-        [invId,actor.tenant_id,body.sessionId||body.session_id||null,body.billRevisionId||body.bill_revision_id||null,String(body.invoiceNumber||body.invoice_number||invId),body.billNumber||body.bill_number||null,String(body.billClass||body.bill_class||"FOOD"),Number(body.grandTotal||body.grand_total||0),String(body.status||"ISSUED"),JSON.stringify(body)]
+        [invId,actor.tenant_id,null,body.billRevisionId||body.bill_revision_id||null,String(body.invoiceNumber||body.invoice_number||invId),body.billNumber||body.bill_number||null,String(body.billClass||body.bill_class||"FOOD"),Number(body.grandTotal||body.grand_total||0),String(body.status||"ISSUED"),JSON.stringify(body)]
       );
-      emit(actor.tenant_id,"SESSION_SETTLED",{invoiceId:invId,sessionId:body.sessionId||body.session_id||null});
+      emit(actor.tenant_id,"SESSION_SETTLED",{invoiceId:invId,sessionId:null});
       return send(response,201,{invoice:{...body,id:invId}});
     }
 

@@ -628,7 +628,7 @@ export class CashierWorkspaceView {
             </div>
           </div>
           <div style="max-width:360px; margin-left:auto; font-size:0.72rem; color:var(--text-muted); text-align:right; margin-top:6px;">
-            Gross ${money(grossSales)}${discountsTotal > 0 ? ` − discounts ${money(discountsTotal)}` : ''} • one payment settles Food + Bar
+            Gross ${money(grossSales)}${discountsTotal > 0 ? ` − discounts ${money(discountsTotal)}` : ''} • One payment settles this bill
           </div>
         </div>`;
     }
@@ -734,11 +734,17 @@ export class CashierWorkspaceView {
             <span style="font-size:0.85rem; font-weight:700; color:var(--text-secondary);">Financial Snapshot:</span>
             ${revisions.length > 0 ? `
               <select id="select-revision-version" class="input-field" style="padding:4px 10px; font-size:0.85rem; font-weight:700; width:auto; border-color:var(--accent-primary);">
-                ${revisions.map((r, idx) => `
+                ${revisions.map((r, idx) => {
+                  const revNo = r.revisionNumber ?? r.revision_number ?? (idx + 1);
+                  const revStatus = r.revisionStatus ?? r.revision_status ?? 'GENERATED';
+                  const revTotal = Number(r.grandTotal ?? r.grand_total ?? 0);
+                  const revDate = new Date(r.createdAt || r.created_at || r.finalizedAt || r.finalized_at || '');
+                  const revTime = Number.isFinite(revDate.getTime()) ? revDate.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) : '';
+                  return `
                   <option value="${idx}" ${activeRev && activeRev.id === r.id ? 'selected' : ''}>
-                    Revision ${r.revisionNumber} (${r.revisionStatus}) - ₹${r.grandTotal.toFixed(2)} [${new Date(r.createdAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}]
-                  </option>
-                `).join('')}
+                    Revision ${revNo} (${revStatus}) - ₹${revTotal.toFixed(2)}${revTime ? ` [${revTime}]` : ''}
+                  </option>`;
+                }).join('')}
               </select>
             ` : `<span class="badge badge-info">Revision 1 (Draft)</span>`}
           </div>
@@ -759,12 +765,16 @@ export class CashierWorkspaceView {
           </div>
         ` : ''}
 
-        ${payments.length ? `
+        ${payments.length ? (() => {
+          const payDate = new Date(payment.receivedAt || payment.received_at || payment.createdAt || payment.created_at || '');
+          const payTime = Number.isFinite(payDate.getTime()) ? payDate.toLocaleTimeString() : '';
+          const payCashier = payment.receivedByName || payment.received_by_name || 'Cashier';
+          return `
           <div class="card" style="background:#10b98115; border:1px solid #10b981; padding:12px 16px; border-radius:6px; font-size:0.85rem; color:#10b981; font-weight:700;">
-            🟢 ${payments.length > 1 ? 'Split payment' : 'Payment'} of <strong>₹${paidTotal.toFixed(2)}</strong> settled via <strong>${paymentMethods}</strong> (Invoice ${payment.invoiceNumber}) by ${payment.receivedByName} on ${new Date(payment.receivedAt).toLocaleTimeString()}.
+            🟢 ${payments.length > 1 ? 'Split payment' : 'Payment'} of <strong>₹${paidTotal.toFixed(2)}</strong> settled via <strong>${paymentMethods}</strong> (Invoice ${payment.invoiceNumber}) by ${payCashier}${payTime ? ` on ${payTime}` : ''}.
             ${payments.length > 1 ? `<div style="margin-top:6px; font-weight:600;">${payments.map(p => `${p.paymentMethod}: ₹${Number(p.amount).toFixed(2)}${p.referenceNo ? ' · ' + p.referenceNo : ''}`).join(' | ')}</div>` : ''}
-          </div>
-        ` : ''}
+          </div>`;
+        })() : ''}
 
         ${!isIssued && !isPaid && !isRecalled ? `
           <div class="card" style="padding:14px 16px; border:1px solid var(--border-subtle); background:var(--bg-surface-2); border-radius:8px; display:flex; flex-direction:column; gap:10px;">
@@ -1345,11 +1355,15 @@ export class CashierWorkspaceView {
       const outstanding=comp?0:Math.max(0,Math.round((billValue-allCollected-waived)*100)/100);
       const status=comp?'COMPLIMENTARY':outstanding<=.01?(waived>0?'SETTLED WITH WAIVER':'PAID'):allCollected>0?'PARTIAL':'UNPAID';
       const guest=Number(g.session.guestCount??g.session.guest_count)||0;
+      const paymentCashier=allSessionPayments.map(p=>p.receivedByName||p.received_by_name).find(Boolean);
+      const waiverCashier=waivers.map(w=>w.cashierName||w.cashier_name).find(Boolean);
+      const invoiceCashier=invs.map(i=>i.cashierName||i.cashier_name).find(Boolean);
+      const revCashier=latest.cashierName||latest.cashier_name;
       return {...g,invs,latest,comp,billValue,collected:allCollected,waivers,waived,outstanding,status,settlementStatus:status,guest,periodPayments,selectedPayments,
         invoiceIntegrity:fiscalStatus,foodInvoice:fiscalStatus.foodInvoice,barInvoice:fiscalStatus.barInvoice,
         discount:invs.reduce((n,i)=>n+Number(i.discountsTotal||0),0),
         paymentMethods:Array.from(new Set(allSessionPayments.map(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()))),
-        cashier:invs[0]?.cashierName||'—',billFinalizedAt:latest.finalizedAt||latest.finalized_at||latest.createdAt||latest.created_at||'',foodIssuedAt:fiscalStatus.foodInvoice?.issuedAt||fiscalStatus.foodInvoice?.issued_at||fiscalStatus.foodInvoice?.createdAt||fiscalStatus.foodInvoice?.created_at||'',barIssuedAt:fiscalStatus.barInvoice?.issuedAt||fiscalStatus.barInvoice?.issued_at||fiscalStatus.barInvoice?.createdAt||fiscalStatus.barInvoice?.created_at||''};
+        cashier:paymentCashier||waiverCashier||invoiceCashier||revCashier||'—',billFinalizedAt:latest.finalizedAt||latest.finalized_at||latest.createdAt||latest.created_at||'',foodIssuedAt:fiscalStatus.foodInvoice?.issuedAt||fiscalStatus.foodInvoice?.issued_at||fiscalStatus.foodInvoice?.createdAt||fiscalStatus.foodInvoice?.created_at||'',barIssuedAt:fiscalStatus.barInvoice?.issuedAt||fiscalStatus.barInvoice?.issued_at||fiscalStatus.barInvoice?.createdAt||fiscalStatus.barInvoice?.created_at||''};
     }).filter(r=>(method==='ALL'||r.selectedPayments.length>0)&&(!q||[r.invs.map(i=>i.invoiceNumber).join(' '),r.invs[0]?.billNumber,r.sid,r.session.tableNumber,r.cashier].some(v=>String(v??'').toLowerCase().includes(q))));
     const reportSessionIds=new Set(rows.map(r=>r.sid));
     const periodReportPayments=payments.filter(p=>reportSessionIds.has(p.sessionId||p.session_id)&&(method==='ALL'||String(p.paymentMethod||p.payment_method||'').toUpperCase()===method));

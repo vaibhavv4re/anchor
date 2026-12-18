@@ -237,4 +237,29 @@ test("Phase D (D-04 & D-01, PostgreSQL 16 isolated schema): register integrity, 
   assert.ok(receiptRetryRes.status === 200 || receiptRetryRes.status === 201);
   const settCount = await db.query("SELECT COUNT(*)::int AS cnt FROM anchor_local_settlements WHERE tenant_id=$1", [tenantId]);
   assert.equal(settCount.rows[0].cnt, 2);
+
+  // 6. Pre-issued invoice (via POST /api/invoices) settled via POST /api/sessions/:id/settle must reuse invoice without 23505
+  const tbl3Id = `tbl3_pd_${suffix}`;
+  const sess3Id = `sess3_pd_${suffix}`;
+  await db.query("INSERT INTO anchor_local_tables (id, tenant_id, area_id, table_code, table_number, status) VALUES ($1,$2,$3,'T-D3',73,'OCCUPIED')", [tbl3Id, tenantId, areaId]);
+  await db.query("INSERT INTO anchor_local_table_sessions (id, tenant_id, table_id, table_code, table_number, pricing_mode, status, bill_status, opened_by) VALUES ($1,$2,$3,'T-D3',73,'AC','BILL_GENERATED','GENERATED',$4)", [sess3Id, tenantId, tbl3Id, cashierId]);
+  await makeOrder(sess3Id, `ord3_${suffix}`);
+  const preInvRes = await fetch(`${baseUrl}/api/invoices`, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({ sessionId: sess3Id, includeServiceCharge: false })
+  });
+  assert.equal(preInvRes.status, 201);
+  const preInv = await preInvRes.json();
+  assert.equal(preInv.invoice.billClass, "FOOD");
+  assert.match(preInv.invoice.invoiceNumber, /^INV\//);
+  const s3Res = await fetch(`${baseUrl}/api/sessions/${sess3Id}/settle`, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({ idempotencyKey: `settle_s3_${suffix}`, entries: [{ paymentMethod: "UPI", amount: 852 }], includeServiceCharge: false })
+  });
+  const s3 = await s3Res.json();
+  assert.equal(s3Res.status, 201, JSON.stringify(s3));
+  assert.equal(s3.invoices[0].id, preInv.invoice.id);
+  assert.equal(s3.invoices[0].invoiceNumber, preInv.invoice.invoiceNumber);
 });

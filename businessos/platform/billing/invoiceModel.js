@@ -269,10 +269,17 @@ class InvoiceModel {
     const foodSec = sections.find(s => s && s.section === 'FOOD' && Array.isArray(s.items) && s.items.length);
     const barSec = sections.find(s => s && s.section === 'BAR' && Array.isArray(s.items) && s.items.length);
 
-    // No bar (or no food) -> a single consolidated GST invoice is correct.
+    // Single-domain bill -> issue one invoice classified as BAR (Excise VAT) or FOOD (GST).
     if (!barSec || !foodSec) {
+      const isBarOnly = Boolean(barSec && !foodSec);
       const inv = this.issueInvoice({ sessionId, cashierId, cashierName, tenantId: targetTenantId, _skipMixedRouting: true });
-      return { settlementId: inv.correlationId, combinedGrandTotal: inv.grandTotal, foodInvoice: inv, barInvoice: null, invoices: [inv] };
+      return {
+        settlementId: inv.correlationId,
+        combinedGrandTotal: inv.grandTotal,
+        foodInvoice: isBarOnly ? null : inv,
+        barInvoice: isBarOnly ? inv : null,
+        invoices: [inv]
+      };
     }
 
     const primaryTenant = tenantModel.getPrimaryTenant() || {};
@@ -519,7 +526,15 @@ class InvoiceModel {
       cid = (latestRevision && latestRevision.correlationId) ? latestRevision.correlationId : ('CID-' + Math.floor(10000 + Math.random() * 90000));
     }
     const primaryTenant = tenantModel.getPrimaryTenant() || {};
-    const seqObj = this.generateNextInvoiceSequence('POS', targetTenantId);
+    const revSections = Array.isArray(latestRevision.fiscalSections) ? latestRevision.fiscalSections : [];
+    const hasFoodSec = revSections.some(s => s && s.section === 'FOOD' && Array.isArray(s.items) && s.items.length > 0);
+    const hasBarSec = revSections.some(s => s && s.section === 'BAR' && Array.isArray(s.items) && s.items.length > 0);
+    let singleClass = (hasBarSec && !hasFoodSec) ? 'BAR' : 'FOOD';
+    if (!revSections.length && Array.isArray(latestRevision.items) && latestRevision.items.length) {
+      const allBar = latestRevision.items.every(it => /BAR|LIQUOR|EXCISE|VAT/i.test(String(it.routing || it.taxCategoryCode || it.taxType || '')));
+      if (allBar) singleClass = 'BAR';
+    }
+    const seqObj = this.generateNextInvoiceSequence(singleClass === 'BAR' ? 'BAR' : 'POS', targetTenantId);
     const now = new Date().toISOString();
 
     const invoiceRecord = {
@@ -533,11 +548,14 @@ class InvoiceModel {
       invoiceSequence: seqObj.invoiceSequence,
       invoiceNumber: seqObj.invoiceNumber,
       invoice_number: seqObj.invoiceNumber,
+      billClass: singleClass,
+      documentTitle: singleClass === 'BAR' ? 'BAR BILL (EXCISE VAT)' : 'TAX INVOICE (RESTAURANT)',
 
       // Associated Operational Objects
       sessionId,
       session_id: sessionId,
       billNumber: latestRevision.billNumber,
+      billRevisionId: latestRevision.id,
       revisionId: latestRevision.id,
       revisionNumber: latestRevision.revisionNumber,
       tableNumber: latestRevision.tableNumber,

@@ -202,9 +202,13 @@ export async function generateBillRevision(client, { tenantId, actorId, sessionI
   const billNumber = prevRes.rowCount ? prevRes.rows[0].bill_number : `BILL-${Date.now().toString(36).toUpperCase()}`;
   const revisionNumber = prevRes.rowCount ? prevRes.rows[0].max_rev + 1 : 1;
   const revId = `rev-${randomUUID()}`;
+  const nowIso = new Date().toISOString();
   const payload = {
     id: revId, tenantId, sessionId, tableCode: sessRes.rows[0].table_code,
-    billNumber, revisionNumber, items, discountRecords, ...taxResult
+    billNumber, revisionNumber,
+    revisionStatus: "GENERATED", invoiceStatus: "NOT_ISSUED", paymentStatus: "UNPAID",
+    createdAt: nowIso,
+    items, discountRecords, ...taxResult
   };
 
   await client.query(
@@ -254,6 +258,146 @@ export function buildSettlementFingerprint({
     complimentaryReason: String(complimentaryReason || "").trim()
   };
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
+export async function issueAuthoritativeInvoicesForRevision(client, {
+  tenantId,
+  sessionId,
+  rev,
+  correlationId = null,
+  actorId = null,
+  actorName = null
+}) {
+  const fy = getCurrentFinancialYear();
+  const fiscalSecs = Array.isArray(rev.fiscalSections) ? rev.fiscalSections : [];
+  const foodSec = fiscalSecs.find(s => s.section === "FOOD") || null;
+  const barSec = fiscalSecs.find(s => s.section === "BAR") || null;
+  const hasFood = Boolean(foodSec && foodSec.items.length > 0);
+  const hasBar = Boolean(barSec && barSec.items.length > 0);
+  const split = calculateSplitInvoiceTotals(foodSec || {}, barSec || {}, rev.serviceChargeAmount || 0);
+  const isSplit = hasFood && hasBar;
+  const expectedClasses = isSplit ? ["FOOD", "BAR"] : [hasBar ? "BAR" : "FOOD"];
+
+  // Fail closed if an existing ISSUED invoice for this session has an incompatible bill_class
+  const allIssuedRes = await client.query(
+    `SELECT id, invoice_number, bill_class
+     FROM anchor_local_invoices
+     WHERE tenant_id=$1 AND session_id=$2 AND status='ISSUED'
+     FOR UPDATE`,
+    [tenantId, sessionId]
+  );
+  const incompatible = (allIssuedRes.rows || []).filter(r => !expectedClasses.includes(String(r.bill_class || "").toUpperCase()));
+  if (incompatible.length > 0) {
+    const e = new Error(`INVOICE_CLASS_MISMATCH: existing ${incompatible[0].bill_class} invoice ${incompatible[0].invoice_number} conflicts with expected ${expectedClasses.join("+")}`);
+    e.status = 409;
+    e.code = "INVOICE_CLASS_MISMATCH";
+    throw e;
+  }
+
+  const invoices = [];
+  const createInvoice = async (billClass, sec, total, svcCharge, prefix) => {
+    const existingClassInv = await client.query(
+      `SELECT id, invoice_number, data
+       FROM anchor_local_invoices
+       WHERE tenant_id=$1 AND session_id=$2 AND bill_class=$3 AND status='ISSUED'
+       LIMIT 1 FOR UPDATE`,
+      [tenantId, sessionId, billClass]
+    );
+    const reusedRow = existingClassInv.rows?.[0] || null;
+    const invNo = reusedRow ? reusedRow.invoice_number : await allocateInvoiceNumber(client, tenantId, fy, prefix);
+    const invId = reusedRow ? reusedRow.id : `inv-${randomUUID()}`;
+    const invRoundOff = isSplit ? 0 : rev.roundOffAmount;
+    const invPayable = isSplit ? total : rev.grandTotalPayable;
+    const invData = {
+      ...(reusedRow?.data && typeof reusedRow.data === "object" ? reusedRow.data : {}),
+      id: invId, tenantId, sessionId, billRevisionId: rev.id, billNumber: rev.billNumber,
+      invoiceNumber: invNo, billClass, financialYear: fy, tableCode: rev.tableCode,
+      items: sec.items, grossSales: sec.subtotal, discountsTotal: sec.discounts,
+      taxableAmount: sec.taxableAmount, totalTax: sec.totalTax,
+      serviceChargeAmount: svcCharge, grandTotal: total,
+      billTotalBeforeRounding: isSplit ? total : rev.billTotalBeforeRounding,
+      roundOffAmount: invRoundOff,
+      grandTotalPayable: invPayable,
+      settlementBillTotalBeforeRounding: rev.billTotalBeforeRounding,
+      settlementRoundOffAmount: rev.roundOffAmount,
+      settlementGrandTotalPayable: rev.grandTotalPayable,
+      roundOffAllocationPolicy: isSplit ? "SETTLEMENT_LEVEL_UNALLOCATED_TO_SPLIT_INVOICE" : "CEILING_WHOLE_RUPEE",
+      cashierId: reusedRow?.data?.cashierId || actorId || null,
+      cashierName: reusedRow?.data?.cashierName || actorName || null,
+      status: "ISSUED", correlationId: correlationId || reusedRow?.data?.correlationId || null,
+      issuedAt: reusedRow?.data?.issuedAt || new Date().toISOString()
+    };
+    if (reusedRow) {
+      await client.query(
+        `UPDATE anchor_local_invoices
+         SET bill_revision_id=$1, bill_number=$2, financial_year=$3,
+             gross_sales=$4, discounts_total=$5, taxable_amount=$6, tax_total=$7,
+             service_charge_amount=$8, grand_total=$9,
+             bill_total_before_rounding=$10, round_off_amount=$11, grand_total_payable=$12,
+             correlation_id=COALESCE($13, correlation_id), data=$14::jsonb
+         WHERE id=$15 AND tenant_id=$16`,
+        [rev.id, rev.billNumber, fy, sec.subtotal, sec.discounts, sec.taxableAmount, sec.totalTax, svcCharge, total, invData.billTotalBeforeRounding, invRoundOff, invPayable, correlationId, JSON.stringify(invData), invId, tenantId]
+      );
+    } else {
+      await client.query(
+        `INSERT INTO anchor_local_invoices
+         (id, tenant_id, session_id, bill_revision_id, invoice_number, bill_number, bill_class, financial_year, gross_sales, discounts_total, taxable_amount, tax_total, service_charge_amount, grand_total, bill_total_before_rounding, round_off_amount, grand_total_payable, status, correlation_id, data)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'ISSUED',$18,$19::jsonb)`,
+        [invId, tenantId, sessionId, rev.id, invNo, rev.billNumber, billClass, fy, sec.subtotal, sec.discounts, sec.taxableAmount, sec.totalTax, svcCharge, total, invData.billTotalBeforeRounding, invRoundOff, invPayable, correlationId, JSON.stringify(invData)]
+      );
+    }
+    invoices.push(invData);
+  };
+
+  if (hasFood && hasBar) {
+    await createInvoice("FOOD", foodSec, split.foodGrandTotal, split.foodServiceChargeAmount, "INV");
+    await createInvoice("BAR", barSec, split.barGrandTotal, split.barServiceChargeAmount, "BAR");
+  } else if (hasBar) {
+    await createInvoice("BAR", barSec, rev.grandTotal, rev.serviceChargeAmount, "BAR");
+  } else {
+    await createInvoice("FOOD", foodSec, rev.grandTotal, rev.serviceChargeAmount, "INV");
+  }
+  return { invoices, isSplit, split, expectedClasses };
+}
+
+export async function issueSessionInvoices(client, {
+  tenantId,
+  actorId,
+  actorName = null,
+  sessionId,
+  discountRecords = null,
+  includeServiceCharge = null,
+  correlationId = null
+}) {
+  const sessRes = await client.query(
+    "SELECT id, status, bill_status FROM anchor_local_table_sessions WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
+    [sessionId, tenantId]
+  );
+  if (!sessRes.rowCount) { const e = new Error("SESSION_NOT_FOUND"); e.status = 404; throw e; }
+
+  const latestRevRes = await client.query(
+    "SELECT id, data FROM anchor_local_bill_revisions WHERE tenant_id=$1 AND session_id=$2 ORDER BY revision_number DESC LIMIT 1 FOR UPDATE",
+    [tenantId, sessionId]
+  );
+  let rev = latestRevRes.rows?.[0]?.data || null;
+  if (!rev || Array.isArray(discountRecords) || includeServiceCharge !== null) {
+    const baseDiscounts = Array.isArray(discountRecords)
+      ? discountRecords
+      : (Array.isArray(rev?.discountRecords) ? rev.discountRecords : []);
+    const baseSvc = includeServiceCharge !== null
+      ? Boolean(includeServiceCharge)
+      : (rev ? rev.serviceChargeApplied !== false : true);
+    rev = await generateBillRevision(client, { tenantId, actorId, sessionId, discountRecords: baseDiscounts, includeServiceCharge: baseSvc });
+  }
+
+  const issued = await issueAuthoritativeInvoicesForRevision(client, { tenantId, sessionId, rev, correlationId, actorId, actorName });
+  await client.query(
+    `UPDATE anchor_local_bill_revisions
+     SET invoice_status='ISSUED', data = COALESCE(data, '{}'::jsonb) || '{"invoiceStatus":"ISSUED"}'::jsonb, updated_at=NOW()
+     WHERE id=$1`,
+    [rev.id]
+  );
+  return { billRevision: rev, ...issued };
 }
 
 export async function settleSessionAndIssueInvoices(client, {
@@ -387,54 +531,16 @@ export async function settleSessionAndIssueInvoices(client, {
   const waivedAmount = roundMoney(waivedPaise / 100);
   const complimentaryAmount = roundMoney(complimentaryPaise / 100);
 
-  const fy = getCurrentFinancialYear();
-  const fiscalSecs = Array.isArray(rev.fiscalSections) ? rev.fiscalSections : [];
-  const foodSec = fiscalSecs.find(s => s.section === "FOOD") || null;
-  const barSec = fiscalSecs.find(s => s.section === "BAR") || null;
-  const hasFood = Boolean(foodSec && foodSec.items.length > 0);
-  const hasBar = Boolean(barSec && barSec.items.length > 0);
-  const split = calculateSplitInvoiceTotals(foodSec || {}, barSec || {}, rev.serviceChargeAmount || 0);
-  const isSplit = hasFood && hasBar;
+  const { invoices } = await issueAuthoritativeInvoicesForRevision(client, {
+    tenantId,
+    sessionId,
+    rev,
+    correlationId,
+    actorId,
+    actorName
+  });
 
-  const invoices = [];
-  const createInvoice = async (billClass, sec, total, svcCharge, prefix) => {
-    const invNo = await allocateInvoiceNumber(client, tenantId, fy, prefix);
-    const invId = `inv-${randomUUID()}`;
-    const invRoundOff = isSplit ? 0 : rev.roundOffAmount;
-    const invPayable = isSplit ? total : rev.grandTotalPayable;
-    const invData = {
-      id: invId, tenantId, sessionId, billRevisionId: rev.id, billNumber: rev.billNumber,
-      invoiceNumber: invNo, billClass, financialYear: fy, tableCode: rev.tableCode,
-      items: sec.items, grossSales: sec.subtotal, discountsTotal: sec.discounts,
-      taxableAmount: sec.taxableAmount, totalTax: sec.totalTax,
-      serviceChargeAmount: svcCharge, grandTotal: total,
-      billTotalBeforeRounding: isSplit ? total : rev.billTotalBeforeRounding,
-      roundOffAmount: invRoundOff,
-      grandTotalPayable: invPayable,
-      settlementBillTotalBeforeRounding: rev.billTotalBeforeRounding,
-      settlementRoundOffAmount: rev.roundOffAmount,
-      settlementGrandTotalPayable: rev.grandTotalPayable,
-      roundOffAllocationPolicy: isSplit ? "SETTLEMENT_LEVEL_UNALLOCATED_TO_SPLIT_INVOICE" : "CEILING_WHOLE_RUPEE",
-      status: "ISSUED", correlationId, issuedAt: new Date().toISOString()
-    };
-    await client.query(
-      `INSERT INTO anchor_local_invoices
-       (id, tenant_id, session_id, bill_revision_id, invoice_number, bill_number, bill_class, financial_year, gross_sales, discounts_total, taxable_amount, tax_total, service_charge_amount, grand_total, bill_total_before_rounding, round_off_amount, grand_total_payable, status, correlation_id, data)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'ISSUED',$18,$19::jsonb)`,
-      [invId, tenantId, sessionId, rev.id, invNo, rev.billNumber, billClass, fy, sec.subtotal, sec.discounts, sec.taxableAmount, sec.totalTax, svcCharge, total, invData.billTotalBeforeRounding, invRoundOff, invPayable, correlationId, JSON.stringify(invData)]
-    );
-    invoices.push(invData);
-  };
-
-  if (hasFood && hasBar) {
-    await createInvoice("FOOD", foodSec, split.foodGrandTotal, split.foodServiceChargeAmount, "INV");
-    await createInvoice("BAR", barSec, split.barGrandTotal, split.barServiceChargeAmount, "BAR");
-  } else if (hasBar) {
-    await createInvoice("BAR", barSec, rev.grandTotal, rev.serviceChargeAmount, "BAR");
-  } else {
-    await createInvoice("FOOD", foodSec, rev.grandTotal, rev.serviceChargeAmount, "INV");
-  }
-
+  const settledAt = new Date().toISOString();
   const settlementId = `SET-${randomUUID().slice(0, 8).toUpperCase()}`;
   await client.query(
     `INSERT INTO anchor_local_settlements
@@ -454,7 +560,8 @@ export async function settleSessionAndIssueInvoices(client, {
       complimentaryAmount,
       complimentaryReason: cleanCompReason || null,
       authorizedBy: actorId,
-      authorizedByName: actorName
+      authorizedByName: actorName,
+      settledAt
     })]
   );
 
@@ -498,7 +605,7 @@ export async function settleSessionAndIssueInvoices(client, {
       billTotalBeforeRounding: rev.billTotalBeforeRounding,
       roundOffAmount: rev.roundOffAmount,
       grandTotalPayable: rev.grandTotalPayable,
-      receivedBy: actorId, receivedByName: actorName, status: "SETTLED"
+      receivedBy: actorId, receivedByName: actorName, receivedAt: settledAt, status: "SETTLED"
     };
     payments.push(payData);
   }
