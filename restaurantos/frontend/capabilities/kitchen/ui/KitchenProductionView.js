@@ -283,7 +283,7 @@ export class KitchenProductionView {
     // Complete Batch Submit with Idempotency
     const btnComplete = this.container.querySelector('#btn-complete-batch-submit');
     if (btnComplete) {
-      btnComplete.addEventListener('click', () => {
+      btnComplete.addEventListener('click', async () => {
         const batchId = btnComplete.dataset.batchId;
         const actualPortions = this.container.querySelector('#input-actual-portions').value;
 
@@ -296,16 +296,22 @@ export class KitchenProductionView {
           });
         });
 
-        const completed = productionBatchModel.completeProductionBatch({
-          batchId,
-          actualPortionsProduced: actualPortions,
-          actualIngredientsUsed,
-          chefName: 'Chef Suresh'
-        });
+        btnComplete.disabled = true;
+        try {
+          const completed = await productionBatchModel.completeProductionBatch({
+            batchId,
+            actualPortionsProduced: actualPortions,
+            actualIngredientsUsed,
+            chefName: 'Chef Suresh'
+          });
 
-        alert(`🍳 Batch ${completed.batchNumber} COMPLETED! Yield: ${completed.yieldPercent}%. Posted ACTUAL_CONSUMPTION movements to stock ledger.`);
-        this.selectedBatchId = null;
-        this.updateContent();
+          alert(`🍳 Batch ${completed.batchNumber} COMPLETED! Yield: ${completed.yieldPercent}%. Posted ACTUAL_CONSUMPTION movements to stock ledger.`);
+          this.selectedBatchId = null;
+          this.updateContent();
+        } catch (err) {
+          btnComplete.disabled = false;
+          alert(`❌ Batch completion failed: ${err?.message || err}`);
+        }
       });
     }
 

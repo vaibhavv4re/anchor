@@ -532,6 +532,9 @@ export function createLocalApi(database, { realtime = null } = {}) {
           notes:`Production batch ${batchId} output stocked to ${targetLoc}`
         });
       }
+      if(movements.length===0&&body.allowZeroMovements!==true){
+        return send(response,400,{error:"NO_STOCK_MOVEMENTS_FOR_BATCH"});
+      }
       const result=await database.transaction(async client=>{
         let stockResult={duplicate:false,operationId:`prod_batch_${batchId}`,status:"POSTED",transactionCount:0};
         if(movements.length>0){

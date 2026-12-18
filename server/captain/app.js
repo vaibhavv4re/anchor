@@ -12,28 +12,56 @@ function readDraftMap() {
   }
 }
 
+function buildDraftSubmissionSignature(sessionId, draft, orderNote = "") {
+  return JSON.stringify({
+    sessionId: String(sessionId || ""),
+    notes: String(orderNote || "").trim(),
+    items: (Array.isArray(draft) ? draft : []).map((d) => ({
+      itemCode: String(d.itemCode || ""),
+      variantId: d.variantId || null,
+      quantity: Number(d.quantity),
+      notes: String(d.notes || "").trim()
+    }))
+  });
+}
+
 function loadDraftStateForSession(sessionId) {
-  if (!sessionId) return { items: [], orderNote: "" };
+  if (!sessionId) return { items: [], orderNote: "", operationId: null, payloadSignature: null };
   const map = readDraftMap();
   const entry = map[String(sessionId)];
   if (Array.isArray(entry)) {
-    return { items: entry.map((d) => ({ ...d })), orderNote: "" };
+    return { items: entry.map((d) => ({ ...d })), orderNote: "", operationId: null, payloadSignature: null };
   }
   if (entry && typeof entry === "object") {
     return {
       items: Array.isArray(entry.items) ? entry.items.map((d) => ({ ...d })) : [],
-      orderNote: typeof entry.orderNote === "string" ? entry.orderNote : ""
+      orderNote: typeof entry.orderNote === "string" ? entry.orderNote : "",
+      operationId: typeof entry.operationId === "string" && entry.operationId ? entry.operationId : null,
+      payloadSignature: typeof entry.payloadSignature === "string" && entry.payloadSignature ? entry.payloadSignature : null
     };
   }
-  return { items: [], orderNote: "" };
+  return { items: [], orderNote: "", operationId: null, payloadSignature: null };
 }
 
-function saveDraftForSession(sessionId, draft, orderNote = "") {
+function saveDraftForSession(sessionId, draft, orderNote = "", opMeta = null) {
   if (!sessionId) return;
   const map = readDraftMap();
   const cleanNote = String(orderNote || "").trim();
+  const sig = buildDraftSubmissionSignature(sessionId, draft, orderNote);
+  const existing = map[String(sessionId)];
+  let operationId = null;
+  let payloadSignature = null;
+  if (opMeta && opMeta.operationId && opMeta.payloadSignature === sig) {
+    operationId = opMeta.operationId;
+    payloadSignature = opMeta.payloadSignature;
+  } else if (existing && typeof existing === "object" && existing.operationId && existing.payloadSignature === sig) {
+    operationId = existing.operationId;
+    payloadSignature = existing.payloadSignature;
+  }
+  state.draftOperationId = operationId;
+  state.draftPayloadSignature = payloadSignature;
   if ((Array.isArray(draft) && draft.length > 0) || cleanNote) {
-    map[String(sessionId)] = { items: Array.isArray(draft) ? draft : [], orderNote: orderNote || "" };
+    map[String(sessionId)] = { items: Array.isArray(draft) ? draft : [], orderNote: orderNote || "", operationId, payloadSignature };
   } else {
     delete map[String(sessionId)];
   }
@@ -45,6 +73,8 @@ function saveDraftForSession(sessionId, draft, orderNote = "") {
 function clearDraftForSession(sessionId) {
   state.draft = [];
   state.orderNote = "";
+  state.draftOperationId = null;
+  state.draftPayloadSignature = null;
   if (!sessionId) return;
   const map = readDraftMap();
   if (Object.prototype.hasOwnProperty.call(map, String(sessionId))) {
@@ -59,6 +89,8 @@ function applyLoadedDraft(sessionId) {
   const loaded = loadDraftStateForSession(sessionId);
   state.draft = loaded.items;
   state.orderNote = loaded.orderNote;
+  state.draftOperationId = loaded.operationId;
+  state.draftPayloadSignature = loaded.payloadSignature;
 }
 
 const state = {
@@ -83,6 +115,8 @@ const state = {
   noteTargetKey: null,
   draft: [], // [{ key, itemCode, itemName, variantId, variantName, price, quantity, notes }]
   orderNote: "",
+  draftOperationId: null,
+  draftPayloadSignature: null,
   es: null,
   refreshTimer: null,
   wakeLock: null
@@ -804,11 +838,20 @@ async function fireDraftOrder() {
   const btn = $("btn-fire-order");
   btn.disabled = true;
   try {
+    const sig = buildDraftSubmissionSignature(state.selectedSessionId, state.draft, state.orderNote);
+    if (!state.draftOperationId || state.draftPayloadSignature !== sig) {
+      state.draftOperationId = crypto.randomUUID();
+      state.draftPayloadSignature = sig;
+      saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote, {
+        operationId: state.draftOperationId,
+        payloadSignature: sig
+      });
+    }
     await api("/api/orders", {
       method: "POST",
       body: JSON.stringify({
         sessionId: state.selectedSessionId,
-        idempotencyKey: crypto.randomUUID(),
+        idempotencyKey: state.draftOperationId,
         notes: String(state.orderNote || "").trim(),
         items: state.draft.map((d) => ({
           itemCode: d.itemCode,
