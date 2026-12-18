@@ -424,3 +424,36 @@ test("POST /api/production/batches/:id/complete deducts source ingredients and c
     { itemCode: "SFG001", locationCode: "LOC-KITCHEN", quantity: 5 }
   ]);
 });
+
+test("Waiter can close an already-PAID session even when PATCH echoes billStatus:'PAID', while unpaid->PAID is still 403", async (t) => {
+  let prevBillStatus = "PAID";
+  const db = createMockDb("role-waiter", {
+    query: async (s) => {
+      if (s.includes("SELECT * FROM anchor_local_table_sessions")) {
+        return { rowCount: 1, rows: [{ id: "ts_paid", status: "PAYMENT_RECEIVED", bill_status: prevBillStatus, guest_count: 2, data: {} }] };
+      }
+      if (s.includes("UPDATE anchor_local_table_sessions")) {
+        return { rowCount: 1, rows: [{ id: "ts_paid", status: "CLOSED", bill_status: "PAID" }] };
+      }
+      return null;
+    }
+  });
+  const baseUrl = await startTestServer(t, db);
+
+  // Echoing billStatus:'PAID' on an already-PAID session succeeds
+  const closePaidRes = await fetch(`${baseUrl}/api/sessions/ts_paid`, {
+    method: "PATCH",
+    headers: { Authorization: "Bearer test-token", "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "CLOSED", billStatus: "PAID" })
+  });
+  assert.equal(closePaidRes.status, 200);
+
+  // Attempting to mark an UNBILLED session as PAID via PATCH is still 403
+  prevBillStatus = "UNBILLED";
+  const unpaidToPaidRes = await fetch(`${baseUrl}/api/sessions/ts_paid`, {
+    method: "PATCH",
+    headers: { Authorization: "Bearer test-token", "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "CLOSED", billStatus: "PAID" })
+  });
+  assert.equal(unpaidToPaidRes.status, 403);
+});

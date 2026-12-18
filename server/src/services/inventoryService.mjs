@@ -326,6 +326,14 @@ export async function consumeInventoryForReadyTicket(client, { tenantId, ticket,
     const lineKey = line.id || line.lineItemId || line.itemCode || "line";
     const operationId = `cons_${tenantId}_${ticket.order_id}_${lineKey}`;
 
+    const priorOp = await client.query(
+      "SELECT status FROM anchor_local_stock_operations WHERE tenant_id=$1 AND operation_id=$2",
+      [tenantId, operationId]
+    );
+    if (priorOp.rowCount > 0) {
+      continue;
+    }
+
     const menu = menuByCode.get(String(line.itemCode || ""));
     const isBar = ticket.station === "BAR" || String(menu?.routing || "").toUpperCase().includes("BAR");
     const catUpper = String(menu?.category || "").toUpperCase();
