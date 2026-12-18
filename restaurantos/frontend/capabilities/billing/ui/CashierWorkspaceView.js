@@ -29,6 +29,27 @@ import { cashRegisterModel } from '../../../../../businessos/platform/retail/cas
 import { CashierEmergencyBillModal } from './CashierEmergencyBillModal.js';
 import { CashierBillEditModal } from './CashierBillEditModal.js';
 
+export function formatIssuedInvoicePopupMessage(serverRes) {
+  const invs = Array.isArray(serverRes?.invoices) && serverRes.invoices.length
+    ? serverRes.invoices
+    : (serverRes?.invoice ? [serverRes.invoice] : []);
+  const foodInv = invs.find(i => String(i.billClass || i.bill_class || '').toUpperCase() === 'FOOD') || null;
+  const barInv = invs.find(i => String(i.billClass || i.bill_class || '').toUpperCase() === 'BAR') || null;
+  const payable = Number(
+    serverRes?.billRevision?.grandTotalPayable
+    ?? invs[0]?.settlementGrandTotalPayable
+    ?? invs[0]?.grandTotalPayable
+    ?? invs[0]?.grandTotal
+    ?? 0
+  );
+  if (foodInv && barInv) {
+    return `Official invoices generated: Food GST ${foodInv.invoiceNumber} + Bar VAT ${barInv.invoiceNumber}. Combined payable ₹${payable.toFixed(2)}.`;
+  }
+  const single = invs[0] || {};
+  const singlePayable = Number(single.grandTotalPayable ?? payable);
+  return `Official tax invoice ${single.invoiceNumber} generated. Payable ₹${singlePayable.toFixed(2)}.`;
+}
+
 export class CashierWorkspaceView {
   constructor(deps = {}) {
     this.container = null;
@@ -1855,7 +1876,7 @@ export class CashierWorkspaceView {
     // Generate the official invoice only after customer approval of the reviewed bill.
     const issueInvBtn = this.container.querySelector('#btn-cashier-issue-inv');
     if (issueInvBtn) {
-      issueInvBtn.addEventListener('click', () => {
+      issueInvBtn.addEventListener('click', async () => {
         if (!this.selectedSessionId) return;
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
@@ -1864,16 +1885,40 @@ export class CashierWorkspaceView {
         const includeServiceCharge = this._serviceChargeChoices.has(this.selectedSessionId)
           ? this._serviceChargeChoices.get(this.selectedSessionId)
           : (latest && latest.billingSource === 'CASHIER' ? latest.serviceChargeApplied !== false : true);
+        const dg = invoiceModel._getDataGateway();
+        const isLanAuth = Boolean(dg && dg.lanAuthoritative
+          && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function');
+        issueInvBtn.disabled = true;
         try {
           if (!latest) throw new Error('Bill revision not found. Please refresh the bill before issuing.');
-          const issued = invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, revisionId: latest.id, cashierId, cashierName });
-          alert(issued && issued.split
-            ? `Official invoices generated: Food GST ${issued.invoiceNumber} + Bar VAT ${issued.barInvoiceNumber}. Combined payable ₹${Number(issued.combinedGrandTotal || 0).toFixed(2)}.`
-            : `Official tax invoice ${issued.invoiceNumber} generated. Payable ₹${Number(issued.grandTotal || 0).toFixed(2)}.`);
+          if (isLanAuth) {
+            const tenant = tenantModel.getPrimaryTenant() || {};
+            const tenantId = tenant.tenantId || 'tenant_h0qc7wf';
+            const serverRes = await dg.cloudAdapter._request('POST', '/api/invoices', {
+              sessionId: this.selectedSessionId,
+              discountRecords: Array.isArray(latest.discountRecords) ? latest.discountRecords : [],
+              includeServiceCharge
+            });
+            await Promise.all([
+              dg.getCollection('invoices', tenantId).catch(() => null),
+              dg.getCollection('bill_revisions', tenantId).catch(() => null)
+            ]);
+            alert(formatIssuedInvoicePopupMessage(serverRes));
+          } else {
+            const issued = invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, revisionId: latest.id, cashierId, cashierName });
+            const fallbackPayable = issued && issued.split
+              ? Number(issued.grandTotalPayable ?? calculateCeilingRoundOff(issued.combinedGrandTotal || 0).grandTotalPayable)
+              : Number(issued?.grandTotalPayable ?? calculateCeilingRoundOff(issued?.grandTotal || 0).grandTotalPayable);
+            alert(issued && issued.split
+              ? `Official invoices generated: Food GST ${issued.invoiceNumber} + Bar VAT ${issued.barInvoiceNumber}. Combined payable ₹${fallbackPayable.toFixed(2)}.`
+              : `Official tax invoice ${issued.invoiceNumber} generated. Payable ₹${fallbackPayable.toFixed(2)}.`);
+          }
           this._serviceChargeChoices.delete(this.selectedSessionId);
           this.updateContent(sessionUser);
         } catch (error) {
           alert(error.message || 'Unable to generate invoice. Please try again.');
+        } finally {
+          issueInvBtn.disabled = false;
         }
       });
     }

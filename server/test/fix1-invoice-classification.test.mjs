@@ -7,6 +7,8 @@ import { createHttpServer } from "../src/server.mjs";
 import { issueToken } from "../src/security.mjs";
 import { invoiceModel } from "../../businessos/platform/billing/invoiceModel.js";
 import { offlineStore } from "../../businessos/platform/offline_store/offlineStore.js";
+import { DataGateway } from "../../businessos/platform/data/dataGateway.js";
+import { CashierWorkspaceView, formatIssuedInvoicePopupMessage } from "../../restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js";
 
 test("Fix 1 (client): invoiceModel.issueSplitInvoices classifies Bar-only order as BAR with BAR/ prefix", (t) => {
   const tenantId = "tenant_fix1_client";
@@ -145,6 +147,10 @@ test("Fix 1 (PostgreSQL 16 isolated schema): Bar-only, Food-only, and Mixed Gene
   assert.equal(g1Json.invoices[0].billClass, "BAR");
   assert.match(g1Json.invoices[0].invoiceNumber, /^BAR\//);
   assert.equal(g1Json.invoices[0].grandTotalPayable, 1119);
+  assert.equal(
+    formatIssuedInvoicePopupMessage(g1Json),
+    `Official tax invoice ${g1Json.invoices[0].invoiceNumber} generated. Payable ₹1119.00.`
+  );
 
   // Retry Generate Invoice -> no duplicate
   const g1Retry = await fetch(`${baseUrl}/api/invoices`, {
@@ -190,6 +196,18 @@ test("Fix 1 (PostgreSQL 16 isolated schema): Bar-only, Food-only, and Mixed Gene
   assert.equal(gFood.status, 201);
   assert.equal(gFoodJson.invoices[0].billClass, "FOOD");
   assert.match(gFoodJson.invoices[0].invoiceNumber, /^INV\//);
+  assert.equal(
+    formatIssuedInvoicePopupMessage(gFoodJson),
+    `Official tax invoice ${gFoodJson.invoices[0].invoiceNumber} generated. Payable ₹${Number(gFoodJson.invoices[0].grandTotalPayable).toFixed(2)}.`
+  );
+  // Explicit B-05 rounding check: pre-rounding 2392.50 -> popup shows 2393.00 and server INV/ number
+  assert.equal(
+    formatIssuedInvoicePopupMessage({
+      invoices: [{ billClass: "FOOD", invoiceNumber: "INV/26-27/00001", grandTotal: 2392.5, grandTotalPayable: 2393 }],
+      billRevision: { grandTotal: 2392.5, grandTotalPayable: 2393 }
+    }),
+    "Official tax invoice INV/26-27/00001 generated. Payable ₹2393.00."
+  );
 
   const sFood = await fetch(`${baseUrl}/api/sessions/${foodSess}/settle`, {
     method: "POST",
@@ -210,6 +228,12 @@ test("Fix 1 (PostgreSQL 16 isolated schema): Bar-only, Food-only, and Mixed Gene
   const gMixJson = await gMix.json();
   assert.equal(gMix.status, 201);
   assert.equal(gMixJson.invoices.length, 2);
+  const mixFood = gMixJson.invoices.find(i => i.billClass === "FOOD");
+  const mixBar = gMixJson.invoices.find(i => i.billClass === "BAR");
+  assert.equal(
+    formatIssuedInvoicePopupMessage(gMixJson),
+    `Official invoices generated: Food GST ${mixFood.invoiceNumber} + Bar VAT ${mixBar.invoiceNumber}. Combined payable ₹${Number(gMixJson.billRevision.grandTotalPayable).toFixed(2)}.`
+  );
   const sMix = await fetch(`${baseUrl}/api/sessions/${mixedSess}/settle`, {
     method: "POST",
     headers: authHeaders,
@@ -232,4 +256,78 @@ test("Fix 1 (PostgreSQL 16 isolated schema): Bar-only, Food-only, and Mixed Gene
   assert.equal(mismatchRes.status, 409);
   const mismatchJson = await mismatchRes.json();
   assert.match(mismatchJson.error || "", /INVOICE_CLASS_MISMATCH/);
+});
+
+test("D-03 regression (client + real DataGateway): #btn-cashier-issue-inv detects dg.lanAuthoritative boolean, awaits POST /api/invoices, and displays server invoice number", async (t) => {
+  const tenantId = "tenant_h0qc7wf";
+  const sessId = "sess_d03";
+  const prevRevs = offlineStore.getCollection("bill_revisions") || [];
+  const prevTenants = offlineStore.getCollection("tenants") || [];
+  const prevAlert = globalThis.alert;
+  const origGetDg = invoiceModel._getDataGateway;
+  t.after(() => {
+    offlineStore.setCollection("bill_revisions", prevRevs);
+    offlineStore.setCollection("tenants", prevTenants);
+    globalThis.alert = prevAlert;
+    invoiceModel._getDataGateway = origGetDg;
+  });
+
+  offlineStore.setCollection("tenants", [{ tenantId, name: "Anchor" }]);
+  offlineStore.setCollection("bill_revisions", [{
+    id: "rev_d03",
+    tenantId,
+    sessionId: sessId,
+    billNumber: "BILL-D03",
+    revisionNumber: 1,
+    grandTotal: 1650,
+    discountRecords: [],
+    serviceChargeApplied: true
+  }]);
+
+  const calls = [];
+  const mockCloudAdapter = {
+    async _request(method, path, body) {
+      calls.push({ method, path, body });
+      return {
+        invoice: { id: "inv_d03", billClass: "FOOD", invoiceNumber: "INV/26-27/00003", grandTotal: 1650, grandTotalPayable: 1650 },
+        invoices: [{ id: "inv_d03", billClass: "FOOD", invoiceNumber: "INV/26-27/00003", grandTotal: 1650, grandTotalPayable: 1650 }],
+        billRevision: { id: "rev_d03", grandTotal: 1650, grandTotalPayable: 1650 }
+      };
+    },
+    async getCollection() {
+      return { success: true, data: [] };
+    }
+  };
+  const dg = new DataGateway({ lanAuthoritative: true, isOnline: true, cloudAdapter: mockCloudAdapter });
+  invoiceModel._getDataGateway = () => dg;
+
+  const alerts = [];
+  globalThis.alert = (msg) => alerts.push(msg);
+
+  let clickHandler = null;
+  const fakeBtn = {
+    disabled: false,
+    addEventListener(ev, fn) {
+      if (ev === "click") clickHandler = fn;
+    }
+  };
+  const view = new CashierWorkspaceView();
+  view.selectedSessionId = sessId;
+  view.container = {
+    querySelector: (sel) => (sel === "#btn-cashier-issue-inv" ? fakeBtn : null),
+    querySelectorAll: () => []
+  };
+  view.updateContent = () => {};
+  view.bindInboxEvents();
+
+  assert.equal(typeof clickHandler, "function");
+  await clickHandler();
+
+  assert.equal(calls.length, 1, "POST /api/invoices must be called once when dg.lanAuthoritative === true");
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].path, "/api/invoices");
+  assert.equal(calls[0].body.sessionId, sessId);
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0], "Official tax invoice INV/26-27/00003 generated. Payable ₹1650.00.");
+  assert.equal(fakeBtn.disabled, false);
 });
