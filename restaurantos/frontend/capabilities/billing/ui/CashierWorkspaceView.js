@@ -2136,7 +2136,7 @@ export class CashierWorkspaceView {
       if (compOther) compOther.style.display = compReason.value === 'Other' ? 'block' : 'none';
     });
     const compBtn = modalEl.querySelector('#btn-confirm-complimentary');
-    if (compBtn) compBtn.addEventListener('click', () => {
+    if (compBtn) compBtn.addEventListener('click', async () => {
       let reason = compReason && compReason.value;
       if (!reason) return alert('Select a complimentary reason.');
       if (reason === 'Other') reason = (compOther && compOther.value || '').trim();
@@ -2145,6 +2145,60 @@ export class CashierWorkspaceView {
       const actorId = user ? (user.employeeId || user.id) : null;
       const actorName = user ? (user.employeeName || user.name) : null;
       if (!actorId || !actorName) return alert('A signed-in cashier identity is required.');
+      const dg = (typeof window !== 'undefined' && window.__APP__ && window.__APP__.platform)
+        ? window.__APP__.platform.dataGateway
+        : null;
+      const isLan = Boolean(dg && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function');
+      if (isLan) {
+        const includeServiceCharge = this._serviceChargeChoices.has(sessionId)
+          ? this._serviceChargeChoices.get(sessionId)
+          : (latestRev && latestRev.billingSource === 'CASHIER' ? latestRev.serviceChargeApplied !== false : true);
+        const discountRecords = (latestRev && Array.isArray(latestRev.discountRecords)) ? latestRev.discountRecords : [];
+        const storageKey = `anchor_cashier_pending_settle_${sessionId}`;
+        const sig = JSON.stringify({ sessionId, settlementType: 'COMPLIMENTARY', complimentaryReason: reason, discountRecords, includeServiceCharge });
+        let idempotencyKey = null;
+        try {
+          const raw = localStorage.getItem(storageKey);
+          const saved = raw ? JSON.parse(raw) : null;
+          if (saved && saved.signature === sig && saved.idempotencyKey) idempotencyKey = saved.idempotencyKey;
+        } catch (_) {}
+        if (!idempotencyKey) {
+          const rand = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          idempotencyKey = `settle_${rand}`;
+          try { localStorage.setItem(storageKey, JSON.stringify({ idempotencyKey, signature: sig })); } catch (_) {}
+        }
+        compBtn.disabled = true;
+        try {
+          await dg.cloudAdapter._request('POST', `/api/sessions/${encodeURIComponent(sessionId)}/settle`, {
+            idempotencyKey,
+            settlementType: 'COMPLIMENTARY',
+            entries: [],
+            complimentaryReason: reason,
+            discountRecords,
+            includeServiceCharge,
+            closeSession: false
+          });
+          try { localStorage.removeItem(storageKey); } catch (_) {}
+          await Promise.all([
+            dg.getCollection('table_sessions', tenantIdForSettlement).catch(() => null),
+            dg.getCollection('bill_revisions', tenantIdForSettlement).catch(() => null),
+            dg.getCollection('invoices', tenantIdForSettlement).catch(() => null),
+            dg.getCollection('payments', tenantIdForSettlement).catch(() => null),
+            dg.getCollection('commercial_waivers', tenantIdForSettlement).catch(() => null)
+          ]);
+          tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
+          platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
+          alert('Complimentary settlement recorded. The invoice value is preserved; no payment was recorded.');
+          modalEl.remove();
+          this.updateContent(user);
+        } catch (error) {
+          compBtn.disabled = false;
+          alert(error.message || 'Unable to record complimentary settlement.');
+        }
+        return;
+      }
       try {
         const tenant = tenantModel.getPrimaryTenant() || {};
         const settled = billRevisionModel.markRevisionComplimentary(sessionId, { reason, actorId, actorName, tenantId: tenant.tenantId });
@@ -2183,26 +2237,38 @@ export class CashierWorkspaceView {
         const isLan = Boolean(dg && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function');
         const waiveRemainingEarly = Boolean(waiverToggle && waiverToggle.checked);
 
-        if (isLan && !waiveRemainingEarly) {
+        if (isLan) {
+          const waiverReason = String(waiverReasonInput && waiverReasonInput.value || '').trim();
+          if (waiveRemainingEarly && !waiverReason) {
+            alert('A reason is required to waive the remaining balance.');
+            return;
+          }
           let entries;
           try {
             const collectedNow = paymentAmount();
-            if (!Number.isFinite(collectedNow) || collectedNow <= 0) {
+            if (waiveRemainingEarly && (!Number.isFinite(collectedNow) || collectedNow < 0)) {
+              throw new Error('Enter a valid collected amount (0 or greater) when waiving balance.');
+            }
+            if (!waiveRemainingEarly && (!Number.isFinite(collectedNow) || collectedNow <= 0)) {
               throw new Error('Enter a valid payment amount greater than zero.');
             }
-            entries = splitMode
-              ? splitEntries.map(e => ({
-                  paymentMethod: String(e.paymentMethod || '').toUpperCase(),
-                  amount: Math.round((Number(e.amount) || 0) * 100) / 100,
-                  referenceNo: String(e.referenceNo || '').trim()
-                }))
-              : [{
-                  paymentMethod: String(selectedMethod || 'CASH').toUpperCase(),
-                  amount: Math.round(collectedNow * 100) / 100,
-                  referenceNo: String(refNo || '').trim()
-                }];
-            if (!entries.length || entries.some(e => !['CASH', 'UPI', 'CARD'].includes(e.paymentMethod) || !Number.isFinite(e.amount) || e.amount <= 0)) {
-              throw new Error('Each payment tender must have a valid method and amount greater than zero.');
+            if (waiveRemainingEarly && collectedNow === 0) {
+              entries = [];
+            } else {
+              entries = splitMode
+                ? splitEntries.map(e => ({
+                    paymentMethod: String(e.paymentMethod || '').toUpperCase(),
+                    amount: Math.round((Number(e.amount) || 0) * 100) / 100,
+                    referenceNo: String(e.referenceNo || '').trim()
+                  }))
+                : [{
+                    paymentMethod: String(selectedMethod || 'CASH').toUpperCase(),
+                    amount: Math.round(collectedNow * 100) / 100,
+                    referenceNo: String(refNo || '').trim()
+                  }];
+              if (!entries.length || entries.some(e => !['CASH', 'UPI', 'CARD'].includes(e.paymentMethod) || !Number.isFinite(e.amount) || e.amount <= 0)) {
+                throw new Error('Each payment tender must have a valid method and amount greater than zero.');
+              }
             }
           } catch (error) {
             alert(error.message || 'Invalid payment details.');
@@ -2216,9 +2282,11 @@ export class CashierWorkspaceView {
             || cashRegisterModel.getCurrentRegister(tenantIdForSettlement, null, 'RESTAURANT');
           const registerId = openReg ? (openReg.id || openReg.registerId || openReg.register_id || null) : null;
           const discountRecords = (latestRev && Array.isArray(latestRev.discountRecords)) ? latestRev.discountRecords : [];
+          const settlementType = waiveRemainingEarly ? 'SETTLED_WITH_WAIVER' : 'STANDARD';
+          const waiverPayload = waiveRemainingEarly ? { waiveRemaining: true, reason: waiverReason } : null;
 
           const storageKey = `anchor_cashier_pending_settle_${sessionId}`;
-          const sig = JSON.stringify({ sessionId, entries, discountRecords, includeServiceCharge, registerId });
+          const sig = JSON.stringify({ sessionId, settlementType, entries, waiverPayload, discountRecords, includeServiceCharge, registerId });
           let idempotencyKey = null;
           try {
             const raw = localStorage.getItem(storageKey);
@@ -2239,7 +2307,9 @@ export class CashierWorkspaceView {
           try {
             const settled = await dg.cloudAdapter._request('POST', `/api/sessions/${encodeURIComponent(sessionId)}/settle`, {
               idempotencyKey,
+              settlementType,
               entries,
+              waiver: waiverPayload,
               discountRecords,
               includeServiceCharge,
               closeSession: false,
@@ -2252,6 +2322,7 @@ export class CashierWorkspaceView {
               dg.getCollection('bill_revisions', tenantIdForSettlement).catch(() => null),
               dg.getCollection('invoices', tenantIdForSettlement).catch(() => null),
               dg.getCollection('payments', tenantIdForSettlement).catch(() => null),
+              dg.getCollection('commercial_waivers', tenantIdForSettlement).catch(() => null),
               dg.getCollection('cash_registers', tenantIdForSettlement).catch(() => null),
               dg.getCollection('register_transactions', tenantIdForSettlement).catch(() => null)
             ]);
@@ -2269,7 +2340,8 @@ export class CashierWorkspaceView {
                 printNote = ` Receipt job queued (${rp.jobs.length}) for cashier printer.`;
               }
             }
-            alert(`Settlement recorded (${settled.settlementId || 'OK'}) for ${tableLabel}. Payable: ₹${Number(settled.grandTotalPayable || 0).toFixed(2)}. Invoice(s): ${invList}.${printNote}`);
+            const waivedNote = Number(settled.waivedAmount || 0) > 0 ? ` Waived: ₹${Number(settled.waivedAmount).toFixed(2)}.` : '';
+            alert(`Settlement recorded (${settled.settlementId || 'OK'}) for ${tableLabel}. Payable: ₹${Number(settled.grandTotalPayable || 0).toFixed(2)}.${waivedNote} Invoice(s): ${invList}.${printNote}`);
             modalEl.remove();
             this.updateContent(sessionUser);
             return;

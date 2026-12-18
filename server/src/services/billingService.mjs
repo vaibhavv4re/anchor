@@ -238,10 +238,14 @@ export function buildSettlementFingerprint({
   discountRecords = [],
   includeServiceCharge = true,
   closeSession = false,
-  registerId = null
+  registerId = null,
+  settlementType = "STANDARD",
+  waiver = null,
+  complimentaryReason = ""
 }) {
   const canonical = {
     sessionId: String(sessionId || ""),
+    settlementType: String(settlementType || "STANDARD").toUpperCase(),
     entries: (Array.isArray(entries) ? entries : []).map((en) => ({
       paymentMethod: String(en.paymentMethod || "").toUpperCase(),
       amountPaise: Math.round((Number(en.amount) || 0) * 100),
@@ -250,22 +254,33 @@ export function buildSettlementFingerprint({
     discountRecords: Array.isArray(discountRecords) ? discountRecords : [],
     includeServiceCharge: Boolean(includeServiceCharge),
     closeSession: Boolean(closeSession),
-    registerId: registerId ? String(registerId) : null
+    registerId: registerId ? String(registerId) : null,
+    waiver: waiver && (waiver.waiveRemaining || Number(waiver.amount) > 0)
+      ? {
+          waiveRemaining: Boolean(waiver.waiveRemaining),
+          amountPaise: waiver.amount != null ? Math.round((Number(waiver.amount) || 0) * 100) : null,
+          reason: String(waiver.reason || "").trim()
+        }
+      : null,
+    complimentaryReason: String(complimentaryReason || "").trim()
   };
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
 export async function settleSessionAndIssueInvoices(client, {
   tenantId, actorId, actorName = "Cashier", sessionId, entries = [],
-  discountRecords = [], includeServiceCharge = true, correlationId, closeSession = false, registerId = null
+  discountRecords = [], includeServiceCharge = true, correlationId, closeSession = false, registerId = null,
+  settlementType = "STANDARD", waiver = null, complimentaryReason = ""
 }) {
+  const reqSettlementType = String(settlementType || "STANDARD").toUpperCase();
   const requestFingerprint = buildSettlementFingerprint({
-    sessionId, entries, discountRecords, includeServiceCharge, closeSession, registerId
+    sessionId, entries, discountRecords, includeServiceCharge, closeSession, registerId,
+    settlementType: reqSettlementType, waiver, complimentaryReason
   });
 
   // 1. Idempotency replay check (check settlements first, then invoices)
   const existingSettle = await client.query(
-    `SELECT id, bill_revision_id, grand_total, tendered_total, bill_total_before_rounding, round_off_amount, grand_total_payable, status, request_fingerprint
+    `SELECT id, bill_revision_id, grand_total, tendered_total, bill_total_before_rounding, round_off_amount, grand_total_payable, status, request_fingerprint, data
      FROM anchor_local_settlements WHERE tenant_id=$1 AND correlation_id=$2`,
     [tenantId, correlationId]
   );
@@ -301,6 +316,9 @@ export async function settleSessionAndIssueInvoices(client, {
     return {
       replayed: true,
       settlementId: settlementRow?.id || existingPay.rows?.[0]?.settlement_id || null,
+      settlementType: settlementRow?.data?.settlementType || "STANDARD",
+      waivedAmount: Number(settlementRow?.data?.waivedAmount || 0),
+      complimentaryAmount: Number(settlementRow?.data?.complimentaryAmount || 0),
       billTotalBeforeRounding: settlementRow ? Number(settlementRow.bill_total_before_rounding) : null,
       roundOffAmount: settlementRow ? Number(settlementRow.round_off_amount) : null,
       grandTotalPayable: settlementRow ? Number(settlementRow.grand_total_payable) : null,
@@ -324,22 +342,61 @@ export async function settleSessionAndIssueInvoices(client, {
   }
 
   const rev = await generateBillRevision(client, { tenantId, actorId, sessionId, discountRecords, includeServiceCharge });
-  const normalizedEntries = (Array.isArray(entries) ? entries : []).map(en => ({
+  const isComplimentary = reqSettlementType === "COMPLIMENTARY";
+  const hasWaiver = Boolean(waiver && (waiver.waiveRemaining || Number(waiver.amount) > 0));
+  const cleanCompReason = String(complimentaryReason || "").trim();
+  const cleanWaiverReason = String((waiver && waiver.reason) || "").trim();
+
+  const rawEntries = Array.isArray(entries) ? entries : [];
+  const normalizedEntries = rawEntries.map(en => ({
     paymentMethod: String(en.paymentMethod || "").toUpperCase(),
     amount: roundMoney(en.amount),
     referenceNo: String(en.referenceNo || "").trim()
   }));
-  if (!normalizedEntries.length || normalizedEntries.some(e => !["CASH", "UPI", "CARD"].includes(e.paymentMethod) || e.amount <= 0)) {
+  if (normalizedEntries.some(e => !["CASH", "UPI", "CARD"].includes(e.paymentMethod) || e.amount <= 0)) {
     const e = new Error("INVALID_PAYMENT_ENTRIES"); e.status = 400; throw e;
   }
+
   const tenderedPaise = normalizedEntries.reduce((s, e) => s + Math.round(e.amount * 100), 0);
   const tendered = roundMoney(tenderedPaise / 100);
   const payablePaise = Math.round((Number(rev.grandTotalPayable) || 0) * 100);
-  if (tenderedPaise !== payablePaise) {
-    const e = new Error(`PAYMENT_MISMATCH_EXPECTED_${rev.grandTotalPayable}_GOT_${tendered}`);
-    e.status = 400;
-    throw e;
+  let waivedPaise = 0;
+  let complimentaryPaise = 0;
+  let effectiveSettlementType = "STANDARD";
+
+  if (isComplimentary) {
+    if (!cleanCompReason) {
+      const e = new Error("COMPLIMENTARY_REASON_REQUIRED"); e.status = 400; throw e;
+    }
+    if (normalizedEntries.length > 0) {
+      const e = new Error("COMPLIMENTARY_CANNOT_HAVE_PAYMENTS"); e.status = 400; throw e;
+    }
+    complimentaryPaise = payablePaise;
+    effectiveSettlementType = "COMPLIMENTARY";
+  } else if (hasWaiver) {
+    if (!cleanWaiverReason) {
+      const e = new Error("WAIVER_REASON_REQUIRED"); e.status = 400; throw e;
+    }
+    if (tenderedPaise > payablePaise) {
+      const e = new Error(`PAYMENT_EXCEEDS_PAYABLE_${rev.grandTotalPayable}_GOT_${tendered}`); e.status = 400; throw e;
+    }
+    waivedPaise = payablePaise - tenderedPaise;
+    if (waivedPaise <= 0) {
+      const e = new Error("NO_REMAINING_BALANCE_TO_WAIVE"); e.status = 400; throw e;
+    }
+    effectiveSettlementType = "SETTLED_WITH_WAIVER";
+  } else {
+    if (!normalizedEntries.length) {
+      const e = new Error("INVALID_PAYMENT_ENTRIES"); e.status = 400; throw e;
+    }
+    if (tenderedPaise !== payablePaise) {
+      const e = new Error(`PAYMENT_MISMATCH_EXPECTED_${rev.grandTotalPayable}_GOT_${tendered}`);
+      e.status = 400;
+      throw e;
+    }
   }
+  const waivedAmount = roundMoney(waivedPaise / 100);
+  const complimentaryAmount = roundMoney(complimentaryPaise / 100);
 
   const fy = getCurrentFinancialYear();
   const fiscalSecs = Array.isArray(rev.fiscalSections) ? rev.fiscalSections : [];
@@ -394,8 +451,51 @@ export async function settleSessionAndIssueInvoices(client, {
     `INSERT INTO anchor_local_settlements
      (id, tenant_id, session_id, bill_revision_id, correlation_id, request_fingerprint, grand_total, tendered_total, bill_total_before_rounding, round_off_amount, grand_total_payable, status, settled_by, data)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SETTLED',$12,$13::jsonb)`,
-    [settlementId, tenantId, sessionId, rev.id, correlationId, requestFingerprint, rev.grandTotal, tendered, rev.billTotalBeforeRounding, rev.roundOffAmount, rev.grandTotalPayable, actorId, JSON.stringify({ settlementId, billNumber: rev.billNumber, invoiceCount: invoices.length, billTotalBeforeRounding: rev.billTotalBeforeRounding, roundOffAmount: rev.roundOffAmount, grandTotalPayable: rev.grandTotalPayable })]
+    [settlementId, tenantId, sessionId, rev.id, correlationId, requestFingerprint, rev.grandTotal, tendered, rev.billTotalBeforeRounding, rev.roundOffAmount, rev.grandTotalPayable, actorId, JSON.stringify({
+      settlementId,
+      settlementType: effectiveSettlementType,
+      billNumber: rev.billNumber,
+      invoiceCount: invoices.length,
+      billTotalBeforeRounding: rev.billTotalBeforeRounding,
+      roundOffAmount: rev.roundOffAmount,
+      grandTotalPayable: rev.grandTotalPayable,
+      tenderedTotal: tendered,
+      waivedAmount,
+      waiverReason: cleanWaiverReason || null,
+      complimentaryAmount,
+      complimentaryReason: cleanCompReason || null,
+      authorizedBy: actorId,
+      authorizedByName: actorName
+    })]
   );
+
+  let waiverRecord = null;
+  if (waivedPaise > 0) {
+    const waiverId = `WVR-${randomUUID().slice(0, 8).toUpperCase()}`;
+    waiverRecord = {
+      id: waiverId,
+      waiverId,
+      tenantId,
+      sessionId,
+      billRevisionId: rev.id,
+      billNumber: rev.billNumber,
+      invoiceNumbers: invoices.map(i => i.invoiceNumber),
+      amount: waivedAmount,
+      reason: cleanWaiverReason,
+      cashierId: actorId,
+      cashierName: actorName,
+      settlementId,
+      correlationId,
+      status: "RECORDED",
+      createdAt: new Date().toISOString()
+    };
+    await client.query(
+      `INSERT INTO anchor_local_commercial_waivers
+       (id, tenant_id, session_id, bill_revision_id, waiver_type, amount, status, data, updated_at)
+       VALUES ($1,$2,$3,$4,'BALANCE_WAIVER',$5,'RECORDED',$6::jsonb,NOW())`,
+      [waiverId, tenantId, sessionId, rev.id, waivedAmount, JSON.stringify(waiverRecord)]
+    );
+  }
 
   const payments = [];
   for (const en of normalizedEntries) {
@@ -414,7 +514,9 @@ export async function settleSessionAndIssueInvoices(client, {
     payments.push(payData);
   }
 
-  const allocations = allocatePaymentsToInvoices(payments, invoices, rev.roundOffAmount);
+  const allocations = payments.length > 0
+    ? allocatePaymentsToInvoices(payments, invoices, waivedPaise > 0 ? 0 : rev.roundOffAmount)
+    : [];
   for (const payData of payments) {
     const payAllocs = allocations.filter(a => a.paymentId === payData.id);
     const enrichedPay = { ...payData, allocations: payAllocs };
@@ -486,22 +588,52 @@ export async function settleSessionAndIssueInvoices(client, {
   }
 
   await client.query(
-    "UPDATE anchor_local_bill_revisions SET invoice_status='ISSUED', payment_status='PAID', updated_at=NOW() WHERE id=$1",
-    [rev.id]
+    `UPDATE anchor_local_bill_revisions
+     SET invoice_status='ISSUED', payment_status='PAID',
+         data = COALESCE(data, '{}'::jsonb) || $2::jsonb,
+         updated_at=NOW()
+     WHERE id=$1`,
+    [rev.id, JSON.stringify({
+      invoiceStatus: "ISSUED",
+      paymentStatus: "PAID",
+      settlementType: effectiveSettlementType,
+      waivedAmount,
+      waiverReason: cleanWaiverReason || null,
+      complimentaryAmount,
+      complimentaryReason: cleanCompReason || null
+    })]
   );
   const nextSessionStatus = closeSession ? "CLOSED" : "PAYMENT_RECEIVED";
   const sessUpdRes = await client.query(
     `UPDATE anchor_local_table_sessions
      SET status=$1, bill_status='PAID',
          closed_at=CASE WHEN $1='CLOSED' AND closed_at IS NULL THEN NOW() ELSE closed_at END,
+         data = COALESCE(data, '{}'::jsonb) || $4::jsonb,
          updated_at=NOW()
      WHERE id=$2 AND tenant_id=$3
      RETURNING id, status, bill_status, closed_at`,
-    [nextSessionStatus, sessionId, tenantId]
+    [nextSessionStatus, sessionId, tenantId, JSON.stringify({
+      settlementType: effectiveSettlementType,
+      amountCollected: tendered,
+      waivedAmount,
+      complimentaryAmount
+    })]
   );
+  if (isComplimentary) {
+    await client.query(
+      "INSERT INTO anchor_audit_events (tenant_id, actor_id, action, entity_type, entity_id, correlation_id, details) VALUES ($1,$2,'COMPLIMENTARY_SETTLED','table_session',$3,$4,$5::jsonb)",
+      [tenantId, actorId, sessionId, correlationId, JSON.stringify({ settlementId, reason: cleanCompReason, amount: complimentaryAmount, authorizedBy: actorId, authorizedByName: actorName, invoiceNumbers: invoices.map(i => i.invoiceNumber) })]
+    );
+  }
+  if (waivedPaise > 0) {
+    await client.query(
+      "INSERT INTO anchor_audit_events (tenant_id, actor_id, action, entity_type, entity_id, correlation_id, details) VALUES ($1,$2,'COMMERCIAL_WAIVER_RECORDED','table_session',$3,$4,$5::jsonb)",
+      [tenantId, actorId, sessionId, correlationId, JSON.stringify({ settlementId, waiverId: waiverRecord?.id || null, amount: waivedAmount, reason: cleanWaiverReason, collected: tendered, invoiceNumbers: invoices.map(i => i.invoiceNumber) })]
+    );
+  }
   await client.query(
     "INSERT INTO anchor_audit_events (tenant_id, actor_id, action, entity_type, entity_id, correlation_id, details) VALUES ($1,$2,'SESSION_SETTLED','table_session',$3,$4,$5::jsonb)",
-    [tenantId, actorId, sessionId, correlationId, JSON.stringify({ settlementId, grandTotal: rev.grandTotal, invoiceCount: invoices.length, allocationCount: allocations.length, closed: Boolean(closeSession) })]
+    [tenantId, actorId, sessionId, correlationId, JSON.stringify({ settlementId, settlementType: effectiveSettlementType, grandTotal: rev.grandTotal, tenderedTotal: tendered, waivedAmount, complimentaryAmount, invoiceCount: invoices.length, allocationCount: allocations.length, closed: Boolean(closeSession) })]
   );
   return {
     replayed: false,
@@ -509,7 +641,11 @@ export async function settleSessionAndIssueInvoices(client, {
     invoices,
     payments,
     allocations,
+    waiver: waiverRecord,
     settlementId,
+    settlementType: effectiveSettlementType,
+    waivedAmount,
+    complimentaryAmount,
     billTotalBeforeRounding: rev.billTotalBeforeRounding,
     roundOffAmount: rev.roundOffAmount,
     grandTotalPayable: rev.grandTotalPayable,

@@ -929,7 +929,10 @@ export function createLocalApi(database, { realtime = null } = {}) {
           sessionId:settleMatch[1],entries:body.entries,discountRecords:body.discountRecords||[],
           includeServiceCharge:body.includeServiceCharge!==false,correlationId,
           closeSession:Boolean(body.closeSession),
-          registerId:body.registerId||body.register_id||null
+          registerId:body.registerId||body.register_id||null,
+          settlementType:body.settlementType||"STANDARD",
+          waiver:body.waiver||null,
+          complimentaryReason:body.complimentaryReason||""
         });
       });
       let receiptPrint=null;
