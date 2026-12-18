@@ -116,6 +116,13 @@ export class CashRegisterPanel {
     }
 
     this.update();
+    if (typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway?.getCollection) {
+      const dg = window.__APP__.platform.dataGateway;
+      Promise.all([
+        dg.getCollection('cash_registers', this.tenantId).catch(() => null),
+        dg.getCollection('register_transactions', this.tenantId).catch(() => null)
+      ]).then(() => { if (this.container) this.update(); });
+    }
     return container;
   }
 

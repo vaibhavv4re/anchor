@@ -1061,16 +1061,36 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const cur=await database.query("SELECT * FROM anchor_local_cash_registers WHERE tenant_id=$1 AND id=$2",[actor.tenant_id,id]);
       if(!cur.rowCount)return send(response,404,{error:"REGISTER_NOT_FOUND"});
       const prev=cur.rows[0];
-      const merged={...(prev.data&&typeof prev.data==="object"?prev.data:{}),...body,id};
+      const nextStatus=String(body.status||prev.status).toUpperCase();
+      const authCashIn=Number(prev.cash_in||0);
+      const authCashOut=Number(prev.cash_out||0);
+      const authRefunds=Number(prev.refunds||0);
+      const authExpected=Number(prev.expected_closing||0);
+      const physicalClosing=Number(body.physicalClosing??body.physical_closing??prev.physical_closing??0);
+      const variance=Math.round((physicalClosing-authExpected)*100)/100;
+      const closedAt=nextStatus==="CLOSED"?(body.closedAt||body.closed_at||prev.closed_at||new Date().toISOString()):(prev.closed_at||null);
+      const merged={
+        ...(prev.data&&typeof prev.data==="object"?prev.data:{}),
+        ...body,
+        id,
+        status:nextStatus,
+        openingBalance:Number(prev.opening_balance||0),
+        cashIn:authCashIn,
+        cash_in:authCashIn,
+        cashOut:authCashOut,
+        cash_out:authCashOut,
+        refunds:authRefunds,
+        expectedClosing:authExpected,
+        expected_closing:authExpected,
+        physicalClosing,
+        physical_closing:physicalClosing,
+        variance,
+        closedAt,
+        closed_at:closedAt
+      };
       await database.query(
         `UPDATE anchor_local_cash_registers SET status=$1,cash_in=$2,cash_out=$3,refunds=$4,expected_closing=$5,physical_closing=$6,closed_at=$7,data=$8::jsonb WHERE tenant_id=$9 AND id=$10`,
-        [
-          String(merged.status||prev.status),Number(body.cashIn??body.cash_in??prev.cash_in),
-          Number(body.cashOut??body.cash_out??prev.cash_out),Number(body.refunds??prev.refunds),
-          Number(body.expectedClosing??body.expected_closing??prev.expected_closing),
-          Number(body.physicalClosing??body.physical_closing??prev.physical_closing),
-          merged.closedAt??merged.closed_at??prev.closed_at,JSON.stringify(merged),actor.tenant_id,id
-        ]
+        [nextStatus,authCashIn,authCashOut,authRefunds,authExpected,physicalClosing,closedAt,JSON.stringify(merged),actor.tenant_id,id]
       );
       return send(response,200,{register:merged});
     }

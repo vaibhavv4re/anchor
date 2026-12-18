@@ -25,6 +25,7 @@ import { tenantModel } from '../../../../../businessos/platform/tenant/tenantMod
 import { TaxInvoicePrintModal } from './TaxInvoicePrintModal.js';
 import { accountingProjectionService } from '../../../../../businessos/platform/accounting/accountingProjectionService.js';
 import { CashRegisterPanel } from '../../common/ui/CashRegisterPanel.js';
+import { cashRegisterModel } from '../../../../../businessos/platform/retail/cashRegisterModel.js';
 import { CashierEmergencyBillModal } from './CashierEmergencyBillModal.js';
 import { CashierBillEditModal } from './CashierBillEditModal.js';
 
@@ -2171,11 +2172,113 @@ export class CashierWorkspaceView {
 
     const confirmBtn = modalEl.querySelector('#btn-confirm-payment-final');
     if (confirmBtn) {
-      confirmBtn.addEventListener('click', () => {
+      confirmBtn.addEventListener('click', async () => {
         const refNo = splitMode ? '' : modalEl.querySelector('#input-pay-ref').value;
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier') : 'Cashier Desk';
+        const dg = (typeof window !== 'undefined' && window.__APP__ && window.__APP__.platform)
+          ? window.__APP__.platform.dataGateway
+          : null;
+        const isLan = Boolean(dg && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function');
+        const waiveRemainingEarly = Boolean(waiverToggle && waiverToggle.checked);
+
+        if (isLan && !waiveRemainingEarly) {
+          let entries;
+          try {
+            const collectedNow = paymentAmount();
+            if (!Number.isFinite(collectedNow) || collectedNow <= 0) {
+              throw new Error('Enter a valid payment amount greater than zero.');
+            }
+            entries = splitMode
+              ? splitEntries.map(e => ({
+                  paymentMethod: String(e.paymentMethod || '').toUpperCase(),
+                  amount: Math.round((Number(e.amount) || 0) * 100) / 100,
+                  referenceNo: String(e.referenceNo || '').trim()
+                }))
+              : [{
+                  paymentMethod: String(selectedMethod || 'CASH').toUpperCase(),
+                  amount: Math.round(collectedNow * 100) / 100,
+                  referenceNo: String(refNo || '').trim()
+                }];
+            if (!entries.length || entries.some(e => !['CASH', 'UPI', 'CARD'].includes(e.paymentMethod) || !Number.isFinite(e.amount) || e.amount <= 0)) {
+              throw new Error('Each payment tender must have a valid method and amount greater than zero.');
+            }
+          } catch (error) {
+            alert(error.message || 'Invalid payment details.');
+            return;
+          }
+
+          const includeServiceCharge = this._serviceChargeChoices.has(sessionId)
+            ? this._serviceChargeChoices.get(sessionId)
+            : (latestRev && latestRev.billingSource === 'CASHIER' ? latestRev.serviceChargeApplied !== false : true);
+          const openReg = cashRegisterModel.getCurrentRegister(tenantIdForSettlement, 'CASHIER-01', 'RESTAURANT')
+            || cashRegisterModel.getCurrentRegister(tenantIdForSettlement, null, 'RESTAURANT');
+          const registerId = openReg ? (openReg.id || openReg.registerId || openReg.register_id || null) : null;
+          const discountRecords = (latestRev && Array.isArray(latestRev.discountRecords)) ? latestRev.discountRecords : [];
+
+          const storageKey = `anchor_cashier_pending_settle_${sessionId}`;
+          const sig = JSON.stringify({ sessionId, entries, discountRecords, includeServiceCharge, registerId });
+          let idempotencyKey = null;
+          try {
+            const raw = localStorage.getItem(storageKey);
+            const saved = raw ? JSON.parse(raw) : null;
+            if (saved && saved.signature === sig && saved.idempotencyKey) {
+              idempotencyKey = saved.idempotencyKey;
+            }
+          } catch (_) {}
+          if (!idempotencyKey) {
+            const rand = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+              ? crypto.randomUUID()
+              : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+            idempotencyKey = `settle_${rand}`;
+            try { localStorage.setItem(storageKey, JSON.stringify({ idempotencyKey, signature: sig })); } catch (_) {}
+          }
+
+          confirmBtn.disabled = true;
+          try {
+            const settled = await dg.cloudAdapter._request('POST', `/api/sessions/${encodeURIComponent(sessionId)}/settle`, {
+              idempotencyKey,
+              entries,
+              discountRecords,
+              includeServiceCharge,
+              closeSession: false,
+              registerId
+            });
+            try { localStorage.removeItem(storageKey); } catch (_) {}
+
+            await Promise.all([
+              dg.getCollection('table_sessions', tenantIdForSettlement).catch(() => null),
+              dg.getCollection('bill_revisions', tenantIdForSettlement).catch(() => null),
+              dg.getCollection('invoices', tenantIdForSettlement).catch(() => null),
+              dg.getCollection('payments', tenantIdForSettlement).catch(() => null),
+              dg.getCollection('cash_registers', tenantIdForSettlement).catch(() => null),
+              dg.getCollection('register_transactions', tenantIdForSettlement).catch(() => null)
+            ]);
+
+            tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
+            platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
+
+            const invList = Array.isArray(settled.invoices) ? settled.invoices.map(i => i.invoiceNumber).filter(Boolean).join(' + ') : (invoiceNo || '—');
+            const rp = settled.receiptPrint;
+            let printNote = '';
+            if (rp) {
+              if (rp.fallbackToBrowser) {
+                printNote = ` Receipt fallback to browser (${rp.reason || 'printer/agent unavailable'}).`;
+              } else if (Array.isArray(rp.jobs) && rp.jobs.length > 0) {
+                printNote = ` Receipt job queued (${rp.jobs.length}) for cashier printer.`;
+              }
+            }
+            alert(`Settlement recorded (${settled.settlementId || 'OK'}) for ${tableLabel}. Payable: ₹${Number(settled.grandTotalPayable || 0).toFixed(2)}. Invoice(s): ${invList}.${printNote}`);
+            modalEl.remove();
+            this.updateContent(sessionUser);
+            return;
+          } catch (error) {
+            confirmBtn.disabled = false;
+            alert(error.message || 'Unable to settle bill on server. Please verify the payable amount and try again.');
+            return;
+          }
+        }
 
         try {
           if (!invoiceNo) {
