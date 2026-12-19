@@ -207,6 +207,8 @@ export async function generateBillRevision(client, { tenantId, actorId, sessionI
     id: revId, tenantId, sessionId, tableCode: sessRes.rows[0].table_code,
     billNumber, revisionNumber,
     revisionStatus: "GENERATED", invoiceStatus: "NOT_ISSUED", paymentStatus: "UNPAID",
+    serviceChargeApplied: Boolean(includeServiceCharge),
+    billingSource: "CASHIER",
     createdAt: nowIso,
     items, discountRecords, ...taxResult
   };

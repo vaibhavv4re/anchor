@@ -8,7 +8,7 @@ import { issueToken } from "../src/security.mjs";
 import { invoiceModel } from "../../businessos/platform/billing/invoiceModel.js";
 import { offlineStore } from "../../businessos/platform/offline_store/offlineStore.js";
 import { DataGateway } from "../../businessos/platform/data/dataGateway.js";
-import { CashierWorkspaceView, formatIssuedInvoicePopupMessage } from "../../restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js";
+import { CashierWorkspaceView, formatIssuedInvoicePopupMessage, resolveIncludeServiceCharge } from "../../restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js";
 
 test("Fix 1 (client): invoiceModel.issueSplitInvoices classifies Bar-only order as BAR with BAR/ prefix", (t) => {
   const tenantId = "tenant_fix1_client";
@@ -330,4 +330,16 @@ test("D-03 regression (client + real DataGateway): #btn-cashier-issue-inv detect
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0], "Official tax invoice INV/26-27/00003 generated. Payable ₹1650.00.");
   assert.equal(fakeBtn.disabled, false);
+});
+
+test("B-02 regression: resolveIncludeServiceCharge preserves removed service charge even when billingSource/serviceChargeApplied are null", () => {
+  // B-02 Rev 4 shape (server-generated before fix)
+  assert.equal(resolveIncludeServiceCharge({ service_charge_amount: "0.00" }), false);
+  assert.equal(resolveIncludeServiceCharge({ serviceChargeAmount: 0 }), false);
+  // Explicit boolean always wins
+  assert.equal(resolveIncludeServiceCharge({ serviceChargeApplied: false, serviceChargeAmount: 90 }), false);
+  assert.equal(resolveIncludeServiceCharge({ serviceChargeApplied: true, serviceChargeAmount: 0 }), true);
+  // A-02 shape (service charge applied)
+  assert.equal(resolveIncludeServiceCharge({ service_charge_amount: "112.50" }), true);
+  assert.equal(resolveIncludeServiceCharge(null), true);
 });

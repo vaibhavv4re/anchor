@@ -50,6 +50,15 @@ export function formatIssuedInvoicePopupMessage(serverRes) {
   return `Official tax invoice ${single.invoiceNumber} generated. Payable ₹${singlePayable.toFixed(2)}.`;
 }
 
+export function resolveIncludeServiceCharge(rev) {
+  if (!rev) return true;
+  if (typeof rev.serviceChargeApplied === 'boolean') return rev.serviceChargeApplied;
+  if (rev.billingSource === 'CASHIER') return rev.serviceChargeApplied !== false;
+  const amt = rev.serviceChargeAmount ?? rev.service_charge_amount;
+  if (amt !== undefined && amt !== null && Number.isFinite(Number(amt))) return Number(amt) > 0;
+  return true;
+}
+
 export class CashierWorkspaceView {
   constructor(deps = {}) {
     this.container = null;
@@ -512,7 +521,11 @@ export class CashierWorkspaceView {
                 else if (isRecalled) badgeHtml = `<span class="badge badge-warning">🟡 RECALLED</span>`;
                 else if (isIssued) badgeHtml = `<span class="badge badge-info">🔵 INVOICED</span>`;
 
-                const totalDisplay = payment ? payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) : (invoice ? (invoice.combinedGrandTotal || invoice.grandTotal) : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0)));
+                const totalDisplay = payment
+                  ? payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+                  : (invoice
+                      ? Number(invoice.settlementGrandTotalPayable ?? invoice.combinedGrandTotal ?? invoice.grandTotalPayable ?? invoice.grandTotal ?? 0)
+                      : (latestRev ? Number(latestRev.grandTotalPayable ?? latestRev.grandTotal ?? 0) : (proj ? Number(proj.grandTotal || 0) : 0)));
                 const revCount = revisions.length > 0 ? revisions.length : 1;
                 const invNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
 
@@ -1863,7 +1876,7 @@ export class CashierWorkspaceView {
             correlationId: `CASHIER-DISCOUNT-${sessionId}-${Date.now()}`,
             includeServiceCharge: this._serviceChargeChoices.has(sessionId)
               ? this._serviceChargeChoices.get(sessionId)
-              : (latest.billingSource === 'CASHIER' ? latest.serviceChargeApplied !== false : true),
+              : resolveIncludeServiceCharge(latest),
             billingSource: 'CASHIER'
           });
           this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
@@ -1884,7 +1897,7 @@ export class CashierWorkspaceView {
         const latest = billRevisionModel.getLatestRevisionForSession(this.selectedSessionId);
         const includeServiceCharge = this._serviceChargeChoices.has(this.selectedSessionId)
           ? this._serviceChargeChoices.get(this.selectedSessionId)
-          : (latest && latest.billingSource === 'CASHIER' ? latest.serviceChargeApplied !== false : true);
+          : resolveIncludeServiceCharge(latest);
         const dg = invoiceModel._getDataGateway();
         const isLanAuth = Boolean(dg && dg.lanAuthoritative
           && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function');
@@ -2240,7 +2253,7 @@ export class CashierWorkspaceView {
       if (isLan) {
         const includeServiceCharge = this._serviceChargeChoices.has(sessionId)
           ? this._serviceChargeChoices.get(sessionId)
-          : (latestRev && latestRev.billingSource === 'CASHIER' ? latestRev.serviceChargeApplied !== false : true);
+          : resolveIncludeServiceCharge(latestRev);
         const discountRecords = (latestRev && Array.isArray(latestRev.discountRecords)) ? latestRev.discountRecords : [];
         const storageKey = `anchor_cashier_pending_settle_${sessionId}`;
         const sig = JSON.stringify({ sessionId, settlementType: 'COMPLIMENTARY', complimentaryReason: reason, discountRecords, includeServiceCharge });
@@ -2365,7 +2378,7 @@ export class CashierWorkspaceView {
 
           const includeServiceCharge = this._serviceChargeChoices.has(sessionId)
             ? this._serviceChargeChoices.get(sessionId)
-            : (latestRev && latestRev.billingSource === 'CASHIER' ? latestRev.serviceChargeApplied !== false : true);
+            : resolveIncludeServiceCharge(latestRev);
           const openReg = cashRegisterModel.getCurrentRegister(tenantIdForSettlement, 'CASHIER-01', 'RESTAURANT')
             || cashRegisterModel.getCurrentRegister(tenantIdForSettlement, null, 'RESTAURANT');
           const registerId = openReg ? (openReg.id || openReg.registerId || openReg.register_id || null) : null;
