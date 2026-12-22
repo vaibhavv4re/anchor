@@ -30,7 +30,20 @@ Built by [build-lan-release.ps1](file:///d:/Projects/Anchor/scripts/build-lan-re
 
 ---
 
-## 3. Exact First-Time Installation Sequence
+## 3. Quick One-Click Installation (Recommended)
+
+- **Main Server PC (`PC 1`):**
+  1. Install **Node.js 20+ LTS** from `https://nodejs.org` (standard Windows installer).
+  2. Unzip `AnchorLAN-Server-<ver>.zip` to `C:\AnchorLAN\app\current`.
+  3. Double-click **`INSTALL-SERVER.bat`** (accept the Administrator prompt and follow the 6 guided steps).
+- **Printer-Host PCs (`Kitchen`, `Bar`, and `Cashier` if USB printer attached):**
+  1. Open `http://<server-ip>:4100/printers` on the Main Server and create a device secret for each PC (`KITCHEN-PC`, `BAR-PC`, `CASHIER-PC`).
+  2. Unzip `AnchorPrintAgent-<ver>.zip` to `C:\AnchorLAN\print-agent` on each printer PC.
+  3. Double-click **`INSTALL-PRINT-AGENT.bat`** and enter the Main Server URL, PC name, and Device Secret.
+
+---
+
+## 4. Detailed Manual Installation Sequence (Fallback / Troubleshooting)
 
 ### Phase A — Verify Artifacts (on Main Server PC)
 ```powershell

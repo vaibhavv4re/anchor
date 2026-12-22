@@ -102,6 +102,11 @@ try {
   Get-ChildItem -Path (Join-Path $ServerStage 'restaurantos'), (Join-Path $ServerStage 'businessos') -Recurse -Include '*.test.js','*.test.mjs' -ErrorAction SilentlyContinue | Remove-Item -Force
 
   Set-Content -Path (Join-Path $ServerStage 'version.json') -Value $versionJson -Encoding UTF8
+  # Place one-click installer at the root of the Server zip
+  $installServerBat = Join-Path $RepoRoot 'server\ops\INSTALL-SERVER.bat'
+  if (Test-Path $installServerBat) {
+    Copy-Item -Path $installServerBat -Destination (Join-Path $ServerStage 'INSTALL-SERVER.bat') -Force
+  }
 
   # Safety check: guarantee no secrets leaked into the bundle
   foreach ($forbidden in @('server\.env', 'server\sync.env')) {
@@ -117,6 +122,11 @@ try {
   Copy-Item -Path (Join-Path $RepoRoot 'server\agent\print-agent.ps1') -Destination (Join-Path $agentSrv 'agent\print-agent.ps1') -Force
   Copy-Item -Path (Join-Path $RepoRoot 'server\ops\install-print-agent-task.ps1') -Destination (Join-Path $agentSrv 'ops\install-print-agent-task.ps1') -Force
   Set-Content -Path (Join-Path $AgentStage 'version.json') -Value $versionJson -Encoding UTF8
+  # Place one-click installer at the root of the Print Agent zip
+  $installAgentBat = Join-Path $RepoRoot 'server\ops\INSTALL-PRINT-AGENT.bat'
+  if (Test-Path $installAgentBat) {
+    Copy-Item -Path $installAgentBat -Destination (Join-Path $AgentStage 'INSTALL-PRINT-AGENT.bat') -Force
+  }
 
   # 3. Compress both artifacts
   $ServerZipName = "AnchorLAN-Server-$Version.zip"
