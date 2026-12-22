@@ -1,0 +1,67 @@
+name: Anchor LAN Release Build
+
+on:
+  push:
+    tags:
+      - 'lan-v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version override (e.g. 1.0.0-rc.1)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ inputs.version }}") {
+            $v = "${{ inputs.version }}"
+          } elseif ("${{ github.ref_name }}" -match '^lan-v(.+)$') {
+            $v = $Matches[1]
+          } else {
+            $pkg = Get-Content server/package.json -Raw | ConvertFrom-Json
+            $v = "$($pkg.version)-ci.$env:GITHUB_RUN_NUMBER"
+          }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Building Anchor LAN release version: $v"
+
+      - name: Build Windows LAN Server and Print Agent bundles
+        shell: pwsh
+        run: ./scripts/build-lan-release.ps1 -Version "${{ steps.ver.outputs.version }}" -OutDir release/lan
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: anchor-lan-${{ steps.ver.outputs.version }}
+          path: |
+            release/lan/*.zip
+            release/lan/SHA256SUMS.txt
+            release/lan/latest-lan.json
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (on lan-v* tag)
+        if: startsWith(github.ref, 'refs/tags/lan-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/lan/*.zip
+            release/lan/SHA256SUMS.txt
+            release/lan/latest-lan.json
+          generate_release_notes: true
+          prerelease: ${{ contains(steps.ver.outputs.version, '-rc') }}
