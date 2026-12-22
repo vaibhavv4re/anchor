@@ -10,6 +10,7 @@
 
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
 import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
+import { printRetailReceipt } from './retailReceiptBuilder.js';
 
 const isCredit = (i) => (i.documentType || i.document_type) === 'CREDIT_NOTE';
 
@@ -130,25 +131,7 @@ export class RetailInvoicesView {
   _printInvoice() {
     const inv = this._invoices().find(i => (i.invoiceNumber || i.invoice_number) === this.selected);
     if (!inv) return;
-    const credit = isCredit(inv);
-    const lines = (inv.items || []).map(l => `<tr><td>${this._esc(l.name)} × ${this._esc(l.quantity)}</td><td style="text-align:right;">${this._inr(l.lineTotal)}</td></tr>`).join('');
-    const tax = (inv.taxLines || []).map(t => `<div style="display:flex;justify-content:space-between;font-size:12px;"><span>${this._esc(t.label || t.name || t.taxCategory || 'Tax')}</span><span>${this._inr(t.amount)}</span></div>`).join('');
-    const w = window.open('', '_blank', 'width=380,height=620');
-    if (!w) return;
-    w.document.write(`<html><head><title>${this._esc(inv.invoiceNumber || inv.invoice_number)}</title></head><body style="font-family:monospace;max-width:320px;margin:16px auto;">
-      <h3 style="text-align:center;margin-bottom:4px;">RETAIL WINE STORE</h3>
-      <div style="text-align:center;font-size:12px;margin-bottom:8px;"><strong>${credit ? 'CREDIT NOTE' : 'TAX INVOICE'} · CUSTOMER COPY</strong><br/>${this._esc(inv.invoiceNumber || inv.invoice_number)}<br/>${this._dt(inv.issuedAt || inv.issued_at || inv.createdAt)}</div>
-      <hr/>
-      <table style="width:100%;font-size:13px;"><tbody>${lines}</tbody></table>
-      <hr/>
-      <div style="display:flex;justify-content:space-between;font-size:12px;"><span>Taxable</span><span>${this._inr(inv.taxableAmount)}</span></div>
-      ${tax}
-      <div style="display:flex;justify-content:space-between;font-weight:bold;margin-top:6px;font-size:14px;"><span>TOTAL</span><span>${this._inr(inv.grandTotal != null ? inv.grandTotal : inv.grand_total)}</span></div>
-      <div style="font-size:11px;text-align:center;margin-top:12px;">Cashier: ${this._esc(inv.cashierName || '—')}</div>
-    </body></html>`);
-    w.document.close();
-    w.focus();
-    setTimeout(() => { try { w.print(); } catch (_) {} }, 150);
+    printRetailReceipt({ invoice: inv }).catch(err => console.warn('[RetailInvoicesView] Print failed:', err?.message));
   }
 
   destroy() { (this.unsubscribeEvents || []).forEach(u => { if (typeof u === 'function') u(); }); this.unsubscribeEvents = []; }

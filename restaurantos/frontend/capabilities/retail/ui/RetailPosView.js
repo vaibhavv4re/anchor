@@ -12,6 +12,7 @@
 
 import { retailSaleModel } from '../../../../../businessos/platform/retail/retailSaleModel.js';
 import { taxConfigurationModel } from '../../../../../businessos/platform/accounting/taxConfigurationModel.js';
+import { printRetailReceipt } from './retailReceiptBuilder.js';
 import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
 import { resolveGateway, listSellableRetailItems } from './retailInventorySupport.js';
@@ -373,20 +374,7 @@ export class RetailPosView {
 
   _printReceipt() {
     const s = this.lastSale; if (!s) return;
-    const lines = (s.lines || []).map(l => `<tr><td>${this._esc(l.name)} × ${l.qty}</td><td style="text-align:right;">${this._money(l.price * l.qty)}</td></tr>`).join('');
-    const w = window.open('', '_blank', 'width=380,height=600'); if (!w) return;
-    w.document.write(`<html><head><title>${this._esc(s.saleNumber)}</title></head><body style="font-family:monospace; max-width:320px; margin:16px auto;">
-      <h3 style="text-align:center;">RETAIL WINE STORE</h3>
-      <div style="text-align:center; font-size:12px;">${this._esc(s.saleNumber)}<br/>${this._esc(s.invoiceNumber)}<br/>${this._esc(s.settlementId)}</div>
-      <hr/>
-      <table style="width:100%; font-size:13px;"><tbody>${lines}</tbody></table>
-      <hr/>
-      <div style="display:flex; justify-content:space-between; font-weight:bold;"><span>TOTAL</span><span>${this._money(s.grandTotal || s.grand_total)}</span></div>
-      <div style="font-size:12px; margin-top:6px;">Customer: ${this._esc(s.customerName || 'Walk-in')}</div>
-    </body></html>`);
-    w.document.close();
-    w.focus();
-    setTimeout(() => { try { w.print(); } catch (_) {} }, 150);
+    printRetailReceipt({ sale: s }).catch(err => console.warn('[RetailPosView] Print failed:', err?.message));
   }
 
   destroy() {
