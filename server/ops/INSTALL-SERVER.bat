@@ -30,16 +30,17 @@ if exist "%ROOT%server\ops\bootstrap-postgres.ps1" (
 where node >nul 2>&1
 if %errorlevel% neq 0 (
   echo [ERROR] Node.js is NOT installed on this PC.
-  echo Please install Node.js 20+ LTS from https://nodejs.org (standard Windows installer),
-  echo then double-click this file again.
+  echo Please install Node.js 22 LTS ^(Windows Installer .msi, 64-bit^) from https://nodejs.org
+  echo Keep the default install folder ^(C:\Program Files\nodejs\^), then double-click this file again.
   echo.
   pause
   exit /b 1
 )
 
 echo [1/6] Setting up local PostgreSQL database...
-echo       (If asked, choose a database password and write it down somewhere safe.)
-powershell -NoProfile -ExecutionPolicy Bypass -File "%OPS%\bootstrap-postgres.ps1"
+echo       ^(PostgreSQL 16.8 is downloaded and installed automatically if missing.^)
+echo       ^(You may enter a database password, or press Enter to auto-generate one.^)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OPS%\bootstrap-postgres.ps1" -PromptSuperuserPassword
 if %errorlevel% neq 0 (
   echo.
   echo [ERROR] Database setup failed. Please check the message above.

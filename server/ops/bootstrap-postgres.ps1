@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$DataRoot = 'C:\ProgramData\AnchorLAN',
   [string]$PgZipUrl = 'https://get.enterprisedb.com/postgresql/postgresql-16.8-1-windows-x64-binaries.zip',
   [int]$Port = 5432,
@@ -41,10 +41,14 @@ $superPass = $null
 if (-not (Test-Path (Join-Path $pgData 'PG_VERSION'))) {
   Write-Host "[anchor-lan] Initializing PostgreSQL data directory at $pgData..."
   if ($PromptSuperuserPassword -and -not $SuperuserPassword) {
-    $secInput = Read-Host "Enter PostgreSQL superuser (postgres) password" -AsSecureString
+    $secInput = Read-Host "Enter PostgreSQL superuser (postgres) password (leave blank to auto-generate)" -AsSecureString
     $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secInput)
     try { $SuperuserPassword = [Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr) } finally {
       [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    }
+    if ([string]::IsNullOrWhiteSpace($SuperuserPassword)) {
+      Write-Host "[anchor-lan] No password entered — auto-generating a strong random password (saved with machine DPAPI)." -ForegroundColor Yellow
+      $SuperuserPassword = $null
     }
   }
   $pwFile = Join-Path $cfgDir 'init_superuser.tmp'
