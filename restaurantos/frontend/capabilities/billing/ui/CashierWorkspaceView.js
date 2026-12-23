@@ -684,9 +684,16 @@ export class CashierWorkspaceView {
     const isIssued = (invoice !== null || (activeRev && activeRev.invoiceStatus === 'ISSUED'));
     const invoiceNo = invoice ? invoice.invoiceNumber : (activeRev ? activeRev.invoiceNumber : null);
 
-    const items = activeRev ? activeRev.items : (proj ? proj.itemizedList : []);
-    const grossSales = activeRev ? (activeRev.grossSales || activeRev.subtotal) : (proj ? proj.subtotal : 0);
-    const discountsTotal = activeRev ? (activeRev.discountsTotal || activeRev.discounts || 0) : 0;
+    // A legacy/raw hydrated revision may exist without its JSONB item payload
+    // flattened. Prefer the immutable revision when it has lines; otherwise use
+    // the live session projection for display, never render a false empty bill.
+    const revisionHasItems = Boolean(activeRev && Array.isArray(activeRev.items) && activeRev.items.length > 0);
+    const useProjectionFallback = Boolean(activeRev && !revisionHasItems && proj && Array.isArray(proj.itemizedList) && proj.itemizedList.length > 0);
+    const items = revisionHasItems ? activeRev.items : (proj && Array.isArray(proj.itemizedList) ? proj.itemizedList : []);
+    const grossSales = revisionHasItems
+      ? (activeRev.grossSales ?? activeRev.subtotal ?? 0)
+      : (proj ? Number(proj.subtotal || 0) : Number(activeRev?.grossSales || activeRev?.subtotal || 0));
+    const discountsTotal = revisionHasItems ? (activeRev.discountsTotal || activeRev.discounts || 0) : 0;
     const discountRecords = activeRev ? (activeRev.discountRecords || []) : [];
     // Resolve the service-charge choice and preview before reading any preview fields.
     // Keep these declarations ahead of taxableAmount/taxLines to avoid a TDZ ReferenceError.
@@ -709,7 +716,7 @@ export class CashierWorkspaceView {
       ? Number(invoice ? invoice.serviceChargeAmount : activeRev.serviceChargeAmount) > 0
       : storedServiceChargeChoice;
     const serviceCharge = taxPreview ? taxPreview.serviceChargeAmount : (activeRev ? activeRev.serviceChargeAmount : (proj ? (proj.serviceChargeAmount || 0) : 0));
-    const grandTotal = taxPreview ? taxPreview.grandTotal : (activeRev ? activeRev.grandTotal : (proj ? proj.grandTotal : 0));
+    const grandTotal = taxPreview ? taxPreview.grandTotal : (useProjectionFallback ? Number(proj.grandTotal || 0) : (activeRev ? activeRev.grandTotal : (proj ? proj.grandTotal : 0)));
     // Authoritative Food(GST) vs Bar(VAT) split, computed by the tax engine and
     // snapshotted on the revision. The view only renders it - it never re-classifies.
     const fiscalSections = (activeRev && Array.isArray(activeRev.fiscalSections) && activeRev.fiscalSections.length)
@@ -1886,6 +1893,9 @@ export class CashierWorkspaceView {
           : (latest && latest.billingSource === 'CASHIER' ? latest.serviceChargeApplied !== false : true);
         try {
           if (!latest) throw new Error('Bill revision not found. Please refresh the bill before issuing.');
+          if (!Array.isArray(latest.items) || latest.items.length === 0) {
+            throw new Error('This bill revision has no item lines. Refresh the Cashier workspace; do not issue a ₹0 invoice.');
+          }
           const issued = invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, revisionId: latest.id, cashierId, cashierName });
           alert(issued && issued.split
             ? `Official invoices generated: Food GST ${issued.invoiceNumber} + Bar VAT ${issued.barInvoiceNumber}. Combined payable ₹${Number(issued.combinedGrandTotal || 0).toFixed(2)}.`
