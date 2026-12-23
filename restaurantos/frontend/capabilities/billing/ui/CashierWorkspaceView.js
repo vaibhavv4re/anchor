@@ -59,6 +59,26 @@ export function resolveIncludeServiceCharge(rev) {
   return true;
 }
 
+export function isRestaurantInvoice(inv) {
+  if (!inv || typeof inv !== 'object') return false;
+  const bu = String(inv.businessUnit || inv.business_unit || '').toUpperCase();
+  const bc = String(inv.billClass || inv.bill_class || '').toUpperCase();
+  const invNo = String(inv.invoiceNumber || inv.invoice_number || '');
+  if (bu === 'RETAIL' || bc === 'RETAIL') return false;
+  if (/^INV\/.*R$/i.test(invNo)) return false;
+  return true;
+}
+
+export function isRestaurantPayment(pay) {
+  if (!pay || typeof pay !== 'object') return false;
+  const bu = String(pay.businessUnit || pay.business_unit || '').toUpperCase();
+  const src = String(pay.source || '').toUpperCase();
+  const invNo = String(pay.invoiceNumber || pay.invoice_number || '');
+  if (bu === 'RETAIL' || src === 'RETAIL_SALE') return false;
+  if (/^INV\/.*R$/i.test(invNo)) return false;
+  return true;
+}
+
 export class CashierWorkspaceView {
   constructor(deps = {}) {
     this.container = null;
@@ -180,7 +200,7 @@ export class CashierWorkspaceView {
     const method = this.paymentMethodFilters[view] || 'ALL';
     const matchText = values => !q || values.some(v => String(v ?? '').toLowerCase().includes(q));
     if (view === 'invoices') {
-      const allInvoices=invoiceModel.getAllInvoices(tenantId), records=dateFiltered(allInvoices,'issuedAt')
+      const allInvoices=invoiceModel.getAllInvoices(tenantId).filter(isRestaurantInvoice), records=dateFiltered(allInvoices,'issuedAt')
         .filter(i => matchText([i.invoiceNumber,i.billNumber,i.tableNumber,i.cashierName,i.billClass]));
       const revisions=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
       const groups=new Map();
@@ -193,16 +213,16 @@ export class CashierWorkspaceView {
         filename:'invoice-register' };
     }
     if (view === 'payments') {
-      const records = dateFiltered(paymentModel.getAllPayments(tenantId), 'receivedAt')
+      const records = dateFiltered(paymentModel.getAllPayments(tenantId).filter(isRestaurantPayment), 'receivedAt')
         .filter(p => (method==='ALL'||String(p.paymentMethod||p.payment_method||'').toUpperCase()===method) &&
           matchText([p.paymentId,p.invoiceNumber,p.billNumber,p.tableNumber,p.paymentMethod,p.referenceNo,p.receivedByName]));
       return { fields:['Payment ID','Date & Time','Bill Number','Invoice Number','Table','Payment Method','Reference Number','Amount','Cashier'], keys:records.map(p=>String(p.paymentId||p.id||'')),
         rows:records.map(p=>[p.paymentId||p.id||'',p.receivedAt||p.createdAt||'',p.billNumber||'',p.invoiceNumber||p.invoice_number||'',this.getCashierTableLabel(p),p.paymentMethod||p.payment_method||'',p.referenceNo||p.reference_no||'',Number(p.amount||0),p.receivedByName||'']),
         filename:'payments-ledger' };
     }
-    const allInvoices = invoiceModel.getAllInvoices(tenantId);
+    const allInvoices = invoiceModel.getAllInvoices(tenantId).filter(isRestaurantInvoice);
     const invoices = dateFiltered(allInvoices,'issuedAt');
-    const allPayments = paymentModel.getAllPayments(tenantId);
+    const allPayments = paymentModel.getAllPayments(tenantId).filter(isRestaurantPayment);
     const sessions = sessionModel.getAllSessions(tenantId);
     const sessionMap = new Map(sessions.map(s=>[s.id||s.sessionId,s]));
     const revisions = (offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
@@ -944,7 +964,7 @@ export class CashierWorkspaceView {
 
   renderInvoiceRegister() {
     const tenant=tenantModel.getPrimaryTenant()||{},tenantId=tenant.tenantId||'tenant_h0qc7wf';
-    const allInvoices=invoiceModel.getAllInvoices(tenantId);
+    const allInvoices=invoiceModel.getAllInvoices(tenantId).filter(isRestaurantInvoice);
     const dateInvoices=this.filterViewRecords(allInvoices,'invoices','issuedAt');
     const q=String(this.viewSearchQueries.invoices||'').toLowerCase();
     const invoices=dateInvoices.filter(i=>!q||[i.invoiceNumber,i.billNumber,i.tableNumber,i.cashierName,i.billClass].some(v=>String(v??'').toLowerCase().includes(q)));
@@ -1300,12 +1320,12 @@ export class CashierWorkspaceView {
 
   renderPaymentsLedger() {
     const tenant=tenantModel.getPrimaryTenant()||{},tenantId=tenant.tenantId||'tenant_h0qc7wf';
-    const all=paymentModel.getAllPayments(tenantId),filter=this.paymentMethodFilters.payments||'ALL';
+    const all=paymentModel.getAllPayments(tenantId).filter(isRestaurantPayment),filter=this.paymentMethodFilters.payments||'ALL';
     let payments=this.filterViewRecords(all,'payments','receivedAt').filter(p=>(filter==='ALL'||String(p.paymentMethod||p.payment_method||'').toUpperCase()===filter));
     const q=String(this.viewSearchQueries.payments||'').toLowerCase();
     payments=payments.filter(p=>!q||[p.paymentId,p.invoiceNumber,p.billNumber,p.tableNumber,p.paymentMethod,p.referenceNo,p.receivedByName].some(v=>String(v??'').toLowerCase().includes(q)));
     const totals=['CASH','UPI','CARD'].map(m=>[m, this.filterViewRecords(all,'payments','receivedAt').filter(p=>String(p.paymentMethod||p.payment_method||'').toUpperCase()===m).reduce((n,p)=>n+Number(p.amount||0),0)]);
-    const allInvoices=invoiceModel.getAllInvoices(tenantId);
+    const allInvoices=invoiceModel.getAllInvoices(tenantId).filter(isRestaurantInvoice);
     const revisions=(offlineStore.getCollection('bill_revisions')||[]).filter(r=>(r.tenantId||r.tenant_id)===tenantId);
     const revisionMap=new Map();
     revisions.forEach(rev=>{const sid=rev.sessionId||rev.session_id;if(!sid)return;const current=revisionMap.get(sid);if(!current||Number(rev.revisionNumber||rev.revision_number||0)>=Number(current.revisionNumber||current.revision_number||0))revisionMap.set(sid,rev);});
@@ -1359,9 +1379,9 @@ export class CashierWorkspaceView {
 
   renderCashierReports() {
     const tenant=tenantModel.getPrimaryTenant()||{},tenantId=tenant.tenantId||'tenant_h0qc7wf';
-    const allInvoices=invoiceModel.getAllInvoices(tenantId);
+    const allInvoices=invoiceModel.getAllInvoices(tenantId).filter(isRestaurantInvoice);
     const invoices=this.filterViewRecords(allInvoices,'reports','issuedAt');
-    const allPayments=paymentModel.getAllPayments(tenantId);
+    const allPayments=paymentModel.getAllPayments(tenantId).filter(isRestaurantPayment);
     const payments=this.filterViewRecords(allPayments,'reports','receivedAt');
     const allWaivers=commercialWaiverModel.getAll(tenantId);
     const sessions=sessionModel.getAllSessions(tenantId)||[];

@@ -8,6 +8,7 @@
 
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
 import { retailSaleModel } from '../../../../../businessos/platform/retail/retailSaleModel.js';
+import { printRetailReceipt } from './retailReceiptBuilder.js';
 
 const STATUS_COLORS = { CONFIRMED: '#10b981', PARTIALLY_REFUNDED: '#f59e0b', REFUNDED: '#ef4444', VOID: '#6b7280' };
 
@@ -128,25 +129,7 @@ export class RetailSalesView {
   _printSale() {
     const sale = this.selected ? this.saleModel.findSale(this.selected, this.tenantId) : null;
     if (!sale) return;
-    const tt = sale.totals || {};
-    const lines = (sale.lines || []).map(l => `<tr><td>${this._esc(l.name)} × ${this._esc(l.quantity)}</td><td style="text-align:right;">${this._inr(l.lineTotal)}</td></tr>`).join('');
-    const w = window.open('', '_blank', 'width=380,height=620');
-    if (!w) return;
-    w.document.write(`<html><head><title>${this._esc(sale.saleNumber)}</title></head><body style="font-family:monospace;max-width:320px;margin:16px auto;">
-      <h3 style="text-align:center;margin-bottom:4px;">RETAIL WINE STORE</h3>
-      <div style="text-align:center;font-size:12px;margin-bottom:8px;"><strong>CUSTOMER COPY</strong><br/>Sale: ${this._esc(sale.saleNumber)}<br/>Invoice: ${this._esc(sale.invoiceNumber || '—')}<br/>${this._dt(sale.occurredAt || sale.occurred_at)}</div>
-      <hr/>
-      <table style="width:100%;font-size:13px;"><tbody>${lines}</tbody></table>
-      <hr/>
-      <div style="display:flex;justify-content:space-between;font-size:12px;"><span>Gross</span><span>${this._inr(tt.grossSales)}</span></div>
-      <div style="display:flex;justify-content:space-between;font-size:12px;"><span>Discount</span><span>${this._inr(tt.discountsTotal)}</span></div>
-      <div style="display:flex;justify-content:space-between;font-size:12px;"><span>Tax</span><span>${this._inr(tt.totalTax)}</span></div>
-      <div style="display:flex;justify-content:space-between;font-weight:bold;margin-top:6px;font-size:14px;"><span>TOTAL</span><span>${this._inr(sale.grandTotal != null ? sale.grandTotal : sale.grand_total)}</span></div>
-      <div style="font-size:12px;margin-top:8px;">Customer: ${this._esc(sale.customerName || 'Walk-in')}</div>
-    </body></html>`);
-    w.document.close();
-    w.focus();
-    setTimeout(() => { try { w.print(); } catch (_) {} }, 150);
+    printRetailReceipt({ sale }).catch(err => console.warn('[RetailSalesView] Print failed:', err?.message));
   }
 
   destroy() { (this.unsubscribeEvents || []).forEach(u => { if (typeof u === 'function') u(); }); this.unsubscribeEvents = []; }

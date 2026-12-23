@@ -13,7 +13,7 @@ import { tenantModel } from '../../../../../businessos/platform/tenant/tenantMod
 import { taxConfigurationModel } from '../../../../../businessos/platform/accounting/taxConfigurationModel.js';
 import { offlineStore } from '../../../../../businessos/platform/offline_store/offlineStore.js';
 import { calculateCeilingRoundOff } from '../../../../../businessos/platform/billing/billReportingUtils.js';
-import { formatTenantAddress } from '../../billing/ui/TaxInvoicePrintModal.js';
+import { formatTenantAddress, aggregatePrintableItems } from '../../billing/ui/TaxInvoicePrintModal.js';
 
 function money(value) {
   return `₹${(Math.round((Number(value) || 0) * 100) / 100).toFixed(2)}`;
@@ -44,7 +44,8 @@ export function buildRetailReceiptHtml({
   sale = null,
   payment = null,
   tenant = null,
-  barBilling = null
+  barBilling = null,
+  provisional = false
 } = {}) {
   const tenantId = (invoice && (invoice.tenantId || invoice.tenant_id))
     || (sale && (sale.tenantId || sale.tenant_id))
@@ -87,9 +88,17 @@ export function buildRetailReceiptHtml({
   const customerName = (sale && (sale.customerName || sale.customer_name))
     || (invoice && (invoice.customerName || invoice.customer_name))
     || 'Walk-in';
-  const paymentMethod = (payment && (payment.paymentMethod || payment.payment_method))
-    || (sale && (sale.paymentMethod || sale.payment_method))
+  const settlementType = String((invoice && (invoice.settlementType || invoice.settlement_type)) || (sale && (sale.settlementType || sale.settlement_type)) || 'STANDARD').toUpperCase();
+  const isComplimentary = settlementType === 'COMPLIMENTARY';
+  const complimentaryReason = (invoice && (invoice.complimentaryReason || invoice.complimentary_reason))
+    || (sale && (sale.complimentaryReason || sale.complimentary_reason))
     || '';
+  const paymentMethod = isComplimentary
+    ? `COMPLIMENTARY${complimentaryReason ? ' (' + complimentaryReason + ')' : ''}`
+    : ((sale && sale.paymentSummary)
+        || (payment && (payment.paymentMethod || payment.payment_method))
+        || (sale && (sale.paymentMethod || sale.payment_method))
+        || '');
   const referenceNo = (payment && (payment.referenceNo || payment.reference_no))
     || (sale && (sale.referenceNo || sale.reference_no))
     || '';
@@ -152,7 +161,7 @@ export function buildRetailReceiptHtml({
           }
         : calculateCeilingRoundOff(grandTotal));
 
-  const itemRowsHtml = items.map(it => {
+  const itemRowsHtml = aggregatePrintableItems(items).map(it => {
     const qty = Number(it.quantity ?? it.qty ?? 1);
     const rate = Number(it.price ?? it.unitPrice ?? it.rate ?? 0) || 0;
     const lineTotal = Number(it.lineTotal ?? it.totalAmount ?? (rate * qty)) || 0;
@@ -180,7 +189,7 @@ export function buildRetailReceiptHtml({
         ${phone ? `<div style="font-size:0.72rem;">TEL: ${escapePrintText(phone)}</div>` : ''}
         ${licenseParts.length ? `<div style="font-size:0.7rem; margin-top:1px;">${licenseParts.join(' • ')}</div>` : ''}
         <div style="font-size:0.78rem; font-weight:700; text-transform:uppercase; margin-top:3px; display:inline-block; padding:1px 5px;">
-          ${isCredit ? 'CREDIT NOTE · CUSTOMER COPY' : 'RETAIL TAX INVOICE · CUSTOMER COPY'}
+          ${provisional ? 'PROVISIONAL CUSTOMER COPY' : (isCredit ? 'CREDIT NOTE · CUSTOMER COPY' : 'RETAIL TAX INVOICE · CUSTOMER COPY')}
         </div>
       </div>
 
@@ -195,7 +204,7 @@ export function buildRetailReceiptHtml({
         <div style="text-align:right;">
           <div>DATE: ${escapePrintText(date)}</div>
           <div>TIME: ${escapePrintText(time)}</div>
-          <div>STATUS: ${isCredit ? 'CREDIT NOTE' : (payment || settlementId ? 'PAID / SETTLED' : 'ISSUED')}</div>
+          <div>STATUS: ${provisional ? 'AWAITING PAYMENT' : (isCredit ? 'CREDIT NOTE' : (isComplimentary ? 'COMPLIMENTARY' : (payment || settlementId ? 'PAID / SETTLED' : 'ISSUED')))}</div>
           ${paymentMethod ? `<div>PAYMENT: ${escapePrintText(String(paymentMethod).toUpperCase())}${referenceNo ? ' (' + escapePrintText(referenceNo) + ')' : ''}</div>` : ''}
         </div>
       </div>
@@ -247,25 +256,38 @@ export function resolveRetailRelatedRecords({ invoice = null, sale = null } = {}
     || (sale && (sale.correlationId || sale.correlation_id))
     || null;
 
-  const resolvedInvoice = invoice || (invNo
-    ? (offlineStore.getCollection('invoices') || []).find(i => matchTenant(i) && (i.invoiceNumber || i.invoice_number) === invNo)
-    : null);
-  const resolvedSale = sale || (saleNo
-    ? (offlineStore.getCollection('retail_sales') || []).find(s => matchTenant(s) && (s.saleNumber || s.sale_number) === saleNo)
-    : null);
+  const resolvedInvoice = invoice || (offlineStore.getCollection('invoices') || []).find(i => {
+    if (!matchTenant(i)) return false;
+    const iCorr = i.correlationId || i.correlation_id;
+    const iSale = i.retailSaleNumber || i.saleNumber || i.sale_number;
+    if (corrId) return iCorr === corrId;
+    if (saleNo && iSale) return iSale === saleNo;
+    return Boolean(invNo && (i.invoiceNumber || i.invoice_number) === invNo);
+  }) || null;
+  const resolvedSale = sale || (offlineStore.getCollection('retail_sales') || []).find(s => {
+    if (!matchTenant(s)) return false;
+    const sCorr = s.correlationId || s.correlation_id;
+    if (corrId) return sCorr === corrId;
+    if (saleNo) return (s.saleNumber || s.sale_number) === saleNo;
+    return Boolean(invNo && (s.invoiceNumber || s.invoice_number) === invNo);
+  }) || null;
   const resolvedPayment = (offlineStore.getCollection('payments') || []).find(p => {
     if (!matchTenant(p)) return false;
     if ((p.businessUnit || p.business_unit) !== 'RETAIL') return false;
-    if (corrId && (p.correlationId || p.correlation_id) === corrId) return true;
-    if (invNo && (p.invoiceNumber || p.invoice_number) === invNo) return true;
+    const pCorr = p.correlationId || p.correlation_id;
+    if (corrId) return pCorr === corrId;
     if (saleNo && (p.retailSaleNumber || p.saleNumber || p.sale_number) === saleNo) return true;
-    return false;
+    return Boolean(invNo && (p.invoiceNumber || p.invoice_number) === invNo);
   }) || null;
 
   return { invoice: resolvedInvoice, sale: resolvedSale, payment: resolvedPayment };
 }
 
-export async function printRetailReceipt({ invoice = null, sale = null, payment = null } = {}) {
+export async function printRetailReceipt({ invoice = null, sale = null, payment = null, provisional = false } = {}) {
+  if (provisional) {
+    const bodyHtml = buildRetailReceiptHtml({ invoice, sale, payment, provisional: true });
+    return printHtmlDocument({ title: 'Provisional Customer Copy', bodyHtml });
+  }
   const rel = resolveRetailRelatedRecords({ invoice, sale });
   const bodyHtml = buildRetailReceiptHtml({
     invoice: rel.invoice,

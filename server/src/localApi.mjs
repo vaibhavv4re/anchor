@@ -991,14 +991,57 @@ export function createLocalApi(database, { realtime = null } = {}) {
         return send(response,201,{invoice:issued.invoices[0]||null,invoices:issued.invoices,billRevision:issued.billRevision});
       }
       const invId=String(body.id||body.invoiceId||`inv_${randomUUID().slice(0,8)}`);
+      const isRetail=String(body.businessUnit||body.business_unit||"").toUpperCase()==="RETAIL";
+      const corrId=body.correlationId||body.correlation_id||null;
+      let finalInvNo=String(body.invoiceNumber||body.invoice_number||invId);
+      let finalInvData={...body,id:invId};
+      if(isRetail){
+        const saved=await database.transaction(async client=>{
+          await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[actor.tenant_id+":retail-inv"]);
+          if(corrId){
+            const existingByCorr=await client.query(
+              "SELECT id,invoice_number,data FROM anchor_local_invoices WHERE tenant_id=$1 AND correlation_id=$2 LIMIT 1",
+              [actor.tenant_id,String(corrId)]
+            );
+            if(existingByCorr.rowCount){
+              const row=existingByCorr.rows[0];
+              return {id:row.id,invoiceNumber:row.invoice_number,data:{...(row.data||{}),id:row.id,invoiceNumber:row.invoice_number}};
+            }
+          }
+          const collision=await client.query(
+            "SELECT 1 FROM anchor_local_invoices WHERE tenant_id=$1 AND invoice_number=$2 LIMIT 1",
+            [actor.tenant_id,finalInvNo]
+          );
+          if(collision.rowCount){
+            const fyShort=String(body.financialYear||"26-27").replace(/^20/,"").replace("-20","-");
+            const maxRes=await client.query(
+              `SELECT COALESCE(MAX((regexp_match(invoice_number,'(\\d+)R$'))[1]::int),1000)::int AS max_seq
+               FROM anchor_local_invoices
+               WHERE tenant_id=$1 AND invoice_number ~ '^INV/.*R$'`,
+              [actor.tenant_id]
+            );
+            finalInvNo=`INV/${fyShort}/${maxRes.rows[0].max_seq+1}R`;
+          }
+          finalInvData={...body,id:invId,invoiceNumber:finalInvNo,invoice_number:finalInvNo};
+          await client.query(
+            `INSERT INTO anchor_local_invoices (id,tenant_id,session_id,bill_revision_id,invoice_number,bill_number,bill_class,grand_total,status,correlation_id,data)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+             ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,grand_total=EXCLUDED.grand_total,data=EXCLUDED.data`,
+            [invId,actor.tenant_id,null,body.billRevisionId||body.bill_revision_id||null,finalInvNo,body.billNumber||body.bill_number||null,String(body.billClass||body.bill_class||"RETAIL"),Number(body.grandTotal||body.grand_total||0),String(body.status||"ISSUED"),corrId,JSON.stringify(finalInvData)]
+          );
+          return {id:invId,invoiceNumber:finalInvNo,data:finalInvData};
+        });
+        emit(actor.tenant_id,"SESSION_SETTLED",{invoiceId:saved.id,sessionId:null});
+        return send(response,201,{invoice:saved.data});
+      }
       await database.query(
-        `INSERT INTO anchor_local_invoices (id,tenant_id,session_id,bill_revision_id,invoice_number,bill_number,bill_class,grand_total,status,data)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)
+        `INSERT INTO anchor_local_invoices (id,tenant_id,session_id,bill_revision_id,invoice_number,bill_number,bill_class,grand_total,status,correlation_id,data)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
          ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status,grand_total=EXCLUDED.grand_total,data=EXCLUDED.data`,
-        [invId,actor.tenant_id,null,body.billRevisionId||body.bill_revision_id||null,String(body.invoiceNumber||body.invoice_number||invId),body.billNumber||body.bill_number||null,String(body.billClass||body.bill_class||"FOOD"),Number(body.grandTotal||body.grand_total||0),String(body.status||"ISSUED"),JSON.stringify(body)]
+        [invId,actor.tenant_id,null,body.billRevisionId||body.bill_revision_id||null,finalInvNo,body.billNumber||body.bill_number||null,String(body.billClass||body.bill_class||"FOOD"),Number(body.grandTotal||body.grand_total||0),String(body.status||"ISSUED"),corrId,JSON.stringify(finalInvData)]
       );
       emit(actor.tenant_id,"SESSION_SETTLED",{invoiceId:invId,sessionId:null});
-      return send(response,201,{invoice:{...body,id:invId}});
+      return send(response,201,{invoice:finalInvData});
     }
 
     const invPatchMatch=url.pathname.match(/^\/api\/invoices\/([A-Za-z0-9._:-]+)$/);

@@ -183,7 +183,7 @@ function renderPinPad() {
 
 function renderPinDots() {
   const dots = $("pin-dots");
-  const len = Math.max(4, state.pin.length);
+  const len = 6;
   dots.innerHTML = Array.from({ length: len }, (_, i) =>
     `<span class="pin-dot ${i < state.pin.length ? "filled" : ""}"></span>`
   ).join("");
@@ -200,12 +200,9 @@ function onPinKey(k) {
     submitPin();
     return;
   }
-  if (state.pin.length < 8) {
+  if (state.pin.length < 6) {
     state.pin += k;
     renderPinDots();
-    if (state.pin.length === 4) {
-      // Allow 4-digit auto-submit feel if user taps quickly, or wait for GO; keep explicit GO + 4-digit?
-    }
   }
 }
 
@@ -702,6 +699,8 @@ function renderOrderPad() {
 function openSeatModal(table) {
   state.seatTargetTable = table;
   $("seat-modal-title").textContent = `Seat ${table.table_number || table.table_code}`;
+  const customInput = $("seat-custom-count");
+  if (customInput) customInput.value = "";
   $("seat-modal").hidden = false;
 }
 
@@ -1070,6 +1069,18 @@ function bindEvents() {
   $("guest-chips").addEventListener("click", (e) => {
     const g = e.target.closest("[data-g]");
     if (g) seatAndOpenTable(Number(g.dataset.g));
+  });
+  const submitCustomGuests = () => {
+    const val = parseInt($("seat-custom-count")?.value || "", 10);
+    if (!Number.isInteger(val) || val < 1 || val > 99) {
+      toast("Enter a valid guest count (1–99)");
+      return;
+    }
+    seatAndOpenTable(val);
+  };
+  $("seat-custom-go")?.addEventListener("click", submitCustomGuests);
+  $("seat-custom-count")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submitCustomGuests(); }
   });
   $("seat-cancel").addEventListener("click", () => { $("seat-modal").hidden = true; });
   $("var-cancel").addEventListener("click", () => { $("variant-modal").hidden = true; });

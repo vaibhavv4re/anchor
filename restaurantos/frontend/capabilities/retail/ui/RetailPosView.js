@@ -36,6 +36,12 @@ export class RetailPosView {
     this.checkoutOpen = false;
     this.paymentMethod = 'CASH';
     this.referenceNo = '';
+    this.splitMode = false;
+    this.splitEntries = [
+      { paymentMethod: 'CASH', amount: '', referenceNo: '' },
+      { paymentMethod: 'UPI', amount: '', referenceNo: '' }
+    ];
+    this.complimentaryReason = '';
     this.lastSale = null;           // receipt shown after a successful checkout
     this.busy = false;
     this.notice = null;             // transient error/insufficient-stock message
@@ -160,6 +166,11 @@ export class RetailPosView {
 
   _clearCart(regenerateKey = true) {
     this.cart = []; this.discount = 0; this.customerName = ''; this.searchQuery = '';
+    this.checkoutOpen = false; this.splitMode = false; this.referenceNo = ''; this.complimentaryReason = '';
+    this.splitEntries = [
+      { paymentMethod: 'CASH', amount: '', referenceNo: '' },
+      { paymentMethod: 'UPI', amount: '', referenceNo: '' }
+    ];
     this.notice = null;
     if (regenerateKey) this.correlationId = this._newCorrelationId();
     this.update();
@@ -179,20 +190,67 @@ export class RetailPosView {
 
   // ---- Checkout ------------------------------------------------------------
 
-  async _confirmCheckout() {
+  async _confirmCheckout(overrideType = 'STANDARD') {
     if (this.busy || !this.cart.length) return;
-    this.busy = true;
-    this.notice = null;
+    const totals = this._totals();
+    const isComplimentary = overrideType === 'COMPLIMENTARY';
     const draft = {
       lines: this.cart.map(l => ({ productCode: l.productCode, itemCode: l.itemCode, name: l.name, quantity: l.qty, price: l.price })),
       discount: parseFloat(this.discount) || 0,
       customerName: this.customerName || 'Walk-in'
     };
-    const options = { correlationId: this.correlationId, paymentMethod: this.paymentMethod, referenceNo: this.referenceNo || '' };
+    const options = { correlationId: this.correlationId };
+    if (isComplimentary) {
+      const reason = String(this.complimentaryReason || '').trim();
+      if (!reason) {
+        this.notice = 'Please select a reason before marking this sale as Complimentary / No collection.';
+        this.update();
+        return;
+      }
+      options.settlementType = 'COMPLIMENTARY';
+      options.complimentaryReason = reason;
+    } else if (this.splitMode) {
+      const entries = this.splitEntries
+        .map(e => ({
+          paymentMethod: String(e.paymentMethod || 'CASH').toUpperCase(),
+          amount: Math.round((parseFloat(e.amount) || 0) * 100) / 100,
+          referenceNo: String(e.referenceNo || '').trim()
+        }))
+        .filter(e => e.amount > 0);
+      const sumPaise = entries.reduce((s, e) => s + Math.round(e.amount * 100), 0);
+      const duePaise = Math.round((Number(totals.grandTotal) || 0) * 100);
+      if (!entries.length) {
+        this.notice = 'Enter split payment amounts before confirming.';
+        this.update();
+        return;
+      }
+      if (sumPaise !== duePaise) {
+        const diff = (duePaise - sumPaise) / 100;
+        this.notice = diff > 0
+          ? `Split payments are short by ${this._money(diff)} (expected ${this._money(totals.grandTotal)}).`
+          : `Split payments exceed total by ${this._money(Math.abs(diff))} (expected ${this._money(totals.grandTotal)}).`;
+        this.update();
+        return;
+      }
+      options.entries = entries;
+    } else {
+      options.paymentMethod = this.paymentMethod;
+      options.referenceNo = this.referenceNo || '';
+    }
+
+    this.busy = true;
+    this.notice = null;
     try {
       const sale = await retailSaleModel.checkout(draft, options, this.session);
       this.busy = false;
       this.checkoutOpen = false;
+      this.splitMode = false;
+      this.referenceNo = '';
+      this.complimentaryReason = '';
+      this.splitEntries = [
+        { paymentMethod: 'CASH', amount: '', referenceNo: '' },
+        { paymentMethod: 'UPI', amount: '', referenceNo: '' }
+      ];
       // Boundary emitted cleanly. Reset the cart + a fresh idempotency key, but keep
       // the receipt visible (lastSale) until the operator dismisses it.
       this.cart = []; this.discount = 0; this.customerName = ''; this.searchQuery = '';
@@ -202,7 +260,6 @@ export class RetailPosView {
       this.update();
     } catch (err) {
       this.busy = false;
-      this.checkoutOpen = false;
       this.notice = err && /INSUFFICIENT_STOCK/.test(err.message)
         ? `Insufficient stock at ${RETAIL_LOCATION}. Adjust the cart and retry.`
         : (`Checkout failed: ${err && err.message ? err.message : 'unknown error'}. No stock or documents were committed - retry is safe.`);
@@ -218,7 +275,7 @@ export class RetailPosView {
     const totals = this._totals();
 
     this.container.innerHTML = `
-      <div style="display:flex; gap:20px; height:100%; min-height:0;">
+      <div style="display:flex; gap:20px; align-items:flex-start; height:100%; min-height:0;">
         <section style="flex:1; min-width:0; display:flex; flex-direction:column; gap:14px;">
           ${this._renderReceiptIfAny(totals)}
           <div class="card" style="padding:14px; border:1px solid var(--border-subtle); border-radius:12px; background:var(--bg-surface);">
@@ -233,23 +290,23 @@ export class RetailPosView {
           </div>
         </section>
 
-        <aside style="width:380px; flex:0 0 380px; display:flex; flex-direction:column; gap:12px; background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:12px; padding:16px;">
+        <aside style="width:380px; flex:0 0 380px; position:sticky; top:12px; max-height:calc(100vh - 140px); display:flex; flex-direction:column; gap:12px; background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:12px; padding:16px;">
           <div style="display:flex; align-items:center; justify-content:space-between;">
             <h3 style="margin:0; font-size:1.05rem; font-weight:800;">🧾 Current Sale</h3>
             <span style="font-size:0.72rem; color:var(--text-muted);">Key ${this._esc(this.correlationId)}</span>
           </div>
           <input id="retail-customer" placeholder="Customer name (optional)" value="${this._esc(this.customerName)}"
             style="padding:8px 11px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary); font-size:0.85rem;"/>
-          <div id="retail-cart" style="flex:1; overflow-y:auto; min-height:120px;">${this._renderCart()}</div>
+          <div id="retail-cart" style="flex:0 1 auto; overflow-y:auto; max-height:42vh; min-height:60px;">${this._renderCart()}</div>
           ${this._renderTotals(totals)}
           ${this.notice ? `<div style="padding:9px 12px; border-radius:8px; background:rgba(239,68,68,0.12); color:#ef4444; font-size:0.82rem;">${this._esc(this.notice)}</div>` : ''}
+          ${this.checkoutOpen ? this._renderInlineCheckout(totals) : `
           <div style="display:flex; gap:8px;">
             <button id="retail-cancel" style="flex:1; padding:10px; border-radius:9px; border:1px solid var(--border-subtle); background:transparent; color:var(--text-secondary); font-weight:700; cursor:pointer;">Clear</button>
             <button id="retail-checkout" ${this.cart.length ? '' : 'disabled'} style="flex:2; padding:11px; border-radius:9px; border:none; background:${this.cart.length ? 'var(--accent-primary)' : 'var(--border-subtle)'}; color:${this.cart.length ? '#fff' : 'var(--text-muted)'}; font-weight:800; cursor:${this.cart.length ? 'pointer' : 'not-allowed'};">Checkout ${this.cart.length ? this._money(totals.grandTotal) : ''}</button>
-          </div>
+          </div>`}
         </aside>
       </div>
-      ${this.checkoutOpen ? this._renderCheckoutModal(totals) : ''}
     `;
 
     this.bind();
@@ -311,28 +368,75 @@ export class RetailPosView {
       <div style="border-top:1px solid var(--border-subtle); padding-top:10px; font-size:0.86rem; display:flex; flex-direction:column; gap:5px;">
         <div style="display:flex; justify-content:space-between; color:var(--text-secondary);"><span>Subtotal</span><span>${this._money(totals.grossSales)}</span></div>
         <div style="display:flex; align-items:center; justify-content:space-between; color:var(--text-secondary);">
-          <span>Discount</span>
-          <input id="retail-discount" type="number" min="0" value="${this.discount || ''}" placeholder="0" style="width:90px; padding:4px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary); text-align:right;"/>
+          <span>Discount <strong style="color:var(--text-primary);">(₹)</strong></span>
+          <div style="display:flex; align-items:center; gap:4px;">
+            <span style="font-size:0.82rem; color:var(--text-muted);">₹</span>
+            <input id="retail-discount" type="number" min="0" step="0.01" value="${this.discount || ''}" placeholder="0.00" title="Flat discount amount in rupees (₹)" aria-label="Discount in rupees" style="width:90px; padding:4px 6px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary); text-align:right;"/>
+          </div>
         </div>
         <div style="display:flex; justify-content:space-between; color:var(--text-secondary);"><span>VAT / Tax</span><span>${this._money((totals.vatAmount || 0) + (totals.cgstAmount || 0) + (totals.sgstAmount || 0) + (totals.igstAmount || 0))}</span></div>
         <div style="display:flex; justify-content:space-between; font-weight:800; color:var(--text-primary); font-size:1.05rem; padding-top:6px; border-top:1px dashed var(--border-subtle);"><span>Grand Total</span><span>${this._money(totals.grandTotal)}</span></div>
       </div>`;
   }
 
-  _renderCheckoutModal(totals) {
-    const method = (m, label) => `
-      <button class="retail-pay" data-method="${m}" style="flex:1; padding:12px; border-radius:9px; cursor:pointer; font-weight:800; border:1px solid ${this.paymentMethod === m ? 'var(--accent-primary)' : 'var(--border-subtle)'}; background:${this.paymentMethod === m ? 'rgba(59,130,246,0.14)' : 'transparent'}; color:var(--text-primary);">${label}</button>`;
+  _renderInlineCheckout(totals) {
+    const due = Math.round((Number(totals.grandTotal) || 0) * 100) / 100;
+    const splitSum = Math.round(this.splitEntries.reduce((s, e) => s + (parseFloat(e.amount) || 0), 0) * 100) / 100;
+    const remaining = Math.round((due - splitSum) * 100) / 100;
+    const methodBtn = (m, label) => `
+      <button type="button" class="retail-pay" data-method="${m}" style="flex:1; padding:9px 6px; border-radius:8px; cursor:pointer; font-weight:800; font-size:0.82rem; border:1px solid ${this.paymentMethod === m ? 'var(--accent-primary)' : 'var(--border-subtle)'}; background:${this.paymentMethod === m ? 'rgba(59,130,246,0.16)' : 'transparent'}; color:var(--text-primary);">${label}</button>`;
+    const compReasons = ['Owner / Partner', 'VIP / Hospitality', 'Staff / Internal', 'Promotion / Tasting', 'Other'];
+
     return `
-      <div style="position:fixed; inset:0; background:rgba(0,0,0,0.55); display:flex; align-items:center; justify-content:center; z-index:1000;">
-        <div style="width:420px; max-width:92vw; background:var(--bg-surface); border-radius:14px; padding:22px; box-shadow:0 20px 60px rgba(0,0,0,0.4);">
-          <h3 style="margin:0 0 4px; font-size:1.15rem; font-weight:800;">Take Payment</h3>
-          <div style="color:var(--text-muted); font-size:0.82rem; margin-bottom:14px;">Amount due <strong style="color:var(--text-primary); font-size:1.05rem;">${this._money(totals.grandTotal)}</strong></div>
-          <div style="display:flex; gap:8px; margin-bottom:14px;">${method('CASH', '💵 Cash')}${method('UPI', '📱 UPI')}${method('CARD', '💳 Card')}</div>
-          ${this.paymentMethod !== 'CASH' ? `<input id="retail-ref" placeholder="Reference / txn id" value="${this._esc(this.referenceNo)}" style="width:100%; padding:10px 12px; border-radius:9px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary); margin-bottom:14px;"/>` : ''}
-          <div style="display:flex; gap:8px;">
-            <button id="retail-checkout-cancel" style="flex:1; padding:11px; border-radius:9px; border:1px solid var(--border-subtle); background:transparent; color:var(--text-secondary); font-weight:700; cursor:pointer;">Back</button>
-            <button id="retail-checkout-confirm" ${this.busy ? 'disabled' : ''} style="flex:2; padding:12px; border-radius:9px; border:none; background:var(--accent-primary); color:#fff; font-weight:800; cursor:pointer;">${this.busy ? 'Processing…' : 'Confirm Sale'}</button>
+      <div id="retail-inline-checkout" style="border-top:1px solid var(--border-subtle); padding-top:12px; display:flex; flex-direction:column; gap:10px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <strong style="font-size:0.9rem;">💳 Take Payment</strong>
+          <label style="display:flex; align-items:center; gap:6px; font-size:0.78rem; color:var(--text-secondary); cursor:pointer;">
+            <input id="retail-split-toggle" type="checkbox" ${this.splitMode ? 'checked' : ''}/> Split payment
+          </label>
+        </div>
+
+        <button type="button" id="retail-print-customer-copy" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary); font-weight:700; font-size:0.8rem; cursor:pointer;">
+          🖨️ Print Customer Copy (Optional)
+        </button>
+
+        ${this.splitMode ? `
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            ${this.splitEntries.map((e, i) => `
+              <div style="display:flex; gap:6px; align-items:center;">
+                <select class="retail-split-method" data-idx="${i}" style="padding:7px 6px; border-radius:7px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary); font-size:0.8rem;">
+                  <option value="CASH" ${e.paymentMethod === 'CASH' ? 'selected' : ''}>Cash</option>
+                  <option value="UPI" ${e.paymentMethod === 'UPI' ? 'selected' : ''}>UPI</option>
+                  <option value="CARD" ${e.paymentMethod === 'CARD' ? 'selected' : ''}>Card</option>
+                </select>
+                <input class="retail-split-amount" data-idx="${i}" type="number" min="0" step="0.01" placeholder="₹ 0.00" value="${this._esc(e.amount)}" style="flex:1; padding:7px 8px; border-radius:7px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary); font-size:0.82rem; text-align:right;"/>
+                <input class="retail-split-ref" data-idx="${i}" placeholder="Ref" value="${this._esc(e.referenceNo)}" style="width:74px; padding:7px 6px; border-radius:7px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary); font-size:0.78rem;"/>
+                ${this.splitEntries.length > 2 ? `<button type="button" class="retail-split-remove" data-idx="${i}" style="border:none; background:transparent; color:var(--text-muted); cursor:pointer;">✕</button>` : ''}
+              </div>`).join('')}
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.76rem;">
+              <button type="button" id="retail-split-add" style="border:1px dashed var(--border-subtle); background:transparent; color:var(--accent-primary); border-radius:6px; padding:3px 8px; cursor:pointer; font-weight:700;">+ Add tender</button>
+              <span style="font-weight:700; color:${Math.abs(remaining) < 0.01 ? '#10b981' : '#f59e0b'};">
+                ${Math.abs(remaining) < 0.01 ? '✓ Matched' : (remaining > 0 ? 'Remaining ' + this._money(remaining) : 'Over by ' + this._money(Math.abs(remaining)))}
+              </span>
+            </div>
           </div>
+        ` : `
+          <div style="display:flex; gap:6px;">${methodBtn('CASH', '💵 Cash')}${methodBtn('UPI', '📱 UPI')}${methodBtn('CARD', '💳 Card')}</div>
+          ${this.paymentMethod !== 'CASH' ? `<input id="retail-ref" placeholder="Reference / txn id (optional)" value="${this._esc(this.referenceNo)}" style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary); font-size:0.82rem;"/>` : ''}
+        `}
+
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="retail-checkout-cancel" style="flex:1; padding:10px; border-radius:9px; border:1px solid var(--border-subtle); background:transparent; color:var(--text-secondary); font-weight:700; cursor:pointer;">Back</button>
+          <button type="button" id="retail-checkout-confirm" ${this.busy ? 'disabled' : ''} style="flex:2; padding:10px; border-radius:9px; border:none; background:#10b981; color:#fff; font-weight:800; cursor:pointer;">${this.busy ? 'Processing…' : 'Confirm Sale ' + this._money(due)}</button>
+        </div>
+
+        <div style="border-top:1px dashed var(--border-subtle); padding-top:8px; display:flex; flex-direction:column; gap:6px;">
+          <div style="font-size:0.76rem; font-weight:700; color:var(--text-secondary);">Complimentary / No payment collected</div>
+          <select id="retail-comp-reason" style="width:100%; padding:7px 8px; border-radius:7px; border:1px solid var(--border-subtle); background:var(--bg-base); color:var(--text-primary); font-size:0.82rem;">
+            <option value="">Select reason (required)…</option>
+            ${compReasons.map(r => `<option value="${this._esc(r)}" ${this.complimentaryReason === r ? 'selected' : ''}>${this._esc(r)}</option>`).join('')}
+          </select>
+          <button type="button" id="retail-comp-confirm" ${this.busy ? 'disabled' : ''} style="width:100%; padding:8px; border-radius:8px; border:1px solid #f59e0b; background:rgba(245,158,11,0.12); color:#fbbf24; font-weight:700; font-size:0.8rem; cursor:pointer;">Mark Complimentary (${this._money(due)})</button>
         </div>
       </div>`;
   }
@@ -360,16 +464,76 @@ export class RetailPosView {
     onAll('.retail-remove', 'click', e => this._removeLine(e.currentTarget.dataset.code));
 
     on('#retail-cancel', 'click', () => this._clearCart(true));
-    on('#retail-checkout', 'click', () => { if (this.cart.length) { this.checkoutOpen = true; this.update(); } });
-    on('#retail-checkout-cancel', 'click', () => { this.checkoutOpen = false; this.update(); });
-    on('#retail-checkout-confirm', 'click', () => this._confirmCheckout());
+    on('#retail-checkout', 'click', () => {
+      if (!this.cart.length) return;
+      this.checkoutOpen = true;
+      this.notice = null;
+      this.update();
+    });
+    on('#retail-checkout-cancel', 'click', () => { this.checkoutOpen = false; this.notice = null; this.update(); });
+    on('#retail-checkout-confirm', 'click', () => this._confirmCheckout('STANDARD'));
+    on('#retail-comp-confirm', 'click', () => this._confirmCheckout('COMPLIMENTARY'));
     onAll('.retail-pay', 'click', e => { this.paymentMethod = e.currentTarget.dataset.method; this.update(); });
+
+    const splitToggle = c.querySelector('#retail-split-toggle');
+    if (splitToggle) {
+      splitToggle.addEventListener('change', () => {
+        this.splitMode = splitToggle.checked;
+        this.notice = null;
+        this.update();
+      });
+    }
+    on('#retail-split-add', 'click', () => {
+      this.splitEntries.push({ paymentMethod: 'CARD', amount: '', referenceNo: '' });
+      this.update();
+    });
+    onAll('.retail-split-remove', 'click', e => {
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      if (Number.isInteger(idx) && this.splitEntries.length > 2) {
+        this.splitEntries.splice(idx, 1);
+        this.update();
+      }
+    });
+    onAll('.retail-split-method', 'change', e => {
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      if (this.splitEntries[idx]) this.splitEntries[idx].paymentMethod = e.target.value;
+    });
+    onAll('.retail-split-amount', 'input', e => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (this.splitEntries[idx]) this.splitEntries[idx].amount = e.target.value;
+    });
+    onAll('.retail-split-amount', 'change', () => this.update());
+    onAll('.retail-split-ref', 'input', e => {
+      const idx = parseInt(e.target.dataset.idx, 10);
+      if (this.splitEntries[idx]) this.splitEntries[idx].referenceNo = e.target.value;
+    });
+    const compSel = c.querySelector('#retail-comp-reason');
+    if (compSel) compSel.addEventListener('change', () => { this.complimentaryReason = compSel.value; });
 
     const ref = c.querySelector('#retail-ref');
     if (ref) ref.addEventListener('input', () => { this.referenceNo = ref.value; });
 
     on('#retail-receipt-close', 'click', () => { this.lastSale = null; this.update(); });
     on('#retail-print', 'click', () => this._printReceipt());
+    on('#retail-print-customer-copy', 'click', () => this._printCustomerCopy());
+  }
+
+  _printCustomerCopy() {
+    if (!this.cart.length) return;
+    const totals = this._totals();
+    const operatorName = (this.session && (this.session.employeeName || this.session.name)) || 'Retail Manager';
+    const previewSale = {
+      tenantId: this.tenantId,
+      saleNumber: '',
+      invoiceNumber: 'PENDING PAYMENT',
+      customerName: this.customerName || 'Walk-in',
+      operatorName,
+      occurredAt: new Date().toISOString(),
+      lines: this.cart.map(l => ({ name: l.name, quantity: l.qty, price: l.price, lineTotal: Math.round(l.price * l.qty * 100) / 100 })),
+      totals
+    };
+    printRetailReceipt({ sale: previewSale, provisional: true })
+      .catch(err => console.warn('[RetailPosView] Customer copy print failed:', err?.message));
   }
 
   _printReceipt() {

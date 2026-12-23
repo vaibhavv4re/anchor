@@ -374,7 +374,7 @@ class RetailSaleModel {
     // Unwind any artifacts already emitted in this attempt, then drop the
     // SALE_CONSUMPTION lines and restore balances, so no orphaned deduction /
     // invoice / payment / register line survives. The replay starts clean.
-    if (written.register) this._removeLocal('register_transactions', r => (r.correlationId || r.correlation_id) === ctx.correlationId);
+    if (written.register) this._removeLocal('register_transactions', r => String(r.correlationId || r.correlation_id || '') === ctx.correlationId || String(r.correlationId || r.correlation_id || '').startsWith(ctx.correlationId + '-'));
     if (written.payment) this._removeLocal('payments', p => (p.correlationId || p.correlation_id) === ctx.correlationId && (p.businessUnit || p.business_unit) === BUSINESS_UNIT);
     if (written.invoice) this._removeLocal('invoices', i => (i.correlationId || i.correlation_id) === ctx.correlationId && (i.businessUnit || i.business_unit) === BUSINESS_UNIT);
     if (written.sale) this._removeLocal('retail_sales', s => (s.correlationId || s.correlation_id) === ctx.correlationId);
@@ -386,7 +386,7 @@ class RetailSaleModel {
 
   // ---- Artifact writers ----------------------------------------------------
 
-  _writeSale({ tenantId, saleNumber, registerId, invoiceNumber, settlementId, correlationId, grandTotal, customerName, operatorName, occurredAt, lines, totals }) {
+  _writeSale({ tenantId, saleNumber, registerId, invoiceNumber, settlementId, correlationId, grandTotal, customerName, operatorName, occurredAt, lines, totals, settlementType = 'STANDARD', complimentaryReason = null, paymentSummary = null }) {
     const rec = {
       id: 'rs-' + Math.random().toString(36).substring(2, 9),
       tenantId,
@@ -398,6 +398,11 @@ class RetailSaleModel {
       registerId,
       register_id: registerId,
       status: 'CONFIRMED',
+      settlementType,
+      settlement_type: settlementType,
+      complimentaryReason: complimentaryReason || null,
+      complimentary_reason: complimentaryReason || null,
+      paymentSummary: paymentSummary || null,
       invoiceNumber,
       invoice_number: invoiceNumber,
       settlementId,
@@ -420,7 +425,7 @@ class RetailSaleModel {
     return rec;
   }
 
-  _writeInvoice({ tenantId, saleNumber, settlementId, correlationId, invoiceSeq, lines, totals, operatorName, occurredAt }) {
+  _writeInvoice({ tenantId, saleNumber, settlementId, correlationId, invoiceSeq, lines, totals, operatorName, occurredAt, settlementType = 'STANDARD', complimentaryReason = null }) {
     const rec = {
       id: 'inv_' + Math.random().toString(36).substring(2, 9),
       tenantId,
@@ -435,6 +440,10 @@ class RetailSaleModel {
       retailSaleNumber: saleNumber,
       saleNumber,
       settlementId,
+      settlementType,
+      settlement_type: settlementType,
+      complimentaryReason: complimentaryReason || null,
+      complimentary_reason: complimentaryReason || null,
       grossSales: totals.grossSales,
       discountsTotal: totals.discountsTotal,
       taxableAmount: totals.taxableAmount,
@@ -531,7 +540,20 @@ class RetailSaleModel {
   async checkout(draft = {}, options = {}, session = null) {
     const tenantId = this._getTenantId(options.tenantId || draft.tenantId || (session && session.tenantId));
     const registerId = options.registerId || draft.registerId || RETAIL_REGISTER;
-    const paymentMethod = (options.paymentMethod || draft.paymentMethod || 'CASH').toUpperCase();
+    const settlementType = String(options.settlementType || draft.settlementType || 'STANDARD').toUpperCase();
+    const isComplimentary = settlementType === 'COMPLIMENTARY';
+    const complimentaryReason = String(options.complimentaryReason || draft.complimentaryReason || '').trim();
+    if (isComplimentary && !complimentaryReason) {
+      const err = new Error('COMPLIMENTARY_REASON_REQUIRED');
+      err.code = 'COMPLIMENTARY_REASON_REQUIRED';
+      throw err;
+    }
+    const rawEntries = Array.isArray(options.entries) ? options.entries : (Array.isArray(options.payments) ? options.payments : null);
+    const paymentMethod = isComplimentary
+      ? 'COMPLIMENTARY'
+      : (rawEntries && rawEntries.length
+          ? rawEntries.map(e => String(e.paymentMethod || '').toUpperCase()).join(' + ')
+          : (options.paymentMethod || draft.paymentMethod || 'CASH').toUpperCase());
     const referenceNo = options.referenceNo || draft.referenceNo || '';
     const correlationId = options.correlationId || draft.correlationId || this._genCorrelationId();
     const operatorName = options.operatorName || (session && (session.employeeName || session.name)) || draft.operatorName || 'Retail Manager';
@@ -557,6 +579,33 @@ class RetailSaleModel {
     // 4. Compute totals via the shared tax engine.
     const totals = this._computeTotals(lines, draft.discount, tenantId);
 
+    // 4b. Normalize & validate split entries when provided (non-complimentary)
+    let normalizedEntries = null;
+    if (!isComplimentary && rawEntries && rawEntries.length) {
+      normalizedEntries = rawEntries.map(e => ({
+        paymentMethod: String(e.paymentMethod || '').toUpperCase(),
+        amount: Math.round((Number(e.amount) || 0) * 100) / 100,
+        referenceNo: String(e.referenceNo || '').trim()
+      }));
+      if (normalizedEntries.some(e => !['CASH', 'UPI', 'CARD'].includes(e.paymentMethod) || !Number.isFinite(e.amount) || e.amount <= 0)) {
+        const err = new Error('INVALID_PAYMENT_ENTRIES');
+        err.code = 'INVALID_PAYMENT_ENTRIES';
+        throw err;
+      }
+      const sumPaise = normalizedEntries.reduce((s, e) => s + Math.round(e.amount * 100), 0);
+      const duePaise = Math.round((Number(totals.grandTotal) || 0) * 100);
+      if (sumPaise !== duePaise) {
+        const err = new Error(`PAYMENT_MISMATCH_EXPECTED_${totals.grandTotal}_GOT_${(sumPaise / 100).toFixed(2)}`);
+        err.code = 'PAYMENT_MISMATCH';
+        throw err;
+      }
+    }
+    const paymentSummary = isComplimentary
+      ? `COMPLIMENTARY (${complimentaryReason})`
+      : (normalizedEntries && normalizedEntries.length > 1
+          ? normalizedEntries.map(e => `${e.paymentMethod} ₹${e.amount.toFixed(2)}`).join(' + ')
+          : `${paymentMethod}${referenceNo ? ' (' + referenceNo + ')' : ''}`);
+
     // 5. Reserve fiscal document numbers.
     const saleNumber = this._genSaleNumber(tenantId);
     const settlementId = this._genSettlementId(tenantId);
@@ -572,27 +621,57 @@ class RetailSaleModel {
       // (a) Retail Sale
       written.sale = this._writeSale({
         tenantId, saleNumber, registerId, invoiceNumber: invoiceSeq.invoiceNumber, settlementId,
-        correlationId, grandTotal: totals.grandTotal, customerName: draft.customerName, operatorName, occurredAt, lines, totals
+        correlationId, grandTotal: totals.grandTotal, customerName: draft.customerName, operatorName, occurredAt, lines, totals,
+        settlementType, complimentaryReason, paymentSummary
       });
       if (options.__forceFailureAt === 'invoice') throw new Error('SIMULATED_INVOICE_FAILURE');
 
       // (c) Retail Invoice (shared Invoice Engine, RETAIL series -> INV/<fy>/<seq>R)
       written.invoice = this._writeInvoice({
-        tenantId, saleNumber, settlementId, correlationId, invoiceSeq, lines, totals, operatorName, occurredAt
+        tenantId, saleNumber, settlementId, correlationId, invoiceSeq, lines, totals, operatorName, occurredAt,
+        settlementType, complimentaryReason
       });
       if (options.__forceFailureAt === 'payment') throw new Error('SIMULATED_PAYMENT_FAILURE');
 
-      // (d) Retail Settlement (shared Payment Engine table, tagged business_unit RETAIL)
-      written.payment = this._writeSettlement({
-        tenantId, saleNumber, settlementId, invoiceNumber: invoiceSeq.invoiceNumber, correlationId,
-        grandTotal: totals.grandTotal, paymentMethod, referenceNo, operatorName, occurredAt
-      });
-      if (options.__forceFailureAt === 'register') throw new Error('SIMULATED_REGISTER_FAILURE');
+      // (d) Retail Settlement & (e) Register Transaction
+      // Complimentary / no-collection sales issue the invoice & consume stock without
+      // fabricating a zero-value payment or cash-register SALE posting.
+      if (!isComplimentary) {
+        const tenders = normalizedEntries && normalizedEntries.length
+          ? normalizedEntries
+          : [{ paymentMethod, amount: totals.grandTotal, referenceNo }];
+        const multi = tenders.length > 1;
+        tenders.forEach((t, idx) => {
+          const payRec = this._writeSettlement({
+            tenantId,
+            saleNumber,
+            settlementId: multi ? `${settlementId}-${idx + 1}` : settlementId,
+            invoiceNumber: invoiceSeq.invoiceNumber,
+            correlationId,
+            grandTotal: t.amount,
+            paymentMethod: t.paymentMethod,
+            referenceNo: t.referenceNo || '',
+            operatorName,
+            occurredAt
+          });
+          if (!written.payment) written.payment = payRec;
+        });
+        if (options.__forceFailureAt === 'register') throw new Error('SIMULATED_REGISTER_FAILURE');
 
-      // (e) Register Transaction (SALE on RETAIL-01)
-      written.register = this._writeRegisterTxn({
-        tenantId, registerId, saleNumber, correlationId, grandTotal: totals.grandTotal, paymentMethod, operatorName, occurredAt
-      });
+        tenders.forEach((t, idx) => {
+          const regRec = this._writeRegisterTxn({
+            tenantId,
+            registerId,
+            saleNumber,
+            correlationId: multi ? `${correlationId}-${idx + 1}` : correlationId,
+            grandTotal: t.amount,
+            paymentMethod: t.paymentMethod,
+            operatorName,
+            occurredAt
+          });
+          if (!written.register) written.register = regRec;
+        });
+      }
     } catch (err) {
       // Crash-between-steps safety: unwind emitted artifacts + reverse stock so no
       // orphaned deduction/invoice/payment/register line survives. Replay is clean.
@@ -602,10 +681,17 @@ class RetailSaleModel {
 
     platformEventBus.publish('retail:sale:checkout', {
       saleNumber, invoiceNumber: invoiceSeq.invoiceNumber, settlementId, registerId,
-      correlationId, grandTotal: totals.grandTotal, paymentMethod, operatorName, timestamp: occurredAt
+      correlationId, grandTotal: totals.grandTotal, paymentMethod, settlementType,
+      complimentaryReason: complimentaryReason || null, operatorName, timestamp: occurredAt
     });
 
-    return { ...written.sale, invoiceNumber: invoiceSeq.invoiceNumber, settlementId, registerTransactionId: written.register.id, idempotentReplay: false };
+    return {
+      ...written.sale,
+      invoiceNumber: invoiceSeq.invoiceNumber,
+      settlementId,
+      registerTransactionId: written.register ? written.register.id : null,
+      idempotentReplay: false
+    };
   }
 
   // ---- Refunds (Retail Phase 4) -------------------------------------------
