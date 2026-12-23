@@ -280,8 +280,30 @@ class BillRevisionModel {
   getRevisionsForSession(sessionId, tenantId = null) {
     const targetTenantId = this._getTenantId(tenantId);
     const all = offlineStore.getCollection('bill_revisions') || [];
+    // Supabase stores the revision payload in the JSONB "data" column while
+    // the indexed columns (session_id, revision_number, grand_total, statuses)
+    // remain at the row root. Older hydration paths can therefore expose a raw
+    // database row instead of the flattened domain object expected by Cashier.
+    // Normalize both shapes here, at the model boundary, so every consumer sees
+    // the same immutable snapshot and item lines.
     return all
-      .filter(r => (r.sessionId === sessionId || r.session_id === sessionId) && (!targetTenantId || r.tenantId === targetTenantId || r.tenant_id === targetTenantId))
+      .map(row => {
+        const payload = row && row.data && typeof row.data === 'object' && !Array.isArray(row.data)
+          ? row.data
+          : {};
+        const normalized = { ...payload, ...row };
+        normalized.sessionId = row.sessionId || row.session_id || payload.sessionId || payload.session_id;
+        normalized.session_id = normalized.sessionId;
+        normalized.revisionNumber = Number(row.revisionNumber ?? row.revision_number ?? payload.revisionNumber ?? payload.revision_number ?? 0);
+        normalized.revision_number = normalized.revisionNumber;
+        normalized.grandTotal = Number(row.grandTotal ?? row.grand_total ?? payload.grandTotal ?? payload.grand_total ?? 0);
+        normalized.grand_total = normalized.grandTotal;
+        normalized.items = Array.isArray(row.items) ? row.items : (Array.isArray(payload.items) ? payload.items : []);
+        normalized.tenantId = row.tenantId || row.tenant_id || payload.tenantId || payload.tenant_id;
+        normalized.tenant_id = normalized.tenantId;
+        return normalized;
+      })
+      .filter(r => r.sessionId === sessionId && (!targetTenantId || r.tenantId === targetTenantId))
       .sort((a, b) => a.revisionNumber - b.revisionNumber);
   }
 
