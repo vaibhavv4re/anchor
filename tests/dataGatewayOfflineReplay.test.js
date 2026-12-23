@@ -136,3 +136,32 @@ test('offline_journal remains device-local and never creates recursive sync jobs
 
   assert.deepEqual(cloudCalls.map(call => call[0]), ['local-create', 'local-update', 'local-delete']);
 });
+
+
+test('DataGateway exposes cloud read failures while preserving the local cache', async () => {
+  const cached = [{ id: 'revision-local', sessionId: 'session-1', grandTotal: 1250 }];
+  const gateway = Object.create(DataGateway.prototype);
+  gateway.isOnline = true;
+  gateway.cloudAdapter = {
+    async getCollection() {
+      return { success: false, status: 401, error: 'AUTH_REQUIRED' };
+    }
+  };
+  gateway.localAdapter = {
+    getCollection() { return cached; }
+  };
+  gateway._lastCollectionReadErrors = new Map();
+  gateway._shouldAttemptCloudRead = () => true;
+  gateway.getCachedCollection = () => cached;
+  gateway.getSyncStatus = () => ({ pending: 0 });
+
+  const result = await gateway.getCollection('bill_revisions', 'tenant-test');
+
+  assert.deepEqual(result, cached, 'failed cloud read must retain cached bill revisions');
+  assert.deepEqual(gateway.getLastCollectionReadError('bill_revisions'), {
+    status: 401,
+    error: 'AUTH_REQUIRED',
+    timestamp: gateway.getLastCollectionReadError('bill_revisions').timestamp
+  });
+  assert.equal(gateway.getLastCollectionReadError('invoices'), null);
+});

@@ -53,6 +53,7 @@ export class CashierWorkspaceView {
     this.unsubscribeEvents = [];
     this._shiftPanel = null;
     this._serviceChargeChoices = new Map();
+    this._dataLoadErrors = [];
   }
 
   filterRecordsByDateRange(records, dateRange = 'today', dateField = 'issuedAt') {
@@ -250,8 +251,17 @@ export class CashierWorkspaceView {
       const refreshFn = typeof dg.refreshForWorkspace === 'function'
         ? dg.refreshForWorkspace('cashier', ['table_sessions', 'orders', 'bill_revisions', 'invoices', 'payments', 'invoice_corrections', 'cash_registers', 'register_transactions'], tenantId)
         : dg.hydrateCollections(['table_sessions', 'bill_revisions', 'invoices', 'payments', 'orders', 'cash_registers', 'register_transactions'], tenantId);
-      refreshFn.then(() => this.updateContent(sessionUser))
-        .catch(err => console.warn('[CashierWorkspaceView] Hydration error:', err));
+      refreshFn.then(() => {
+        const criticalCollections = ['bill_revisions', 'invoices', 'orders', 'table_sessions'];
+        this._dataLoadErrors = criticalCollections
+          .map(collection => ({ collection, error: dg.getLastCollectionReadError?.(collection) }))
+          .filter(entry => entry.error);
+        this.updateContent(sessionUser);
+      }).catch(err => {
+        this._dataLoadErrors = [{ collection: 'cashier data', error: { error: err.message || String(err) } }];
+        console.warn('[CashierWorkspaceView] Hydration error:', err);
+        this.updateContent(sessionUser);
+      });
     }
 
     return this.container;
@@ -280,6 +290,10 @@ export class CashierWorkspaceView {
     const unsub10 = this.platformEventBus.subscribe('order:confirmed', refresh);
 
     this.unsubscribeEvents.push(unsub1, unsub2, unsub3, unsub4, unsub5, unsub6, unsub7, unsub8, unsub9, unsub10, unsubComp);
+  }
+
+  hasCriticalBillingReadError() {
+    return this._dataLoadErrors.some(entry => ['bill_revisions', 'invoices'].includes(entry.collection));
   }
 
   getAllBillSessions() {
@@ -379,6 +393,12 @@ export class CashierWorkspaceView {
         </div>
       </div>
 
+      ${this._dataLoadErrors.length ? `
+        <div role="alert" style="margin:12px 24px 0;padding:12px 14px;border:1px solid #dc8b27;border-left:4px solid #dc8b27;border-radius:8px;background:var(--bg-surface-1);color:var(--text-primary);">
+          <strong>Some financial data could not be refreshed from the server.</strong>
+          <div style="font-size:.82rem;margin-top:4px;">Showing locally cached records where available. Do not issue an invoice or collect payment against a bill whose latest revision is unavailable. Check the staff login/session and retry.</div>
+          <div style="font-size:.72rem;color:var(--text-muted);margin-top:4px;">Affected data: ${this._dataLoadErrors.map(e => e.collection).join(', ')}</div>
+        </div>` : ''}
       <!-- OPERATIONAL KPI METRICS STRIP -->
       <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; padding:12px 24px; background:var(--bg-surface-2); border-bottom:1px solid var(--border-subtle);">
         <div class="card kpi-card" data-subtab="needs_review" style="cursor:pointer; padding:10px 14px; background:var(--bg-surface-1); border-left:4px solid #ef4444; border-radius:6px;">
@@ -491,7 +511,8 @@ export class CashierWorkspaceView {
                 else if (isRecalled) badgeHtml = `<span class="badge badge-warning">🟡 RECALLED</span>`;
                 else if (isIssued) badgeHtml = `<span class="badge badge-info">🔵 INVOICED</span>`;
 
-                const totalDisplay = payment ? payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) : (invoice ? (invoice.combinedGrandTotal || invoice.grandTotal) : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0)));
+                const billReadFailed = this._dataLoadErrors.some(e => ['bill_revisions', 'invoices'].includes(e.collection));
+                const totalDisplay = payment ? payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) : (invoice ? (invoice.combinedGrandTotal || invoice.grandTotal) : (latestRev ? latestRev.grandTotal : (billReadFailed ? null : (proj ? proj.grandTotal : 0))));
                 const revCount = revisions.length > 0 ? revisions.length : 1;
                 const invNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
 
@@ -506,7 +527,7 @@ export class CashierWorkspaceView {
                         <span>Rev ${revCount}</span> • Waiter: <strong>${proj ? proj.waiter.name : 'Staff'}</strong>
                       </div>
                       <div style="font-weight:800; font-size:1.05rem; color:var(--accent-primary);">
-                        ₹${totalDisplay.toFixed(2)}
+                        ₹${totalDisplay === null ? 'Unavailable' : Number(totalDisplay).toFixed(2)}
                       </div>
                     </div>
                     ${invNo ? `
@@ -663,9 +684,16 @@ export class CashierWorkspaceView {
     const isIssued = (invoice !== null || (activeRev && activeRev.invoiceStatus === 'ISSUED'));
     const invoiceNo = invoice ? invoice.invoiceNumber : (activeRev ? activeRev.invoiceNumber : null);
 
-    const items = activeRev ? activeRev.items : (proj ? proj.itemizedList : []);
-    const grossSales = activeRev ? (activeRev.grossSales || activeRev.subtotal) : (proj ? proj.subtotal : 0);
-    const discountsTotal = activeRev ? (activeRev.discountsTotal || activeRev.discounts || 0) : 0;
+    // A legacy/raw hydrated revision may exist without its JSONB item payload
+    // flattened. Prefer the immutable revision when it has lines; otherwise use
+    // the live session projection for display, never render a false empty bill.
+    const revisionHasItems = Boolean(activeRev && Array.isArray(activeRev.items) && activeRev.items.length > 0);
+    const useProjectionFallback = Boolean(activeRev && !revisionHasItems && proj && Array.isArray(proj.itemizedList) && proj.itemizedList.length > 0);
+    const items = revisionHasItems ? activeRev.items : (proj && Array.isArray(proj.itemizedList) ? proj.itemizedList : []);
+    const grossSales = revisionHasItems
+      ? (activeRev.grossSales ?? activeRev.subtotal ?? 0)
+      : (proj ? Number(proj.subtotal || 0) : Number(activeRev?.grossSales || activeRev?.subtotal || 0));
+    const discountsTotal = revisionHasItems ? (activeRev.discountsTotal || activeRev.discounts || 0) : 0;
     const discountRecords = activeRev ? (activeRev.discountRecords || []) : [];
     // Resolve the service-charge choice and preview before reading any preview fields.
     // Keep these declarations ahead of taxableAmount/taxLines to avoid a TDZ ReferenceError.
@@ -688,7 +716,7 @@ export class CashierWorkspaceView {
       ? Number(invoice ? invoice.serviceChargeAmount : activeRev.serviceChargeAmount) > 0
       : storedServiceChargeChoice;
     const serviceCharge = taxPreview ? taxPreview.serviceChargeAmount : (activeRev ? activeRev.serviceChargeAmount : (proj ? (proj.serviceChargeAmount || 0) : 0));
-    const grandTotal = taxPreview ? taxPreview.grandTotal : (activeRev ? activeRev.grandTotal : (proj ? proj.grandTotal : 0));
+    const grandTotal = taxPreview ? taxPreview.grandTotal : (useProjectionFallback ? Number(proj.grandTotal || 0) : (activeRev ? activeRev.grandTotal : (proj ? proj.grandTotal : 0)));
     // Authoritative Food(GST) vs Bar(VAT) split, computed by the tax engine and
     // snapshotted on the revision. The view only renders it - it never re-classifies.
     const fiscalSections = (activeRev && Array.isArray(activeRev.fiscalSections) && activeRev.fiscalSections.length)
@@ -1852,6 +1880,10 @@ export class CashierWorkspaceView {
     if (issueInvBtn) {
       issueInvBtn.addEventListener('click', () => {
         if (!this.selectedSessionId) return;
+        if (this.hasCriticalBillingReadError()) {
+          alert('Bill data could not be verified against the server. Refresh the Cashier workspace and confirm the staff login before issuing an invoice.');
+          return;
+        }
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier') : 'Cashier Desk';
@@ -1861,6 +1893,9 @@ export class CashierWorkspaceView {
           : (latest && latest.billingSource === 'CASHIER' ? latest.serviceChargeApplied !== false : true);
         try {
           if (!latest) throw new Error('Bill revision not found. Please refresh the bill before issuing.');
+          if (!Array.isArray(latest.items) || latest.items.length === 0) {
+            throw new Error('This bill revision has no item lines. Refresh the Cashier workspace; do not issue a ₹0 invoice.');
+          }
           const issued = invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, revisionId: latest.id, cashierId, cashierName });
           alert(issued && issued.split
             ? `Official invoices generated: Food GST ${issued.invoiceNumber} + Bar VAT ${issued.barInvoiceNumber}. Combined payable ₹${Number(issued.combinedGrandTotal || 0).toFixed(2)}.`
@@ -1878,6 +1913,10 @@ export class CashierWorkspaceView {
     if (markPaidBtn) {
       markPaidBtn.addEventListener('click', () => {
         if (!this.selectedSessionId) return;
+        if (this.hasCriticalBillingReadError()) {
+          alert('Bill data could not be verified against the server. Refresh the Cashier workspace and confirm the staff login before recording payment.');
+          return;
+        }
         this.openPaymentModal(this.selectedSessionId);
       });
     }
@@ -1937,6 +1976,10 @@ export class CashierWorkspaceView {
   }
 
   openPaymentModal(sessionId) {
+    if (this.hasCriticalBillingReadError()) {
+      alert('Bill data could not be verified against the server. Refresh the Cashier workspace before recording payment.');
+      return;
+    }
     const proj = sessionProjectionService.getSessionProjection(sessionId);
     const revisions = billRevisionModel.getRevisionsForSession(sessionId);
     const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
