@@ -24,6 +24,9 @@ export class DataGateway {
     this.isOnline = config.isOnline !== undefined ? config.isOnline : true;
     this.listeners = new Map();
     this.processedOperations = new Set();
+    // Keep the last cloud-read failure separate from the cached data so
+    // workspaces can distinguish an empty collection from an auth/RLS failure.
+    this._lastCollectionReadErrors = new Map();
 
     // Stage 2B: flush concurrency guard + periodic retry timer. Reconnect alone
     // is not enough (a job that fails once in ERROR was previously never retried);
@@ -729,6 +732,7 @@ export class DataGateway {
           // almost always means a broken/RLS-blinded/unprovisioned read (e.g. the
           // anon key can't SELECT bill_revisions), not "every bill was deleted".
           // Wiping here is what made in-flight cashier bills vanish on refresh.
+          this._lastCollectionReadErrors.delete(collection);
           const localList = this.getCachedCollection(collection, tenantId) || [];
           if (cloudData.length === 0 && localList.length > 0) {
             console.warn(`[DataGateway] collection=${collection} cloud returned 0 rows but ${localList.length} local rows exist - preserving local cache (possible RLS/auth/provisioning gap).`);
@@ -757,14 +761,28 @@ export class DataGateway {
         }
 
         const errMsg = (res && res.error) ? res.error : 'Cloud adapter returned unsuccessful response';
+        this._lastCollectionReadErrors.set(collection, {
+          status: res && res.status ? res.status : null,
+          error: errMsg,
+          timestamp: new Date().toISOString()
+        });
         console.warn(`[DataGateway] collection=${collection} mode=ONLINE supabaseError="${errMsg}" fallback=OFFLINE`);
       } catch (e) {
+        this._lastCollectionReadErrors.set(collection, {
+          status: e && (e.status || e.statusCode) ? (e.status || e.statusCode) : null,
+          error: e && e.message ? e.message : String(e),
+          timestamp: new Date().toISOString()
+        });
         console.warn(`[DataGateway] collection=${collection} mode=ONLINE supabaseError="${e.message || e}" fallback=OFFLINE`);
       }
     }
     const cached = this.getCachedCollection(collection, tenantId);
     console.log(`[DataGateway] collection=${collection} tenant=${tenantId || 'GLOBAL'} mode=${this.isOnline ? 'ONLINE_FALLBACK' : 'OFFLINE'} adapter=LOCAL_CACHE rows=${cached.length}`);
     return cached;
+  }
+
+  getLastCollectionReadError(collection) {
+    return this._lastCollectionReadErrors.get(collection) || null;
   }
 
   async setCollection(collection, data = []) {
