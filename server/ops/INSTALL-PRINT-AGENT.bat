@@ -51,6 +51,11 @@ if %errorlevel% neq 0 (
 )
 
 echo.
+echo Disabling sleep and hibernate on AC power so printing stays online...
+powercfg /change standby-timeout-ac 0 >nul 2>&1
+powercfg /change hibernate-timeout-ac 0 >nul 2>&1
+
+echo.
 echo ========================================================
 echo   PRINT AGENT INSTALLED!
 echo ========================================================

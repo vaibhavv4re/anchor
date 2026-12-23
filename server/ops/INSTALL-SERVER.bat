@@ -88,6 +88,12 @@ if %errorlevel% neq 0 (
   exit /b 1
 )
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OPS%\install-backup-task.ps1"
+echo       Disabling sleep and hibernate on AC power so LAN devices stay connected...
+powercfg /change standby-timeout-ac 0 >nul 2>&1
+powercfg /change hibernate-timeout-ac 0 >nul 2>&1
+if %errorlevel% neq 0 (
+  echo [WARNING] Could not update power settings automatically. Set Sleep to Never in Windows Settings.
+)
 Start-ScheduledTask -TaskName "AnchorLANServer"
 
 echo.

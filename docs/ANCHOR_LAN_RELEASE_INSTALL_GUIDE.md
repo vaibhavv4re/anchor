@@ -115,7 +115,19 @@ Repeat on each Windows PC that has a USB/local TVS printer plugged in:
 
 ---
 
-## 5. How to Check Everything Is Healthy (or Troubleshoot)
+## 5. Power & Always-On Settings (Important for Reliability)
+
+- **Screen lock (`Win + L`), monitor off, or signing out:** **Safe** — `AnchorLANServer` and `AnchorPrintAgent` run as background Windows tasks, so other devices stay connected.
+- **Sleep or Hibernate:** **Stops the server / printer agent** until the PC wakes up.
+- Both `INSTALL-SERVER.bat` and `INSTALL-PRINT-AGENT.bat` automatically set **Sleep** and **Hibernate** to **Never** on AC power (`powercfg /change standby-timeout-ac 0` and `hibernate-timeout-ac 0`).
+- **Also verify manually on the Main Server PC (and Printer PCs):**
+  1. **Laptops:** Control Panel → Power Options → *Choose what closing the lid does* → **Do nothing** (when plugged in).
+  2. **Network adapter:** Device Manager → Network Adapters → your Ethernet/Wi-Fi adapter → **Properties → Power Management** → uncheck *"Allow the computer to turn off this device to save power"*.
+  3. **Windows Update active hours:** Settings → Windows Update → Advanced options → Active hours → cover full restaurant service hours so Windows doesn't auto-reboot during rush.
+
+---
+
+## 6. How to Check Everything Is Healthy (or Troubleshoot)
 Run PowerShell as Administrator on the Main Server PC:
 ```powershell
 Invoke-RestMethod http://127.0.0.1:4100/health/compatibility
@@ -132,7 +144,7 @@ Get-FileHash .\AnchorPrintAgent-<ver>.zip -Algorithm SHA256
 
 ---
 
-## 6. How Future Updates Work (Safe Zero-Data-Loss Upgrades)
+## 7. How Future Updates Work (Safe Zero-Data-Loss Upgrades)
 1. **Build/publish a new release:** Push a tag `lan-vX.Y.Z` on `integration/releases-1-6` (or run `scripts/build-lan-release.ps1`).
 2. **On Main Server PC (`PC 1`):**
    - Download the new `AnchorLAN-Server-<new>.zip` + `SHA256SUMS.txt` into `C:\ProgramData\AnchorLAN\updates\`.
@@ -149,7 +161,7 @@ Get-FileHash .\AnchorPrintAgent-<ver>.zip -Algorithm SHA256
 
 ---
 
-## 7. Deployment-Day Acceptance Checklist (Before Merging to `anchor-lan`)
+## 8. Deployment-Day Acceptance Checklist (Before Merging to `anchor-lan`)
 - [ ] Reboot **Main Server PC** → `AnchorLANServer` and PostgreSQL come back automatically.
 - [ ] `diagnose-anchor-lan.ps1` is green and scheduled backup runs.
 - [ ] **Kitchen**, **Bar**, and **Cashier** print agents reconnect automatically after reboot (DPAPI credentials survive).
