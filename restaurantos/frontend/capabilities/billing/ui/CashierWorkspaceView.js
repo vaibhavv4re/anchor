@@ -292,6 +292,10 @@ export class CashierWorkspaceView {
     this.unsubscribeEvents.push(unsub1, unsub2, unsub3, unsub4, unsub5, unsub6, unsub7, unsub8, unsub9, unsub10, unsubComp);
   }
 
+  hasCriticalBillingReadError() {
+    return this._dataLoadErrors.some(entry => ['bill_revisions', 'invoices'].includes(entry.collection));
+  }
+
   getAllBillSessions() {
     const allSessions = sessionModel.getAllSessions() || [];
     const tenant = tenantModel.getPrimaryTenant() || {};
@@ -1756,6 +1760,10 @@ export class CashierWorkspaceView {
     if (printBtn) {
       printBtn.addEventListener('click', () => {
         if (!this.selectedSessionId) return;
+        if (this.hasCriticalBillingReadError()) {
+          alert('Bill data could not be verified against the server. Refresh the Cashier workspace and confirm the staff login before issuing an invoice.');
+          return;
+        }
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier Desk') : 'Cashier Desk';
@@ -1895,6 +1903,10 @@ export class CashierWorkspaceView {
     if (markPaidBtn) {
       markPaidBtn.addEventListener('click', () => {
         if (!this.selectedSessionId) return;
+        if (this.hasCriticalBillingReadError()) {
+          alert('Bill data could not be verified against the server. Refresh the Cashier workspace and confirm the staff login before recording payment.');
+          return;
+        }
         this.openPaymentModal(this.selectedSessionId);
       });
     }
@@ -1954,6 +1966,10 @@ export class CashierWorkspaceView {
   }
 
   openPaymentModal(sessionId) {
+    if (this.hasCriticalBillingReadError()) {
+      alert('Bill data could not be verified against the server. Refresh the Cashier workspace before recording payment.');
+      return;
+    }
     const proj = sessionProjectionService.getSessionProjection(sessionId);
     const revisions = billRevisionModel.getRevisionsForSession(sessionId);
     const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
