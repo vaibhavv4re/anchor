@@ -53,6 +53,7 @@ export class CashierWorkspaceView {
     this.unsubscribeEvents = [];
     this._shiftPanel = null;
     this._serviceChargeChoices = new Map();
+    this._dataLoadErrors = [];
   }
 
   filterRecordsByDateRange(records, dateRange = 'today', dateField = 'issuedAt') {
@@ -250,8 +251,17 @@ export class CashierWorkspaceView {
       const refreshFn = typeof dg.refreshForWorkspace === 'function'
         ? dg.refreshForWorkspace('cashier', ['table_sessions', 'orders', 'bill_revisions', 'invoices', 'payments', 'invoice_corrections', 'cash_registers', 'register_transactions'], tenantId)
         : dg.hydrateCollections(['table_sessions', 'bill_revisions', 'invoices', 'payments', 'orders', 'cash_registers', 'register_transactions'], tenantId);
-      refreshFn.then(() => this.updateContent(sessionUser))
-        .catch(err => console.warn('[CashierWorkspaceView] Hydration error:', err));
+      refreshFn.then(() => {
+        const criticalCollections = ['bill_revisions', 'invoices', 'orders', 'table_sessions'];
+        this._dataLoadErrors = criticalCollections
+          .map(collection => ({ collection, error: dg.getLastCollectionReadError?.(collection) }))
+          .filter(entry => entry.error);
+        this.updateContent(sessionUser);
+      }).catch(err => {
+        this._dataLoadErrors = [{ collection: 'cashier data', error: { error: err.message || String(err) } }];
+        console.warn('[CashierWorkspaceView] Hydration error:', err);
+        this.updateContent(sessionUser);
+      });
     }
 
     return this.container;
@@ -379,6 +389,12 @@ export class CashierWorkspaceView {
         </div>
       </div>
 
+      ${this._dataLoadErrors.length ? `
+        <div role="alert" style="margin:12px 24px 0;padding:12px 14px;border:1px solid #dc8b27;border-left:4px solid #dc8b27;border-radius:8px;background:var(--bg-surface-1);color:var(--text-primary);">
+          <strong>Some financial data could not be refreshed from the server.</strong>
+          <div style="font-size:.82rem;margin-top:4px;">Showing locally cached records where available. Do not issue an invoice or collect payment against a bill whose latest revision is unavailable. Check the staff login/session and retry.</div>
+          <div style="font-size:.72rem;color:var(--text-muted);margin-top:4px;">Affected data: ${this._dataLoadErrors.map(e => e.collection).join(', ')}</div>
+        </div>` : ''}
       <!-- OPERATIONAL KPI METRICS STRIP -->
       <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; padding:12px 24px; background:var(--bg-surface-2); border-bottom:1px solid var(--border-subtle);">
         <div class="card kpi-card" data-subtab="needs_review" style="cursor:pointer; padding:10px 14px; background:var(--bg-surface-1); border-left:4px solid #ef4444; border-radius:6px;">
@@ -491,7 +507,8 @@ export class CashierWorkspaceView {
                 else if (isRecalled) badgeHtml = `<span class="badge badge-warning">🟡 RECALLED</span>`;
                 else if (isIssued) badgeHtml = `<span class="badge badge-info">🔵 INVOICED</span>`;
 
-                const totalDisplay = payment ? payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) : (invoice ? (invoice.combinedGrandTotal || invoice.grandTotal) : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0)));
+                const billReadFailed = this._dataLoadErrors.some(e => ['bill_revisions', 'invoices'].includes(e.collection));
+                const totalDisplay = payment ? payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0) : (invoice ? (invoice.combinedGrandTotal || invoice.grandTotal) : (latestRev ? latestRev.grandTotal : (billReadFailed ? null : (proj ? proj.grandTotal : 0))));
                 const revCount = revisions.length > 0 ? revisions.length : 1;
                 const invNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
 
@@ -506,7 +523,7 @@ export class CashierWorkspaceView {
                         <span>Rev ${revCount}</span> • Waiter: <strong>${proj ? proj.waiter.name : 'Staff'}</strong>
                       </div>
                       <div style="font-weight:800; font-size:1.05rem; color:var(--accent-primary);">
-                        ₹${totalDisplay.toFixed(2)}
+                        ₹${totalDisplay === null ? 'Unavailable' : Number(totalDisplay).toFixed(2)}
                       </div>
                     </div>
                     ${invNo ? `
