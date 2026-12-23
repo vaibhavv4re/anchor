@@ -70,13 +70,20 @@ test('SupabaseClient.fetchTableData stops after the final short page', async () 
 test('SupabaseClient.fetchTableData propagates a failed page instead of returning partial data', async () => {
   const originalFetch = globalThis.fetch;
   let call = 0;
+  const firstPage = Array.from({ length: 1000 }, (_, i) => ({ id: `row-${i}` }));
 
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (_url, options) => {
     call += 1;
+    if (options.headers.Range === '0-999') {
+      return {
+        ok: true,
+        async json() { return firstPage; }
+      };
+    }
     return {
-      ok: call === 1,
+      ok: false,
       status: 503,
-      async json() { return [{ id: 'first-page-row' }]; }
+      async json() { return { message: 'simulated second-page failure' }; }
     };
   };
 
@@ -89,7 +96,7 @@ test('SupabaseClient.fetchTableData propagates a failed page instead of returnin
     const result = await client.fetchTableData('orders');
 
     assert.deepEqual(result, { success: false, status: 503 });
-    assert.equal(call, 1);
+    assert.equal(call, 2, 'the failing second page must actually be requested');
   } finally {
     globalThis.fetch = originalFetch;
   }
