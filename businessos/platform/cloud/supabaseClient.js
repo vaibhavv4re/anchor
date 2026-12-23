@@ -183,12 +183,34 @@ export class SupabaseClient {
 
   async fetchTableData(tableName) {
     try {
-      const resp = await fetch(`${this.baseUrl}/${tableName}?select=*`, {
-        method: 'GET',
-        headers: this.getHeaders()
-      });
-      if (!resp.ok) return { success: false, status: resp.status };
-      const data = await resp.json();
+      // PostgREST/Supabase commonly caps a response at 1,000 rows. A single
+      // select=* silently truncated large collections, which hid older orders
+      // and bill revisions from Cashier. Fetch deterministic, non-overlapping
+      // ranges until the final short page is reached.
+      const pageSize = 1000;
+      const data = [];
+      let offset = 0;
+
+      while (true) {
+        const end = offset + pageSize - 1;
+        const resp = await fetch(`${this.baseUrl}/${tableName}?select=*`, {
+          method: 'GET',
+          headers: {
+            ...this.getHeaders(),
+            'Range-Unit': 'items',
+            'Range': `${offset}-${end}`
+          }
+        });
+        if (!resp.ok) return { success: false, status: resp.status };
+        const page = await resp.json();
+        if (!Array.isArray(page)) {
+          return { success: false, error: `INVALID_TABLE_RESPONSE:${tableName}` };
+        }
+        data.push(...page);
+        if (page.length < pageSize) break;
+        offset += pageSize;
+      }
+
       return { success: true, data };
     } catch (e) {
       return { success: false, error: e.message };
