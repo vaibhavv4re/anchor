@@ -1760,10 +1760,6 @@ export class CashierWorkspaceView {
     if (printBtn) {
       printBtn.addEventListener('click', () => {
         if (!this.selectedSessionId) return;
-        if (this.hasCriticalBillingReadError()) {
-          alert('Bill data could not be verified against the server. Refresh the Cashier workspace and confirm the staff login before issuing an invoice.');
-          return;
-        }
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier Desk') : 'Cashier Desk';
@@ -1877,6 +1873,10 @@ export class CashierWorkspaceView {
     if (issueInvBtn) {
       issueInvBtn.addEventListener('click', () => {
         if (!this.selectedSessionId) return;
+        if (this.hasCriticalBillingReadError()) {
+          alert('Bill data could not be verified against the server. Refresh the Cashier workspace and confirm the staff login before issuing an invoice.');
+          return;
+        }
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
         const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier') : 'Cashier Desk';
