@@ -124,6 +124,10 @@ export const runtimeConfig = {
    * it), while `Authorization` reflects the effective role.
    */
   getAuthHeaders(extra = {}) {
+    // Restore the persisted PIN-login JWT lazily before the first REST request.
+    // This protects entry points that construct a Supabase client before the
+    // application bootstrap has explicitly hydrated runtimeConfig.
+    if (!accessToken) this.hydrateAccessToken();
     const bearer = accessToken || this.getAnonKey();
     return {
       apikey: this.getAnonKey(),
