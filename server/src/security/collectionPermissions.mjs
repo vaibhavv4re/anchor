@@ -31,6 +31,8 @@ export const COLLECTION_PERMISSIONS = Object.freeze({
   dining_areas: { read: ALL_ROLES, create: ADMIN_ROLES, update: ADMIN_ROLES, delete: ADMIN_ROLES, sensitive: true },
   tables_master: { read: ALL_ROLES, create: ADMIN_ROLES, update: MANAGER_ROLES, delete: ADMIN_ROLES, sensitive: true },
   tax_configurations: { read: ALL_ROLES, create: ADMIN_ROLES, update: ADMIN_ROLES, delete: ADMIN_ROLES, sensitive: true },
+  // Offers & Promotions: every role reads the timeline; only admin/owner/superadmin author.
+  offers: { read: ALL_ROLES, create: ADMIN_ROLES, update: ADMIN_ROLES, delete: ADMIN_ROLES, sensitive: true },
   inventory_categories: { read: ALL_ROLES, create: INVENTORY_ROLES, update: INVENTORY_ROLES, delete: ADMIN_ROLES, sensitive: false },
   inventory_uoms: { read: ALL_ROLES, create: INVENTORY_ROLES, update: INVENTORY_ROLES, delete: ADMIN_ROLES, sensitive: false },
   storage_locations: { read: ALL_ROLES, create: INVENTORY_ROLES, update: INVENTORY_ROLES, delete: ADMIN_ROLES, sensitive: true },

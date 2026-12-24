@@ -47,7 +47,8 @@ export const ROLE_CATALOG = [
     tenantScoped: true,
     permissions: [
       'override.lock', 'floor.view', 'kitchen.view', 'attendance.view',
-      'action.approve', 'void.approve', 'reports.view', 'staff.view', 'printer.manage'
+      'action.approve', 'void.approve', 'reports.view', 'staff.view', 'printer.manage',
+      'offer.view'
     ]
   },
   {
@@ -56,49 +57,49 @@ export const ROLE_CATALOG = [
     workspace: 'ca',
     tenantScoped: true,
     // Read-only auditor: NO write/export-mutating permissions by design.
-    permissions: ['ca.view', 'accounting.view', 'reports.view', 'export.generate']
+    permissions: ['ca.view', 'accounting.view', 'reports.view', 'export.generate', 'offer.view']
   },
   {
     id: 'role-chef',
     name: 'Head Chef',
     workspace: 'kitchen',
     tenantScoped: true,
-    permissions: ['kitchen.view', 'kot.update', 'recipe.view', 'inventory.view', 'stock.issue']
+    permissions: ['kitchen.view', 'kot.update', 'recipe.view', 'inventory.view', 'stock.issue', 'offer.view']
   },
   {
     id: 'role-bartender',
     name: 'Bartender',
     workspace: 'bar',
     tenantScoped: true,
-    permissions: ['bar.view', 'order.create', 'inventory.view', 'stock.issue']
+    permissions: ['bar.view', 'order.create', 'inventory.view', 'stock.issue', 'offer.view']
   },
   {
     id: 'role-inventory',
     name: 'Inventory Manager',
     workspace: 'inventory',
     tenantScoped: true,
-    permissions: ['inventory.view', 'stock.manage', 'po.create', 'grn.create', 'transfer.manage']
+    permissions: ['inventory.view', 'stock.manage', 'po.create', 'grn.create', 'transfer.manage', 'offer.view']
   },
   {
     id: 'role-cashier',
     name: 'Cashier',
     workspace: 'cashier',
     tenantScoped: true,
-    permissions: ['cashier.view', 'cashier.reports.view', 'payment.process', 'invoice.create', 'bill.view']
+    permissions: ['cashier.view', 'cashier.reports.view', 'payment.process', 'invoice.create', 'bill.view', 'offer.view']
   },
   {
     id: 'role-waiter',
     name: 'Floor Server',
     workspace: 'waiter',
     tenantScoped: true,
-    permissions: ['floor.view', 'order.create', 'session.view', 'bill.view']
+    permissions: ['floor.view', 'order.create', 'session.view', 'bill.view', 'offer.view']
   },
   {
     id: 'role-retail-manager',
     name: 'Retail Manager',
     workspace: 'retail',
     tenantScoped: true,
-    permissions: ['retail.view', 'retail.sale', 'inventory.view', 'stock.transfer']
+    permissions: ['retail.view', 'retail.sale', 'inventory.view', 'stock.transfer', 'offer.view']
   }
 ];
 

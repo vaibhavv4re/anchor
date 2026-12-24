@@ -16,7 +16,7 @@ import { platformEventBus, PlatformEventTypes } from '../events/platformEvents.j
 import { runtimeConfig } from '../cloud/runtimeConfig.js';
 import { getSupabaseClient, destroySupabaseClient } from './supabaseClientFactory.js';
 
-const REALTIME_TABLES = ['orders', 'table_sessions', 'bill_revisions', 'invoices', 'payments', 'stock_balances', 'cancellation_requests', 'prepared_item_holds', 'shift_registers', 'production_batches', 'attendance', 'system_config', 'roles'];
+const REALTIME_TABLES = ['orders', 'table_sessions', 'bill_revisions', 'invoices', 'payments', 'stock_balances', 'cancellation_requests', 'prepared_item_holds', 'shift_registers', 'production_batches', 'attendance', 'system_config', 'roles', 'offers'];
 const CHANNEL_JOIN_TIMEOUT_MS = 5000;
 const POLL_INTERVAL_MS = 10000; // 10s fallback; realtime primary is <1s
 
@@ -67,7 +67,7 @@ export class SupabaseRealtime {
             'inventory_categories', 'inventory_uoms', 'orders', 'table_sessions',
             'bill_revisions', 'invoices', 'payments',
             'cancellation_requests', 'prepared_item_holds', 'disposition_policies',
-            'shift_registers', 'production_batches', 'attendance'
+            'shift_registers', 'production_batches', 'attendance', 'offers'
           ], 'tenant_h0qc7wf');
           console.log('☁️ [SupabaseRealtime] Full cloud refresh completed on reconnect.');
         } catch (e) {
@@ -791,6 +791,11 @@ export class SupabaseRealtime {
       } else if (table === 'attendance') {
         platformEventBus.publish('attendance:updated', { source: 'realtime_sync' });
       }
+    } else if (table === 'offers' && newRecord) {
+      // Offers & promotions: mirror the row into the local cache and notify
+      // open admin/POS views to re-render their timeline and menu badges.
+      this._upsertCloudRecord(table, newRecord);
+      platformEventBus.publish('offers:changed', { source: 'realtime_sync', offerId: newRecord.id });
     }
 
     if (!isFromBroadcast) {

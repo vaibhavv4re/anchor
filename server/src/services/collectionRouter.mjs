@@ -16,7 +16,7 @@ export const SUPPORTED_COLLECTIONS = new Set([
   "purchase_orders", "goods_receipt_notes", "stock_transactions",
   "inventory", "recipes", "recipe_ingredients", "stock_balances",
   // Slice C
-  "devices", "system_config", "tax_configurations",
+  "devices", "system_config", "tax_configurations", "offers",
   "kitchen_menu_items", "dining_areas", "tables_master",
   ...OPERATIONAL_COLLECTIONS
 ]);
@@ -51,7 +51,8 @@ export async function listCollection(db, tenantId, name) {
     stock_transactions: "anchor_local_stock_transactions",
     devices: "anchor_local_devices",
     system_config: "anchor_local_system_config",
-    tax_configurations: "anchor_local_tax_configurations"
+    tax_configurations: "anchor_local_tax_configurations",
+    offers: "anchor_local_offers"
   };
   const tbl = tableMap[name];
   if (!tbl) return [];
@@ -116,6 +117,17 @@ export async function upsertCollectionRecord(db, tenantId, actorId, name, idArg,
          VALUES ($1,$2,$3::jsonb,NOW())
          ON CONFLICT (id) DO UPDATE SET data=EXCLUDED.data,updated_at=NOW()`,
         [id, tenantId, JSON.stringify({ ...body, id })]
+      );
+      return { ...body, id };
+    }
+    case "offers": {
+      await db.query(
+        `INSERT INTO anchor_local_offers (id,tenant_id,code,name,offer_type,status,priority,data,updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,NOW())
+         ON CONFLICT (id) DO UPDATE SET code=EXCLUDED.code,name=EXCLUDED.name,offer_type=EXCLUDED.offer_type,status=EXCLUDED.status,priority=EXCLUDED.priority,data=EXCLUDED.data,updated_at=NOW()`,
+        [id, tenantId, body.code || null, String(body.name || ""),
+          String(body.type || body.offerType || "PERCENT"), String(body.status || "ACTIVE"),
+          parseInt(body.priority, 10) || 0, JSON.stringify({ ...body, id })]
       );
       return { ...body, id };
     }
@@ -458,6 +470,7 @@ export async function deleteCollectionRecord(db, tenantId, name, id) {
     attendance: "anchor_local_attendance",
     devices: "anchor_local_devices",
     system_config: "anchor_local_system_config",
+    offers: "anchor_local_offers",
     purchase_orders: "anchor_local_purchase_orders",
     goods_receipt_notes: "anchor_local_goods_receipt_notes",
     kitchen_menu_items: "anchor_local_menu_items",

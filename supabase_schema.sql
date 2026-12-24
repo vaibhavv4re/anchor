@@ -631,6 +631,21 @@ CREATE TABLE IF NOT EXISTS disposition_policies (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Offers & promotions: tenant-scoped pricing timelines (BOGO / PERCENT / FLAT /
+-- FIXED_PRICE). Full schedule/scope/benefit/caps definition lives in `data`.
+CREATE TABLE IF NOT EXISTS offers (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT,
+  name TEXT NOT NULL,
+  offer_type TEXT NOT NULL DEFAULT 'PERCENT',
+  status TEXT NOT NULL DEFAULT 'ACTIVE',
+  priority INTEGER NOT NULL DEFAULT 0,
+  data JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- STEP 2: SECURITY - Row Level Security is enforced by migration.
 -- The former "DISABLE RLS + GRANT FULL ANON ACCESS" block opened the entire
 -- database to the public anon key. It is intentionally REMOVED here. Tenant

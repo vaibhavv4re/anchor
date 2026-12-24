@@ -21,12 +21,14 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
     "015_inventory_integrity",
     "016_printing_reliability",
     "017_realtime_and_sync_outbox",
-    "018_backfill_legacy_stock_operations"
+    "018_backfill_legacy_stock_operations",
+    "019_create_offers"
   ]);
 
   const m004 = readFileSync(new URL("../src/migrations/004_menu_variants_and_tax.sql", import.meta.url), "utf8");
   const m005 = readFileSync(new URL("../src/migrations/005_billing_and_cashier.sql", import.meta.url), "utf8");
   const m006 = readFileSync(new URL("../src/migrations/006_inventory_recipes_purchasing.sql", import.meta.url), "utf8");
+  const m019 = readFileSync(new URL("../src/migrations/019_create_offers.sql", import.meta.url), "utf8");
 
   for (const tbl of ["anchor_local_roles", "anchor_local_devices", "anchor_local_tax_configurations", "anchor_local_tax_audit_log"]) {
     assert.match(m004, new RegExp(`CREATE TABLE IF NOT EXISTS ${tbl}\\b`));
@@ -53,6 +55,9 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
   ]) {
     assert.match(m006, new RegExp(`CREATE TABLE IF NOT EXISTS ${tbl}\\b`));
   }
+
+  assert.match(m019, /CREATE TABLE IF NOT EXISTS anchor_local_offers\b/);
+  assert.match(m019, /trg_anchor_sync_outbox ON anchor_local_offers/);
 });
 
 test("runMigrationsWithClient applies 001..006 in order and skips already applied versions", async () => {
@@ -91,7 +96,8 @@ test("runMigrationsWithClient applies 001..006 in order and skips already applie
     "015_inventory_integrity",
     "016_printing_reliability",
     "017_realtime_and_sync_outbox",
-    "018_backfill_legacy_stock_operations"
+    "018_backfill_legacy_stock_operations",
+    "019_create_offers"
   ]);
 
   // Second run is a no-op

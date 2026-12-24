@@ -57,7 +57,8 @@ export const PRESERVED_MASTER_TABLES = [
   "anchor_local_printers",
   "anchor_local_devices",
   "anchor_local_system_config",
-  "anchor_local_disposition_policies"
+  "anchor_local_disposition_policies",
+  "anchor_local_offers"
 ];
 
 async function countRows(client, table) {

@@ -30,6 +30,7 @@ import { UserManagementView } from './capabilities/user_employee/ui/UserManageme
 import { DeviceConfigView } from './capabilities/device_management/ui/DeviceConfigView.js';
 import { ModularConfigView } from './capabilities/configuration/ui/ModularConfigView.js';
 import { AttendanceView } from './capabilities/attendance/ui/AttendanceView.js';
+import { OffersAdminView } from './capabilities/offers/ui/OffersAdminView.js';
 import { FloorViewerView } from './capabilities/restaurant_layout/ui/FloorViewerView.js';
 
 import { KitchenDashboardView } from './capabilities/kitchen/ui/KitchenDashboardView.js';
@@ -342,6 +343,7 @@ export class ApplicationShell {
       'kitchen_menu': 'inventory.view',
       'kitchen_recipe': 'recipe.view',
       'attendance': 'attendance.view',
+      'offers': 'offer.manage',
       'users': 'user.create',
       'devices': 'user.create',
       'config': 'config.manage'
@@ -489,6 +491,7 @@ export class ApplicationShell {
         <button class="nav-item ${this.activeSubView === 'users' ? 'active' : ''}" data-view="users">👥 Staff & Roles</button>
         <button class="nav-item ${this.activeSubView === 'devices' ? 'active' : ''}" data-view="devices">📱 Devices</button>
         <button class="nav-item ${this.activeSubView === 'config' ? 'active' : ''}" data-view="config">⚙️ System Config</button>
+        ${this._navItem(session, 'offers', this.activeSubView === 'offers', '🏷️ Offers & Promotions')}
       ` : ''}
 
       <style>
@@ -640,6 +643,10 @@ export class ApplicationShell {
       mount.appendChild(this.renderMainOverview(session));
     } else if (this.activeSubView === 'attendance') {
       const view = new AttendanceView(opts);
+      mount.appendChild(view.render());
+    } else if (this.activeSubView === 'offers') {
+      const view = new OffersAdminView(opts);
+      this._activeSubViewInstance = view;
       mount.appendChild(view.render());
     } else if (this.activeSubView === 'users') {
       const view = new UserManagementView(opts);

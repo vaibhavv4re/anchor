@@ -3,6 +3,7 @@ import { DeviceConfigView } from '../../device_management/ui/DeviceConfigView.js
 import { ModularConfigView } from '../../configuration/ui/ModularConfigView.js';
 import { DataControlCenterView } from '../../configuration/ui/DataControlCenterView.js';
 import { AttendanceView } from '../../attendance/ui/AttendanceView.js';
+import { OffersAdminView } from '../../offers/ui/OffersAdminView.js';
 
 /**
  * AdminWorkspaceView.js
@@ -115,6 +116,10 @@ export class AdminWorkspaceView {
                 ` : ''}
               </div>
 
+              <button class="btn-secondary nav-admin-btn ${this.activeSubView === 'offers' ? 'active' : ''}" data-v="offers" style="text-align:left; font-weight:600; padding:10px 12px; border-radius:6px; cursor:pointer;">
+                🏷️ Offers &amp; Promotions
+              </button>
+
               <button class="btn-secondary nav-admin-btn ${this.activeSubView === 'commissioning' ? 'active' : ''}" data-v="commissioning" style="text-align:left; font-weight:600; padding:10px 12px; border-radius:6px; cursor:pointer;">
                 📊 Commissioning
               </button>
@@ -156,8 +161,22 @@ export class AdminWorkspaceView {
     }
   }
 
+  destroy() {
+    if (this._activeOfferView && typeof this._activeOfferView.destroy === 'function') {
+      try { this._activeOfferView.destroy(); } catch (_) {}
+    }
+    this._activeOfferView = null;
+  }
+
   async mountMainContent(mount, session, areaCount, tableCount, employeeCount) {
     if (!mount) return;
+
+    // Tear down a previous Offers sub-view (window watcher + bus subscriptions)
+    // before re-mounting any sub-view so no timers leak across admin navigation.
+    if (this._activeOfferView && typeof this._activeOfferView.destroy === 'function') {
+      try { this._activeOfferView.destroy(); } catch (_) {}
+    }
+    this._activeOfferView = null;
 
     const gw = this._getDataGateway();
     const opts = {
@@ -287,6 +306,10 @@ export class AdminWorkspaceView {
       mount.appendChild(view.render());
     } else if (this.activeSubView === 'attendance') {
       const view = new AttendanceView(opts);
+      mount.appendChild(view.render());
+    } else if (this.activeSubView === 'offers') {
+      const view = new OffersAdminView(opts);
+      this._activeOfferView = view;
       mount.appendChild(view.render());
     } else if (this.activeSubView === 'commissioning') {
       mount.innerHTML = `

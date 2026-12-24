@@ -1124,6 +1124,21 @@ export function formatRecordForTable(entityName, job) {
     };
   }
 
+  if (entityName === 'offers') {
+    return {
+      id: p.id || genTempId('offer_'),
+      tenant_id: job.tenantId || p.tenantId || p.tenant_id || 'tenant_h0qc7wf',
+      code: p.code || null,
+      name: p.name || '',
+      offer_type: p.type || p.offerType || p.offer_type || 'PERCENT',
+      status: p.status || 'ACTIVE',
+      priority: parseInt(p.priority, 10) || 0,
+      data: p,
+      created_at: p.createdAt || p.created_at || new Date().toISOString(),
+      updated_at: p.updatedAt || p.updated_at || new Date().toISOString()
+    };
+  }
+
   throw new Error(`NO_RECORD_PROJECTION_FOR_ENTITY:${entityName}`);
 }
 
@@ -1157,6 +1172,21 @@ export function formatPatchForTable(entityName, patch) {
     copyIfPresent('actor', 'actor');
     copyIfPresent('action', 'action');
     copyIfPresent('createdAt', 'created_at');
+    return result;
+  }
+
+  if (entityName === 'offers') {
+    copyIfPresent('id', 'id');
+    copyIfPresent('tenantId', 'tenant_id');
+    copyIfPresent('code', 'code');
+    copyIfPresent('name', 'name');
+    if (p.type !== undefined) result.offer_type = String(p.type);
+    else if (p.offerType !== undefined) result.offer_type = String(p.offerType);
+    else copyIfPresent('offer_type', 'offer_type');
+    copyIfPresent('status', 'status');
+    copyIfPresent('priority', 'priority', v => parseInt(v, 10) || 0);
+    copyIfPresent('createdAt', 'created_at');
+    copyIfPresent('updatedAt', 'updated_at');
     return result;
   }
 

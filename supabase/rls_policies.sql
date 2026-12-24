@@ -39,7 +39,7 @@ declare
     'invoices','payments','invoice_corrections','session_audit_logs','tax_configurations','tax_audit_log',
     'cancellation_requests','prepared_item_holds','disposition_policies',
     'retail_products','retail_sales','cash_registers','register_transactions','retail_categories',
-    'shift_registers','production_batches'
+    'shift_registers','production_batches','offers'
   ];
 begin
   foreach t in array tables loop
@@ -78,7 +78,7 @@ declare
     'invoices','payments','invoice_corrections','session_audit_logs','tax_configurations','tax_audit_log',
     'cancellation_requests','prepared_item_holds','disposition_policies',
     'retail_products','retail_sales','cash_registers','register_transactions','retail_categories',
-    'shift_registers','production_batches'
+    'shift_registers','production_batches','offers'
   ];
 begin
   foreach t in array tables loop

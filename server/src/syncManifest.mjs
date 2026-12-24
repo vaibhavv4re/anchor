@@ -160,6 +160,14 @@ export const SYNC_TABLES = [
     "omitCols": []
   },
   {
+    "table": "anchor_local_offers",
+    "pk": [
+      "id"
+    ],
+    "cursorCol": "updated_at",
+    "omitCols": []
+  },
+  {
     "table": "anchor_local_operational_records",
     "pk": [
       "tenant_id",

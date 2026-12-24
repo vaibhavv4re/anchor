@@ -303,6 +303,21 @@ CREATE TABLE IF NOT EXISTS public."anchor_local_menu_items" (
 );
 ALTER TABLE public."anchor_local_menu_items" ENABLE ROW LEVEL SECURITY;
 
+CREATE TABLE IF NOT EXISTS public."anchor_local_offers" (
+  "id" TEXT NOT NULL,
+  "tenant_id" TEXT,
+  "code" TEXT,
+  "name" TEXT,
+  "offer_type" TEXT,
+  "status" TEXT,
+  "priority" INTEGER,
+  "data" JSONB,
+  "created_at" TIMESTAMPTZ,
+  "updated_at" TIMESTAMPTZ,
+  PRIMARY KEY ("id")
+);
+ALTER TABLE public."anchor_local_offers" ENABLE ROW LEVEL SECURITY;
+
 CREATE TABLE IF NOT EXISTS public."anchor_local_operational_records" (
   "tenant_id" TEXT NOT NULL,
   "collection" TEXT NOT NULL,

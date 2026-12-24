@@ -41,6 +41,7 @@ ALTER TABLE public.production_batches     REPLICA IDENTITY FULL;
 ALTER TABLE public.attendance             REPLICA IDENTITY FULL;
 ALTER TABLE public.system_config          REPLICA IDENTITY FULL;
 ALTER TABLE public.roles                  REPLICA IDENTITY FULL;
+ALTER TABLE public.offers                 REPLICA IDENTITY FULL;
 
 -- 2. Ensure the `supabase_realtime` publication exists.
 --    Supabase creates this by default; guard just in case.
@@ -71,7 +72,8 @@ DECLARE
     'production_batches',
     'attendance',
     'system_config',
-    'roles'
+    'roles',
+    'offers'
   ];
 BEGIN
   FOREACH t IN ARRAY tables LOOP
@@ -106,5 +108,5 @@ SELECT
   )               AS in_realtime_publication
 FROM pg_class c
 WHERE c.relkind = 'r'
-  AND c.relname IN ('orders','table_sessions','bill_revisions','invoices','payments','stock_balances','cancellation_requests','prepared_item_holds','retail_sales','cash_registers','register_transactions','shift_registers','production_batches','attendance','system_config','roles')
+  AND c.relname IN ('orders','table_sessions','bill_revisions','invoices','payments','stock_balances','cancellation_requests','prepared_item_holds','retail_sales','cash_registers','register_transactions','shift_registers','production_batches','attendance','system_config','roles','offers')
 ORDER BY c.relname;

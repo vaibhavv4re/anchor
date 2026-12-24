@@ -105,7 +105,10 @@ export function startModularApp(options = {}) {
       'attendance',
       // Fiscal config (single source of truth for the Food/Bar tax split) - read-only
       // under RLS pre-login, so every device resolves the same tax categories.
-      'tax_configurations'
+      'tax_configurations',
+      // Offers & promotions - tenant-scoped pricing timelines hydrated on every
+      // device so menu overlay and bill snapshots use the same definitions.
+      'offers'
     ];
 
     const ROLE_RESTRICTED_HYDRATE = {
@@ -115,33 +118,33 @@ export function startModularApp(options = {}) {
         'inventory_categories', 'inventory_uoms', 'kitchen_menu_items', 'orders',
         'table_sessions', 'bill_revisions', 'invoices', 'payments', 'session_audit_logs',
         'retail_products', 'retail_sales', 'cash_registers', 'register_transactions',
-        'retail_categories', 'shift_registers', 'tax_configurations'
+        'retail_categories', 'shift_registers', 'tax_configurations', 'offers'
       ]),
       'role-waiter': new Set([
         'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
         'menu_catalog', 'kitchen_menu_items', 'inventory_categories', 'inventory_uoms',
         'storage_locations', 'orders', 'table_sessions', 'bill_revisions', 'invoices',
-        'tax_configurations'
+        'tax_configurations', 'offers'
       ]),
       'role-chef': new Set([
         'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
         'menu_catalog', 'kitchen_menu_items', 'inventory', 'recipes', 'recipe_ingredients',
         'stock_balances', 'production_batches', 'inventory_requests', 'stock_requisitions',
         'inventory_categories', 'inventory_uoms', 'storage_locations', 'orders',
-        'table_sessions', 'tax_configurations'
+        'table_sessions', 'tax_configurations', 'offers'
       ]),
       'role-bartender': new Set([
         'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
         'menu_catalog', 'kitchen_menu_items', 'inventory', 'recipes', 'recipe_ingredients',
         'stock_balances', 'production_batches', 'inventory_requests', 'stock_requisitions',
         'inventory_categories', 'inventory_uoms', 'storage_locations', 'orders',
-        'table_sessions', 'tax_configurations'
+        'table_sessions', 'tax_configurations', 'offers'
       ]),
       'role-retail-manager': new Set([
         'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
         'inventory', 'storage_locations', 'stock_balances', 'inventory_requests',
         'stock_requisitions', 'inventory_categories', 'inventory_uoms', 'retail_products',
-        'retail_sales', 'retail_categories', 'tax_configurations'
+        'retail_sales', 'retail_categories', 'tax_configurations', 'offers'
       ]),
       'role-inventory': new Set([
         'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
@@ -150,7 +153,7 @@ export function startModularApp(options = {}) {
         'inventory_uoms', 'stock_issues', 'stock_transfers', 'stock_adjustments',
         'stock_counts', 'supplier_catalog', 'kitchen_menu_items', 'recipes',
         'recipe_ingredients', 'production_batches', 'stock_transactions',
-        'stock_requisitions', 'retail_products', 'retail_categories', 'tax_configurations'
+        'stock_requisitions', 'retail_products', 'retail_categories', 'tax_configurations', 'offers'
       ]),
       'role-ca': new Set([
         'tenants', 'identities', 'employees', 'roles', 'tables_master', 'dining_areas',
@@ -159,7 +162,7 @@ export function startModularApp(options = {}) {
         'supplier_catalog', 'kitchen_menu_items', 'recipes', 'recipe_ingredients',
         'stock_transactions', 'table_sessions', 'bill_revisions', 'invoices', 'payments',
         'session_audit_logs', 'retail_products', 'retail_sales', 'cash_registers',
-        'register_transactions', 'retail_categories', 'shift_registers', 'tax_configurations'
+        'register_transactions', 'retail_categories', 'shift_registers', 'tax_configurations', 'offers'
       ])
     };
 
