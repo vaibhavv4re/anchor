@@ -534,6 +534,22 @@ function renderAll() {
   else if (state.tab === "order") renderOrderPad();
 }
 
+// Net order amount after pinned offer discounts (matches the session/order pad
+// total). Falls back to the stored subtotal when line detail is unavailable.
+function orderNetTotal(order) {
+  const items = Array.isArray(order?.payload?.items) ? order.payload.items : [];
+  if (!items.length) return Number(order?.subtotal || 0);
+  let total = 0;
+  for (const it of items) {
+    if (String(it.status || "").toUpperCase() === "CANCELLED" || it.cancelled) continue;
+    const qty = Number(it.quantity || 1);
+    const gross = qty * Number(it.unitPrice ?? it.price ?? 0);
+    const offerInfo = ticketOfferInfo(it);
+    total += Math.max(0, gross - (offerInfo ? offerInfo.discount : 0));
+  }
+  return total;
+}
+
 function renderFloor() {
   const areaBar = $("area-chips");
   const chips = [{ id: "ALL", area_name: "All Areas" }, ...state.areas];
@@ -561,7 +577,7 @@ function renderFloor() {
       const tix = sessionTickets(sess.id);
       const stage = deriveSessionStage(sess, ords, tix);
       const readyCount = tix.filter((x) => x.status === "READY").length;
-      const total = ords.reduce((s, o) => s + Number(o.subtotal || 0), 0);
+      const total = ords.reduce((s, o) => s + orderNetTotal(o), 0);
       if (stage === "PAID_CLEARING") {
         cls = "clearing"; pillCls = "pill-clearing"; pillText = "Paid · Clear";
         label = `Settled · ${money(total)}`;
