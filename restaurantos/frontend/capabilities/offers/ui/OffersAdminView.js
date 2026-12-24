@@ -22,6 +22,12 @@ import {
   getNextOfferBoundary
 } from '../../../../../businessos/platform/offers/offerEngine.js';
 import { OfferWindowWatcher } from '../../../../../businessos/platform/offers/offerWindowWatcher.js';
+import {
+  buildOfferScopeOptions,
+  filterScopeOptionsByDomain,
+  getAvailableExcludeItems
+} from '../../../../../businessos/platform/offers/offerScopeOptions.js';
+import { menuMasterModel } from '../../../../../businessos/platform/ordering/menuMasterModel.js';
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -46,6 +52,10 @@ const INPUT_STYLE = 'padding:8px 10px; border-radius:6px; border:1px solid var(-
 const SECTION_STYLE = 'border:1px solid var(--border-subtle,#334155); border-radius:8px; padding:14px; display:flex; flex-direction:column; gap:10px;';
 const GRID2_STYLE = 'display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px;';
 const GRID3_STYLE = 'display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px;';
+const PRICING_MODE_OPTIONS = [
+  { value: 'AC', label: 'AC' },
+  { value: 'NON_AC', label: 'Non-AC' }
+];
 
 function esc(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({
@@ -99,6 +109,15 @@ export class OffersAdminView {
       return window.__APP__.platform.dataGateway;
     }
     return null;
+  }
+
+  _loadMenuItems() {
+    try {
+      const items = menuMasterModel.getAllMenuItems();
+      return Array.isArray(items) ? items : [];
+    } catch (_) {
+      return [];
+    }
   }
 
   _resolveTenantId() {
@@ -520,6 +539,31 @@ export class OffersAdminView {
     </select>`;
   }
 
+  _fieldBlock(label, inner, hint = '') {
+    return `
+      <div style="display:flex; flex-direction:column; gap:4px; font-size:0.78rem; font-weight:600; color:var(--text-secondary,#cbd5e1);">
+        <span>${label}</span>
+        ${inner}
+        ${hint ? `<span style="font-weight:400; font-size:0.7rem; color:var(--text-muted,#64748b);">${hint}</span>` : ''}
+      </div>`;
+  }
+
+  _pickerHtml(key, placeholder, searchPlaceholder) {
+    return `
+      <div class="offer-picker" data-picker="${key}" style="position:relative;">
+        <div class="offer-picker-toggle" role="button" tabindex="0" style="min-height:40px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 30px 6px 8px; border-radius:6px; border:1px solid var(--border-subtle,#334155); background:var(--bg-surface-2,#1e293b); color:var(--text-primary,#e5e7eb); cursor:pointer; box-sizing:border-box; position:relative;">
+          <span class="offer-picker-chips" style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;"></span>
+          <span class="offer-picker-placeholder" style="font-weight:400; color:var(--text-muted,#64748b); font-size:0.78rem;">${esc(placeholder)}</span>
+          <span style="position:absolute; right:10px; top:50%; transform:translateY(-50%); color:var(--text-muted,#94a3b8); pointer-events:none;">▾</span>
+        </div>
+        <div class="offer-picker-panel" style="display:none; margin-top:6px; border:1px solid var(--border-subtle,#334155); border-radius:8px; background:var(--bg-surface-1,#111827); padding:8px; flex-direction:column; gap:8px;">
+          <input type="text" class="offer-picker-search" placeholder="${esc(searchPlaceholder)}" autocomplete="off" style="${INPUT_STYLE} font-weight:400;">
+          <div class="offer-picker-options" style="display:flex; flex-direction:column; gap:2px; max-height:220px; overflow-y:auto;"></div>
+          <div class="offer-picker-empty" style="display:none; font-size:0.75rem; color:var(--text-muted,#64748b); padding:6px 4px;">No matching options</div>
+        </div>
+      </div>`;
+  }
+
   _windowRowHtml(w = { start: '', end: '' }) {
     return `
       <div class="offer-window-row" style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
@@ -551,7 +595,19 @@ export class OffersAdminView {
     const windows = Array.isArray(sched.timeWindows) ? sched.timeWindows : [];
 
     const num = (v, fallback = '') => (v === null || v === undefined ? fallback : String(v));
-    const join = (arr) => (Array.isArray(arr) ? arr.join(', ') : '');
+
+    const scopeState = {
+      domain: String(scope.domain || OFFER_DOMAINS.ALL).toUpperCase(),
+      categories: Array.isArray(scope.categories) ? scope.categories.map((v) => String(v)) : [],
+      itemCodes: Array.isArray(scope.itemCodes) ? scope.itemCodes.map((v) => String(v)) : [],
+      excludeItemCodes: Array.isArray(scope.excludeItemCodes) ? scope.excludeItemCodes.map((v) => String(v)) : [],
+      pricingModes: Array.isArray(scope.pricingModes) ? scope.pricingModes.map((v) => String(v).toUpperCase()) : []
+    };
+    const scopeCatalog = buildOfferScopeOptions(this._loadMenuItems());
+    const pricingModeOptions = [...PRICING_MODE_OPTIONS];
+    for (const mode of scopeState.pricingModes) {
+      if (!pricingModeOptions.some((opt) => opt.value === mode)) pricingModeOptions.push({ value: mode, label: mode });
+    }
 
     const windowsHtml = windows.length
       ? windows.map((w) => this._windowRowHtml(w)).join('')
@@ -653,20 +709,26 @@ export class OffersAdminView {
 
           <div style="${SECTION_STYLE}">
             <div style="font-size:0.72rem; font-weight:800; letter-spacing:1px; color:var(--text-muted,#94a3b8);">SCOPE</div>
-            <div style="${GRID3_STYLE}">
+            <div style="${GRID2_STYLE}">
               ${this._field('Domain', this._select('offer-domain', [
                 { value: OFFER_DOMAINS.ALL, label: 'ALL' },
                 { value: OFFER_DOMAINS.FOOD, label: 'FOOD' },
                 { value: OFFER_DOMAINS.BAR, label: 'BAR' }
-              ], scope.domain || OFFER_DOMAINS.ALL))}
+              ], scopeState.domain))}
               ${this._field('Min line qty', this._input('offer-min-line-qty', 'number', num(scope.minLineQty, '1'), 'min="1" step="1"'))}
-              ${this._field('Pricing modes', this._input('offer-pricing-modes', 'text', join(scope.pricingModes), 'placeholder="e.g. AC, NON_AC"'), 'Comma separated. Empty = any pricing mode.')}
+            </div>
+            <div>
+              <div style="font-size:0.78rem; font-weight:600; color:var(--text-secondary,#cbd5e1); margin-bottom:4px;">Pricing modes</div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                ${pricingModeOptions.map((opt) => `<button type="button" class="offer-mode-toggle" data-value="${esc(opt.value)}" aria-pressed="false" style="padding:7px 14px; border-radius:999px; border:1px solid var(--border-subtle,#334155); background:var(--bg-surface-2,#1e293b); color:var(--text-secondary,#cbd5e1); font-size:0.78rem; font-weight:700; cursor:pointer;">${esc(opt.label)}</button>`).join('')}
+              </div>
+              <div style="font-size:0.7rem; color:var(--text-muted,#64748b); margin-top:4px;">None selected = applies to every pricing mode.</div>
             </div>
             <div style="${GRID2_STYLE}">
-              ${this._field('Categories', this._input('offer-categories', 'text', join(scope.categories), 'placeholder="e.g. COCKTAILS, BEER"'), 'Comma separated menu category names.')}
-              ${this._field('Item codes', this._input('offer-item-codes', 'text', join(scope.itemCodes), 'placeholder="e.g. BEV0001, BEV0002"'), 'Comma separated. Empty = all items in scope.')}
+              ${this._fieldBlock('Categories', this._pickerHtml('categories', 'Select categories…', 'Search categories…'), 'Pick menu sections to include. Empty = every category in the domain.')}
+              ${this._fieldBlock('Item codes', this._pickerHtml('itemCodes', 'Select menu items…', 'Search by dish name or code…'), 'Pick specific menu items. Empty = all items in scope.')}
             </div>
-            ${this._field('Exclude item codes', this._input('offer-exclude-item-codes', 'text', join(scope.excludeItemCodes), 'placeholder="e.g. BEV0009"'), 'Comma separated items never discounted by this offer.')}
+            ${this._fieldBlock('Exclude item codes', this._pickerHtml('excludeItemCodes', 'Exclude menu items…', 'Search by dish name or code…'), 'Items here are never discounted by this offer. Only items currently in scope are listed.')}
           </div>
 
           <div style="${SECTION_STYLE}">
@@ -687,6 +749,7 @@ export class OffersAdminView {
 
     document.body.appendChild(overlay);
     this._modalEl = overlay;
+    overlay._offerCtx = { options: scopeCatalog, state: scopeState };
 
     overlay.addEventListener('click', (ev) => {
       if (ev.target === overlay) {
@@ -694,16 +757,75 @@ export class OffersAdminView {
         return;
       }
       const target = ev.target;
-      if (target && target.id === 'offer-editor-close') {
+      if (!target) return;
+      if (!target.closest || !target.closest('.offer-picker')) {
+        this._closeAllScopePickers(overlay);
+      }
+      if (target.id === 'offer-editor-close') {
         this._closeEditor();
-      } else if (target && target.id === 'offer-editor-cancel') {
+        return;
+      } else if (target.id === 'offer-editor-cancel') {
         this._closeEditor();
-      } else if (target && target.id === 'offer-add-window') {
+        return;
+      } else if (target.id === 'offer-add-window') {
         const host = overlay.querySelector('#offer-time-windows');
         if (host) host.insertAdjacentHTML('beforeend', this._windowRowHtml());
-      } else if (target && target.closest && target.closest('.offer-window-remove')) {
+        return;
+      } else if (target.closest && target.closest('.offer-window-remove')) {
         const row = target.closest('.offer-window-row');
         if (row) row.remove();
+        return;
+      }
+      const chipRemove = target.closest && target.closest('.offer-picker-chip-remove');
+      if (chipRemove) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const picker = chipRemove.closest('.offer-picker');
+        if (picker) this._setScopeSelection(overlay, picker.dataset.picker, chipRemove.dataset.value, false);
+        return;
+      }
+      const modeBtn = target.closest && target.closest('.offer-mode-toggle');
+      if (modeBtn) {
+        this._togglePricingMode(overlay, modeBtn.dataset.value);
+        return;
+      }
+      const pickerToggle = target.closest && target.closest('.offer-picker-toggle');
+      if (pickerToggle) {
+        const picker = pickerToggle.closest('.offer-picker');
+        if (picker) this._togglePickerPanel(overlay, picker);
+      }
+    });
+
+    overlay.addEventListener('change', (ev) => {
+      const target = ev.target;
+      if (!target) return;
+      if (target.id === 'offer-domain') {
+        if (overlay._offerCtx) overlay._offerCtx.state.domain = String(target.value || OFFER_DOMAINS.ALL).toUpperCase();
+        this._refreshScopePicker(overlay, 'categories');
+        this._refreshScopePicker(overlay, 'itemCodes');
+        this._refreshScopePicker(overlay, 'excludeItemCodes');
+        return;
+      }
+      if (target.classList && target.classList.contains('offer-picker-option-checkbox')) {
+        const picker = target.closest('.offer-picker');
+        if (picker) this._setScopeSelection(overlay, picker.dataset.picker, target.value, target.checked);
+      }
+    });
+
+    overlay.addEventListener('input', (ev) => {
+      const target = ev.target;
+      if (target && target.classList && target.classList.contains('offer-picker-search')) {
+        const picker = target.closest('.offer-picker');
+        if (picker) this._renderScopePickerOptions(overlay, picker.dataset.picker);
+      }
+    });
+
+    overlay.addEventListener('keydown', (ev) => {
+      const target = ev.target;
+      if ((ev.key === 'Enter' || ev.key === ' ') && target && target.classList && target.classList.contains('offer-picker-toggle')) {
+        ev.preventDefault();
+        const picker = target.closest('.offer-picker');
+        if (picker) this._togglePickerPanel(overlay, picker);
       }
     });
 
@@ -721,6 +843,10 @@ export class OffersAdminView {
     }
 
     this._syncBenefitVisibility(overlay);
+    this._refreshPricingModes(overlay);
+    this._refreshScopePicker(overlay, 'categories');
+    this._refreshScopePicker(overlay, 'itemCodes');
+    this._refreshScopePicker(overlay, 'excludeItemCodes');
   }
 
   _syncBenefitVisibility(overlay) {
@@ -729,6 +855,151 @@ export class OffersAdminView {
     const selected = typeSelect ? typeSelect.value : '';
     overlay.querySelectorAll('[data-benefit]').forEach((el) => {
       el.style.display = el.dataset.benefit === selected ? 'grid' : 'none';
+    });
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Scope pickers (menu-backed multi-selects)                                */
+  /* ------------------------------------------------------------------------ */
+
+  _closeAllScopePickers(overlay, exceptKey = null) {
+    overlay.querySelectorAll('.offer-picker').forEach((pickerEl) => {
+      if (exceptKey && pickerEl.dataset.picker === exceptKey) return;
+      const panel = pickerEl.querySelector('.offer-picker-panel');
+      if (panel) panel.style.display = 'none';
+    });
+  }
+
+  _togglePickerPanel(overlay, pickerEl) {
+    const panel = pickerEl.querySelector('.offer-picker-panel');
+    if (!panel) return;
+    const wasOpen = panel.style.display === 'flex';
+    this._closeAllScopePickers(overlay);
+    panel.style.display = wasOpen ? 'none' : 'flex';
+    if (!wasOpen) {
+      const search = pickerEl.querySelector('.offer-picker-search');
+      if (search) { try { search.focus(); } catch (_) {} }
+    }
+  }
+
+  _scopeOptionChipLabel(options, key, value) {
+    if (key === 'categories') {
+      const hit = (options.categories || []).find((c) => String(c.value).toUpperCase() === String(value).toUpperCase());
+      return hit ? hit.label : String(value);
+    }
+    const item = (options.items || []).find((i) => i.code.toUpperCase() === String(value).toUpperCase());
+    return item ? `${item.name} (${item.code})` : `${value} (not in menu)`;
+  }
+
+  _refreshScopePicker(overlay, key) {
+    const ctx = overlay && overlay._offerCtx;
+    if (!ctx || !key) return;
+    const pickerEl = overlay.querySelector(`.offer-picker[data-picker="${key}"]`);
+    if (!pickerEl) return;
+    const selected = Array.isArray(ctx.state[key]) ? ctx.state[key] : [];
+
+    const chips = pickerEl.querySelector('.offer-picker-chips');
+    if (chips) {
+      chips.innerHTML = selected.map((value) => {
+        const label = this._scopeOptionChipLabel(ctx.options, key, value);
+        return `<span class="offer-picker-chip" title="${esc(label)}" style="display:inline-flex; align-items:center; gap:4px; padding:2px 6px 2px 8px; border-radius:999px; background:var(--accent-primary,#3b82f6); color:#fff; font-size:0.74rem; font-weight:600; max-width:100%;">
+          <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:220px;">${esc(label)}</span>
+          <button type="button" class="offer-picker-chip-remove" data-value="${esc(value)}" title="Remove" style="background:transparent; border:none; color:#fff; cursor:pointer; font-weight:800; padding:0 2px; line-height:1;">×</button>
+        </span>`;
+      }).join('');
+    }
+    const placeholder = pickerEl.querySelector('.offer-picker-placeholder');
+    if (placeholder) placeholder.style.display = selected.length ? 'none' : 'inline';
+
+    this._renderScopePickerOptions(overlay, key);
+  }
+
+  _renderScopePickerOptions(overlay, key) {
+    const ctx = overlay && overlay._offerCtx;
+    if (!ctx || !key) return;
+    const pickerEl = overlay.querySelector(`.offer-picker[data-picker="${key}"]`);
+    if (!pickerEl) return;
+    const state = ctx.state;
+
+    let optionList;
+    if (key === 'categories') {
+      const scoped = filterScopeOptionsByDomain(ctx.options, state.domain);
+      optionList = scoped.categories.map((c) => ({
+        value: c.value,
+        label: c.label,
+        meta: `${c.count} item${c.count === 1 ? '' : 's'}`,
+        search: `${c.label} ${c.value}`.toLowerCase()
+      }));
+    } else {
+      const source = key === 'excludeItemCodes'
+        ? getAvailableExcludeItems(ctx.options, state)
+        : filterScopeOptionsByDomain(ctx.options, state.domain).items;
+      optionList = source.map((item) => ({
+        value: item.code,
+        label: item.name,
+        meta: `${item.code} · ${item.category}`,
+        search: `${item.name} ${item.code} ${item.category}`.toLowerCase()
+      }));
+    }
+
+    const selectedUpper = new Set((Array.isArray(state[key]) ? state[key] : []).map((v) => String(v).toUpperCase()));
+    const searchEl = pickerEl.querySelector('.offer-picker-search');
+    const term = String(searchEl ? searchEl.value : '').trim().toLowerCase();
+    const filtered = term ? optionList.filter((opt) => opt.search.includes(term)) : optionList;
+
+    const host = pickerEl.querySelector('.offer-picker-options');
+    if (host) {
+      host.innerHTML = filtered.map((opt) => `
+        <label class="offer-picker-option" style="display:flex; align-items:center; gap:8px; padding:6px; border-radius:6px; cursor:pointer; font-weight:500;">
+          <input type="checkbox" class="offer-picker-option-checkbox" value="${esc(opt.value)}" ${selectedUpper.has(String(opt.value).toUpperCase()) ? 'checked' : ''} style="width:16px; height:16px; cursor:pointer; flex-shrink:0;">
+          <span style="display:flex; flex-direction:column; gap:1px; min-width:0; flex:1;">
+            <span style="font-size:0.8rem; font-weight:600; color:var(--text-primary,#e5e7eb); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(opt.label)}</span>
+            ${opt.meta ? `<span style="font-size:0.68rem; color:var(--text-muted,#94a3b8); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(opt.meta)}</span>` : ''}
+          </span>
+        </label>`).join('');
+    }
+    const emptyEl = pickerEl.querySelector('.offer-picker-empty');
+    if (emptyEl) emptyEl.style.display = filtered.length ? 'none' : 'block';
+  }
+
+  _setScopeSelection(overlay, key, value, selected) {
+    const ctx = overlay && overlay._offerCtx;
+    if (!ctx || !key || value === undefined || value === null) return;
+    const arr = Array.isArray(ctx.state[key]) ? [...ctx.state[key]] : [];
+    const wanted = String(value).toUpperCase();
+    const idx = arr.findIndex((v) => String(v).toUpperCase() === wanted);
+    if (selected && idx === -1) arr.push(String(value));
+    if (!selected && idx !== -1) arr.splice(idx, 1);
+    ctx.state[key] = arr;
+
+    this._refreshScopePicker(overlay, key);
+    if (key === 'categories' || key === 'itemCodes') {
+      this._refreshScopePicker(overlay, 'excludeItemCodes');
+    }
+  }
+
+  _togglePricingMode(overlay, value) {
+    const ctx = overlay && overlay._offerCtx;
+    if (!ctx) return;
+    const mode = String(value || '').toUpperCase();
+    if (!mode) return;
+    const list = Array.isArray(ctx.state.pricingModes) ? [...ctx.state.pricingModes] : [];
+    const idx = list.findIndex((m) => String(m).toUpperCase() === mode);
+    if (idx >= 0) list.splice(idx, 1); else list.push(mode);
+    ctx.state.pricingModes = list;
+    this._refreshPricingModes(overlay);
+  }
+
+  _refreshPricingModes(overlay) {
+    const ctx = overlay && overlay._offerCtx;
+    if (!ctx) return;
+    const active = new Set((Array.isArray(ctx.state.pricingModes) ? ctx.state.pricingModes : []).map((m) => String(m).toUpperCase()));
+    overlay.querySelectorAll('.offer-mode-toggle').forEach((btn) => {
+      const on = active.has(String(btn.dataset.value || '').toUpperCase());
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.style.background = on ? 'var(--accent-primary,#3b82f6)' : 'var(--bg-surface-2,#1e293b)';
+      btn.style.color = on ? '#fff' : 'var(--text-secondary,#cbd5e1)';
+      btn.style.borderColor = on ? 'var(--accent-primary,#3b82f6)' : 'var(--border-subtle,#334155)';
     });
   }
 
@@ -757,6 +1028,7 @@ export class OffersAdminView {
       .filter((w) => w.start || w.end);
 
     const allowCashierEl = overlay.querySelector('#offer-allow-cashier');
+    const scopeState = overlay._offerCtx ? overlay._offerCtx.state : null;
 
     const payload = {
       id: existingId || undefined,
@@ -777,11 +1049,11 @@ export class OffersAdminView {
         timezone: val('#offer-timezone') || DEFAULT_TIMEZONE
       },
       scope: {
-        domain: val('#offer-domain'),
-        categories: val('#offer-categories'),
-        itemCodes: val('#offer-item-codes'),
-        excludeItemCodes: val('#offer-exclude-item-codes'),
-        pricingModes: val('#offer-pricing-modes'),
+        domain: val('#offer-domain') || OFFER_DOMAINS.ALL,
+        categories: scopeState ? [...scopeState.categories] : [],
+        itemCodes: scopeState ? [...scopeState.itemCodes] : [],
+        excludeItemCodes: scopeState ? [...scopeState.excludeItemCodes] : [],
+        pricingModes: scopeState ? scopeState.pricingModes.map((m) => String(m).toUpperCase()) : [],
         minLineQty: parseInt(val('#offer-min-line-qty'), 10) || 1
       },
       caps: {
