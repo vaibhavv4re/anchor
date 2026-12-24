@@ -18,6 +18,20 @@ jobs:
   verify:
     name: Source verification
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: anchor
+          POSTGRES_PASSWORD: anchor
+          POSTGRES_DB: anchor_lan
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U anchor -d anchor_lan"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -25,7 +39,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22.21.1'
 
       - name: Offline replay entity regression tests
         run: npm run test:offline-replay
@@ -37,14 +51,40 @@ jobs:
         run: npm run test:offline-failures
 
       - name: Install isolated Anchor LAN server dependencies
-        run: npm install --prefix server
+        run: npm ci --prefix server --omit=dev
 
       - name: Anchor LAN server source syntax
         run: |
           for file in server/src/*.mjs server/public/app.js; do node --check "$file"; done
 
-      - name: Anchor LAN server tests
-        run: node --test server/test/*.test.mjs
+      - name: Bootstrap PostgreSQL 16 schema
+        env:
+          DATABASE_URL: postgres://anchor:anchor@127.0.0.1:5432/anchor_lan
+        run: |
+          node --input-type=module -e "import { createDatabase } from './server/src/database.mjs'; const db = createDatabase(process.env.DATABASE_URL); try { await db.migrate(); } finally { await db.close(); }"
+
+      - name: Anchor LAN server tests (PostgreSQL 16, serial, zero skips)
+        env:
+          DATABASE_URL: postgres://anchor:anchor@127.0.0.1:5432/anchor_lan
+        run: |
+          node --test --test-concurrency=1 --test-reporter=tap server/test/*.test.mjs | tee server-test.tap
+          if grep -q '# SKIP' server-test.tap; then
+            echo "ERROR: server test suite contains skipped tests."
+            grep '# SKIP' server-test.tap
+            exit 1
+          fi
+
+      - name: Inventory packaging and UOM regression tests
+        run: npm run test:uom
+
+      - name: Offers and promotions regression tests
+        run: npm run test:offers
+
+      - name: Ticket serving lifecycle regression tests
+        run: node --test tests/ticketServingLifecycle.test.js
+
+      - name: PWA shell regression tests
+        run: npm run test:pwa
 
       - name: ES-module parse check (all businessos/ + restaurantos/ sources)
         run: node scratch/ci_check.js
@@ -173,7 +213,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22.21.1'
       - name: Run gateway acceptance against staging
         if: steps.staging-secrets.outputs.configured == 'true'
         env:

@@ -14,7 +14,7 @@ This is a first operational vertical slice, **not full Anchor parity**. Billing/
 
 ## Requirements
 
-- Node.js 20+
+- Node.js 22.21.1 LTS (Node 22.x)
 - PostgreSQL 15+
 - A dedicated local database and least-privilege PostgreSQL application user
 

@@ -28,7 +28,7 @@ if (-not $NodeExe) {
   if ($cmd) { $NodeExe = $cmd.Source }
 }
 if (-not $NodeExe -or -not (Test-Path $NodeExe)) {
-  throw "node.exe not found. Install Node.js 20+ system-wide (e.g. C:\Program Files\nodejs\node.exe) or pass -NodeExe."
+  throw "node.exe not found. Install Node.js 22.21.1 LTS (Node 22.x) system-wide (e.g. C:\Program Files\nodejs\node.exe) or pass -NodeExe."
 }
 
 # 1. Start PostgreSQL if not already listening
