@@ -283,27 +283,27 @@ Before implementing D-07, an approved D-07 design note must define:
 | Local audit machine | Node `v24.19.0` | Tests passed locally on Node 24, but this is not proof of Node 20/22 compatibility |
 | Electron desktop stack | Electron is not part of `integration/releases-1-6`; present on `feat/electron-desktop-printing` with Electron `^37.2.6`, `electron-builder ^26.0.12`, `electron-updater ^6.6.2`; release config uses `electronVersion 37.10.3`; desktop release workflow pins Node 22; official Electron 37.10.3 bundles Node 22.21.1 | Node 22 aligns with Electron 37 and desktop release workflow; Electron 37.x is end-of-support upstream and remains a separate desktop-branch concern |
 
-### 5.2 Conditional decision
+### 5.2 Runtime decision
 
-**Provisional conclusion:** Node **22 LTS** is the recommended baseline because:
+**Decision:** Node **22.21.1 LTS** (Node 22.x) is pinned as the Release 7 automated baseline because:
 
 - Windows installer guidance already names Node 22 LTS.
 - Electron 37.10.3 bundles Node 22.21.1.
 - Desktop release workflow already pins Node 22.
 - Node 20 is inconsistent across docs/CI and is past its active lifecycle; pinning it is not preferred.
-- Current local code has only been verified on Node 24.19.0, so Node 22 must be validated before final approval.
+- Automated CI and portable Windows verification passed on Node 22.21.1 as recorded in section 5.3.
 
-**Required before pinning Node 22:**
+**Verification disposition:**
 
-1. Run the complete LAN server test suite on Windows with Node 22 LTS.
-2. Verify `npm ci --omit=dev --prefix server`, `src/server.mjs --env-file-if-exists`, migrations 001–019, and scheduled-task `--env-file` startup on Node 22.
-3. Verify `pg` dependency and all server ops scripts on Node 22.
-4. Verify the CI PostgreSQL service runs on Node 22.
-5. Confirm desktop Electron release workflow compatibility remains Node 22.
-6. Update `server/package.json` `engines`, CI workflows, installer messages, ops scripts, README and docs to the same pinned version.
-7. Record the exact chosen Node 22 minor/version and Windows compatibility evidence in the finding register.
+1. Complete LAN server test suite on Windows with Node 22 LTS — passed in portable Windows verification and PostgreSQL 16-backed CI.
+2. Verify `npm ci --omit=dev --prefix server`, `src/server.mjs --env-file-if-exists`, migrations, and scheduled-task `--env-file` startup on Node 22 — `npm ci`, `--env-file-if-exists`, and migrations passed; installed Windows Scheduled Task startup is recorded as pending field validation under R7.9.
+3. Verify `pg` dependency and all server ops scripts on Node 22 — passed.
+4. Verify the CI PostgreSQL service runs on Node 22 — passed.
+5. Confirm desktop Electron release workflow compatibility remains Node 22 — unchanged and consistent.
+6. Update `server/package.json` `engines`, CI workflows, installer messages, ops scripts, README and docs to the same pinned version — completed in R7.0.
+7. Record the exact chosen Node 22 minor/version and Windows compatibility evidence in the finding register — recorded in section 5.3.
 
-**Do not pin Node 22 solely because it is called LTS.** Pin only after this verification passes; if Node 22 fails, select the supported version based on evidence and record why.
+Node 22.21.1 is pinned based on the automated and portable evidence recorded in section 5.3. Installed Windows Scheduled Task startup verification is pending field validation under R7.9 and is not a prerequisite for pinning the R7.0 automated baseline or merging R7.0, but it remains mandatory before Release 7 production certification.
 
 ### 5.3 R7.0 verification outcome
 
