@@ -42,7 +42,7 @@ class OrderModel {
    * @param {Object} data { sessionId, tableNumber, waiterId, items, subtotal, tenantId, orderNumber, notes }
    * @returns {Object} Confirmed order record
    */
-  createOrder({ sessionId, tableNumber, tableCode: inputTableCode = null, waiterId, items, subtotal, tenantId = null, orderNumber = null, notes = '' }) {
+  createOrder({ sessionId, tableNumber, tableCode: inputTableCode = null, waiterId, items, subtotal, tenantId = null, orderNumber = null, notes = '', pricingMode = null }) {
     const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
     const targetTenantId = tenantId || session.tenantId || 'tenant_h0qc7wf';
     const correlationId = 'CID-' + Math.floor(10000 + Math.random() * 90000);
@@ -84,21 +84,42 @@ class OrderModel {
     const actorId = waiterId || session.employeeId || 'emp-waiter';
     const finalWaiterId = sessionWaiterId || actorId;
 
-    const mappedItems = (items || []).map((it, idx) => ({
-      lineItemId: `line_${orderId}_${idx + 1}`,
-      itemId: it.itemId || it.id || it.itemCode,
-      itemCode: it.itemCode || it.itemId || it.id,
-      name: it.name || it.itemName || 'Menu Item',
-      itemName: it.name || it.itemName || 'Menu Item',
-      price: parseFloat(it.price || it.sellingPrice) || 0,
-      quantity: parseFloat(it.quantity) || 1,
-      recipeId: it.recipeId || null,
-      routing: it.routing || 'KITCHEN_LINE',
-      category: it.category || 'FOOD',
-      selectedModifiers: it.selectedModifiers || [],
-      notes: it.notes || '',
-      itemStatus: 'QUEUED' // QUEUED -> PREPARING -> READY -> SERVED
-    }));
+    const mappedItems = (items || []).map((it, idx) => {
+      const lineItemId = `line_${orderId}_${idx + 1}`;
+      const rawSnaps = it.offerSnapshots || it.offer_snapshots
+        || (it.offerSnapshot ? [it.offerSnapshot] : null)
+        || (it.offer_snapshot ? [it.offer_snapshot] : null)
+        || [];
+      const snapshots = (Array.isArray(rawSnaps) ? rawSnaps : [rawSnaps])
+        .filter((s) => s && typeof s === 'object')
+        .map((s) => ({ ...s, lineItemId }));
+      const mapped = {
+        lineItemId,
+        itemId: it.itemId || it.id || it.itemCode,
+        itemCode: it.itemCode || it.itemId || it.id,
+        name: it.name || it.itemName || 'Menu Item',
+        itemName: it.name || it.itemName || 'Menu Item',
+        price: parseFloat(it.price || it.sellingPrice) || 0,
+        quantity: parseFloat(it.quantity) || 1,
+        recipeId: it.recipeId || null,
+        routing: it.routing || 'KITCHEN_LINE',
+        category: it.category || 'FOOD',
+        fiscalClassification: it.fiscalClassification || it.fiscal_classification || null,
+        pricingMode: it.pricingMode || it.pricing_mode || pricingMode || null,
+        variantId: it.variantId || it.selectedVariantId || null,
+        variantName: it.variantName || it.selectedVariantName || null,
+        selectedModifiers: it.selectedModifiers || [],
+        notes: it.notes || '',
+        itemStatus: 'QUEUED' // QUEUED -> PREPARING -> READY -> SERVED
+      };
+      if (snapshots.length > 0) {
+        mapped.offerSnapshots = snapshots;
+        mapped.offerSnapshot = snapshots[0];
+        mapped.offerLabel = snapshots.map((s) => s.label || s.offerName).filter(Boolean).join(' + ') || null;
+        mapped.offerDiscount = snapshots.reduce((sum, s) => sum + (Number(s.discountAmount) || 0), 0);
+      }
+      return mapped;
+    });
 
     const orderRecord = {
       id: orderId,
@@ -121,6 +142,8 @@ class OrderModel {
       subtotal: parseFloat(subtotal) || 0,
       totalAmount: parseFloat(subtotal) || 0,
       total_amount: parseFloat(subtotal) || 0,
+      pricingMode: pricingMode || null,
+      pricing_mode: pricingMode || null,
       orderStatus: 'CONFIRMED', // DRAFT -> CONFIRMED -> IN_PRODUCTION -> PARTIALLY_READY -> READY -> SERVED -> CLOSED
       status: 'CONFIRMED',
       tickets: [], // Will be populated by productionRoutingEngine with KOT/BOT objects
@@ -140,6 +163,7 @@ class OrderModel {
         order_number: formattedOrderNo,
         orderStatus: 'CONFIRMED',
         status: 'CONFIRMED',
+        pricingMode: pricingMode || null,
         items: mappedItems,
         tickets: []
       },

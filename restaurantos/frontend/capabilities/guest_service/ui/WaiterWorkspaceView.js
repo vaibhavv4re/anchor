@@ -725,7 +725,7 @@ export class WaiterWorkspaceView {
       const projection = sessionProjectionService.getSessionProjection(selectedSession.id || selectedSession.sessionId, tenantId);
       const table = tableMasterModel.getTableMaster(selectedSession.tableId || selectedSession.tableCode || selectedSession.tableNumber);
       const area = table ? diningAreaModel.getArea(table.areaId) : null;
-      const pricingMode = area?.pricingMode || null;
+      const pricingMode = area?.pricingMode || selectedSession.pricingMode || selectedSession.pricing_mode || null;
       const browser = new MenuBrowserView({
         pricingMode,
         initialState: this.posMenuState,
@@ -745,6 +745,7 @@ export class WaiterWorkspaceView {
       });
       menuMount.appendChild(browser.render());
       const drawer = new OrderBuilderDrawer({
+        pricingMode,
         draftItems: this.posMenuDraftItems,
         onUpdateItems: items => {
           this.posMenuDraftItems = items;
@@ -762,6 +763,7 @@ export class WaiterWorkspaceView {
             sessionId: this.posMenuSessionId,
             tableNumber: liveProjection.tableNumber,
             tableCode: liveProjection.tableCode,
+            pricingMode,
             draftItems: items,
             onClose: () => {},
             onOrderConfirmed: () => {

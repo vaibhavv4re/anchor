@@ -10,6 +10,23 @@
  */
 
 import { menuMasterModel } from '../../../../../businessos/platform/ordering/menuMasterModel.js';
+import { offerModel } from '../../../../../businessos/platform/offers/offerModel.js';
+import { evaluateMenuItemOffer, getNextOfferBoundary } from '../../../../../businessos/platform/offers/offerEngine.js';
+import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
+
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[c]));
+
+function offerBadgeText(offer) {
+  if (!offer) return '';
+  const label = offer.label || offer.offerName || offer.offerCode || 'Offer';
+  if (offer.type === 'BOGO') return `${label} · Buy ${offer.buyQty} Get ${offer.freeQty} FREE`;
+  if (offer.type === 'PERCENT') return `${label} · ${offer.effectiveDiscountPercent}% OFF`;
+  if (offer.type === 'FIXED_PRICE') return `${label} · Now ₹${offer.offerUnitPrice}`;
+  if (offer.type === 'FLAT') return `${label} · ₹${offer.discountPerUnit} OFF/unit`;
+  return label;
+}
 
 // Resolve optional area pricing without converting an unset value to zero.
 // Legacy product/variant prices remain the compatibility fallback.
@@ -40,6 +57,11 @@ export class MenuBrowserView {
     this.onStateChange = onStateChange || null;
     this.container = null;
     this.currentItems = [];
+    this._offers = [];
+    this._allOffers = [];
+    this._offerSubscribed = false;
+    this._offerUnsubscribers = [];
+    this._offerBoundaryTimer = null;
   }
 
   /**
@@ -69,8 +91,89 @@ export class MenuBrowserView {
     this.container = document.createElement('div');
     this.container.className = 'menu-browser-container animate-fade-in';
     this.container.style.cssText = 'display:flex; flex-direction:column; gap:12px; width:100%; min-width:0;';
+    this._refreshOffers();
     this.updateContent();
+    this._ensureOfferSubscriptions();
     return this.container;
+  }
+
+  _refreshOffers() {
+    try {
+      this._allOffers = offerModel.getAll();
+      this._offers = offerModel.getActiveOffers();
+    } catch (_) {
+      this._allOffers = [];
+      this._offers = [];
+    }
+  }
+
+  _renderOfferDependentGrid() {
+    if (!this.container) return;
+    const gridMount = this.container.querySelector('#items-grid-mount');
+    if (!gridMount) return;
+    gridMount.innerHTML = this.renderItemsGrid();
+    this.bindGridButtons();
+  }
+
+  _ensureOfferSubscriptions() {
+    if (this._offerSubscribed) return;
+    this._offerSubscribed = true;
+    const onOffersChanged = () => {
+      if (!this.container || this.container.isConnected === false) {
+        this._teardownOfferSubscriptions();
+        return;
+      }
+      this._refreshOffers();
+      this._renderOfferDependentGrid();
+      this._scheduleOfferBoundaryRefresh();
+    };
+    this._offerUnsubscribers = [
+      platformEventBus.subscribe('offers:changed', onOffersChanged),
+      platformEventBus.subscribe('offer:window_changed', onOffersChanged)
+    ].filter((fn) => typeof fn === 'function');
+    this._scheduleOfferBoundaryRefresh();
+  }
+
+  _teardownOfferSubscriptions() {
+    this._offerUnsubscribers.forEach((unsub) => { try { unsub(); } catch (_) {} });
+    this._offerUnsubscribers = [];
+    this._offerSubscribed = false;
+    if (this._offerBoundaryTimer) {
+      clearTimeout(this._offerBoundaryTimer);
+      this._offerBoundaryTimer = null;
+    }
+  }
+
+  _scheduleOfferBoundaryRefresh() {
+    if (this._offerBoundaryTimer) {
+      clearTimeout(this._offerBoundaryTimer);
+      this._offerBoundaryTimer = null;
+    }
+    const next = getNextOfferBoundary(this._allOffers || [], new Date());
+    if (!next || !Number.isFinite(next.timestamp)) return;
+    const delay = Math.max(1000, Math.min(next.timestamp - Date.now() + 500, 2147483000));
+    this._offerBoundaryTimer = setTimeout(() => {
+      this._offerBoundaryTimer = null;
+      if (!this.container || this.container.isConnected === false) {
+        this._teardownOfferSubscriptions();
+        return;
+      }
+      this._refreshOffers();
+      this._renderOfferDependentGrid();
+      this._scheduleOfferBoundaryRefresh();
+    }, delay);
+    if (this._offerBoundaryTimer && typeof this._offerBoundaryTimer.unref === 'function') {
+      this._offerBoundaryTimer.unref();
+    }
+  }
+
+  _offerForItem(item) {
+    if (!item || !this._offers || this._offers.length === 0) return null;
+    try {
+      return evaluateMenuItemOffer(item, this._offers, new Date(), { pricingMode: this.pricingMode });
+    } catch (_) {
+      return null;
+    }
   }
 
   updateContent() {
@@ -196,6 +299,13 @@ export class MenuBrowserView {
         price: resolveAreaSellingPrice(this.pricingMode, variant, variant.price)
       }));
       return { ...item, price, sellingPrice: price, variants };
+    }).map(item => {
+      const pricedItem = { ...item, offer: this._offerForItem(item) };
+      pricedItem.variants = (item.variants || []).map(variant => ({
+        ...variant,
+        offer: this._offerForItem({ ...item, ...variant, price: variant.price, sellingPrice: variant.price })
+      }));
+      return pricedItem;
     });
 
     if (!this.currentItems || !this.currentItems.length) {
@@ -246,6 +356,14 @@ export class MenuBrowserView {
               </div>
             ` : ''}
 
+            <!-- Active Offer Badge -->
+            ${item.offer ? `
+              <div style="margin-top:6px; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+                <span style="font-size:0.68rem; font-weight:800; color:#065f46; background:#a7f3d0; border:1px solid #34d399; padding:2px 7px; border-radius:12px;">🏷️ ${escapeHtml(offerBadgeText(item.offer))}</span>
+                ${item.offer.type === 'BOGO' ? `<span style="font-size:0.68rem; color:#b45309; font-weight:700;">${item.offer.bundleQty} for ₹${item.offer.bundleAmount}</span>` : ''}
+              </div>
+            ` : ''}
+
             <!-- VARIANTS PILLS SECTION -->
             ${hasVariants ? (variantOptions.length ? `
               <div class="menu-variant-options" style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; border-top:1px dashed var(--border-subtle); padding-top:6px;">
@@ -257,7 +375,7 @@ export class MenuBrowserView {
                     data-variant-price="${v.price}"
                     ${v.is86 ? 'disabled' : ''}
                     style="padding:8px 11px; min-height:42px; font-size:0.82rem; border-radius:7px; font-weight:700; cursor:${v.is86 ? 'not-allowed' : 'pointer'}; background:${v.is86 ? 'var(--bg-surface-2)' : 'var(--bg-app)'}; border:1px solid ${v.is86 ? 'var(--border-subtle)' : 'var(--accent-primary)'}; color:${v.is86 ? 'var(--text-muted)' : 'var(--accent-primary)'}; opacity:${v.is86 ? 0.6 : 1};">
-                    ${v.variantName} ₹${v.price} ${v.is86 ? '(86)' : ''}
+                    ${escapeHtml(v.variantName)} ${v.offer ? `<span style="text-decoration:line-through; opacity:.65;">₹${v.price}</span> ₹${v.offer.offerUnitPrice}` : `₹${v.price}`} ${v.is86 ? '(86)' : ''}
                   </button>
                 `).join('')}
               </div>
@@ -267,7 +385,13 @@ export class MenuBrowserView {
           <!-- Bottom Row: Price & High-Contrast Touch Add Button -->
           <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--border-subtle); padding-top:8px; margin-top:4px;">
             <div>
-              <span style="font-size:1.15rem; color:var(--accent-primary); font-weight:800;">${item.isMarketPrice ? 'As per catch' : `₹${item.price}`}</span>
+              ${item.isMarketPrice
+                ? `<span style="font-size:1.15rem; color:var(--accent-primary); font-weight:800;">As per catch</span>`
+                : item.offer
+                  ? `<span style="font-size:1.2rem; color:var(--accent-primary); font-weight:800;">₹${item.offer.offerUnitPrice}</span>
+                     <span style="font-size:0.82rem; color:var(--text-muted); text-decoration:line-through; margin-left:4px;">₹${item.offer.originalPrice}</span>
+                     ${item.offer.type === 'BOGO' ? `<div style="font-size:0.66rem; color:var(--text-secondary); font-weight:700;">${item.offer.bundleQty} for ₹${item.offer.bundleAmount}</div>` : ''}`
+                  : `<span style="font-size:1.15rem; color:var(--accent-primary); font-weight:800;">₹${item.price}</span>`}
               ${item.itemCode ? `<span style="font-size:0.7rem; color:var(--text-muted); margin-left:4px; font-family:monospace;">${item.itemCode}</span>` : ''}
             </div>
 

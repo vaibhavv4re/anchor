@@ -512,14 +512,18 @@ export class ActiveSessionView {
     this.bindKitchenCardEvents();
   }
 
+  _resolvePricingMode(projection = {}) {
+    const table = tableMasterModel.getTableMaster(projection.tableId || projection.tableCode || projection.tableNumber);
+    const area = table ? diningAreaModel.getArea(table.areaId) : null;
+    return area?.pricingMode || projection.pricingMode || projection.pricing_mode || null;
+  }
+
   mountOrderComponents(projection) {
     const menuMount = this.container.querySelector('#menu-browser-mount');
     const drawerMount = this.container.querySelector('#order-drawer-mount');
+    const pricingMode = this._resolvePricingMode(projection);
 
     if (menuMount) {
-      const table = tableMasterModel.getTableMaster(projection.tableId || projection.tableCode || projection.tableNumber);
-      const area = table ? diningAreaModel.getArea(table.areaId) : null;
-      const pricingMode = area ? area.pricingMode : null;
       const menuBrowser = new MenuBrowserView({
         isWaiterView: true,
         pricingMode,
@@ -534,6 +538,7 @@ export class ActiveSessionView {
 
     if (drawerMount) {
       const drawer = new OrderBuilderDrawer({
+        pricingMode,
         sessionId: this.sessionId,
         tableNumber: projection.tableNumber,
         tableCode: projection.tableCode,
@@ -555,6 +560,7 @@ export class ActiveSessionView {
       sessionId: this.sessionId,
       tableNumber: projection.tableNumber,
       tableCode: projection.tableCode || projection.table_code || (projection.tableNumber ? `T-${String(projection.tableNumber).padStart(2, '0')}` : 'T-01'),
+      pricingMode: this._resolvePricingMode(projection),
       draftItems: items || this.draftItems,
       onClose: () => {},
       onOrderConfirmed: (confirmedOrder) => {

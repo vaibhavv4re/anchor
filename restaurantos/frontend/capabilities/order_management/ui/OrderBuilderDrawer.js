@@ -5,11 +5,20 @@
  * Manages draft items, quantity increments/decrements (+/-), subtotal, and review modal.
  */
 
+import { offerModel } from '../../../../../businessos/platform/offers/offerModel.js';
+import { evaluateCartOffers } from '../../../../../businessos/platform/offers/offerEngine.js';
+
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[c]));
+
 export class OrderBuilderDrawer {
-  constructor({ draftItems = [], onUpdateItems, onReviewOrder }) {
+  constructor({ draftItems = [], onUpdateItems, onReviewOrder, pricingMode = null, getOffers = null }) {
     this.draftItems = draftItems || [];
     this.onUpdateItems = onUpdateItems;
     this.onReviewOrder = onReviewOrder;
+    this.pricingMode = ['AC', 'NON_AC'].includes(String(pricingMode || '').toUpperCase()) ? String(pricingMode).toUpperCase() : null;
+    this.getOffers = getOffers;
     this.container = null;
     this.editingNoteIdx = null;
     // Tablet POS starts with a compact cart summary; the waiter expands it on demand.
@@ -30,20 +39,48 @@ export class OrderBuilderDrawer {
     return this.container;
   }
 
+  _activeOffers() {
+    if (typeof this.getOffers === 'function') {
+      try {
+        const list = this.getOffers();
+        if (Array.isArray(list)) return list;
+      } catch (_) { /* fall back to store */ }
+    }
+    try {
+      return offerModel.getActiveOffers();
+    } catch (_) {
+      return [];
+    }
+  }
+
   updateContent() {
     const totalQty = this.draftItems.reduce((acc, it) => acc + (it.quantity || 1), 0);
-    const subtotal = this.draftItems.reduce((acc, it) => acc + ((it.price || 0) * (it.quantity || 1)), 0);
+    const cartEval = evaluateCartOffers(this.draftItems, this._activeOffers(), new Date(), { pricingMode: this.pricingMode });
+    const lineByIndex = new Map(cartEval.lines.map((line) => [line.index, line]));
+    const subtotal = cartEval.grossSubtotal;
 
-    const itemsHtml = this.draftItems.length ? this.draftItems.map((it, idx) => `
+    const itemsHtml = this.draftItems.length ? this.draftItems.map((it, idx) => {
+      const line = lineByIndex.get(idx) || null;
+      const lineGross = (it.price || 0) * (it.quantity || 1);
+      return `
       <div class="draft-line-item animate-fade-in" style="padding:10px 0; border-bottom:1px solid var(--border-subtle); display:flex; flex-direction:column; gap:6px;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
           <div style="font-weight:700; font-size:0.95rem; color:var(--text-main); word-break:break-word;">
             ${it.name}
           </div>
-          <div style="font-weight:800; font-size:1rem; color:var(--accent-primary); white-space:nowrap;">
-            ₹${(it.price * it.quantity).toFixed(2)}
+          <div style="font-weight:800; font-size:1rem; color:var(--accent-primary); white-space:nowrap; text-align:right;">
+            ${line && line.totalDiscount > 0 ? `
+              <div style="font-size:0.78rem; color:var(--text-muted); text-decoration:line-through; font-weight:600;">₹${lineGross.toFixed(2)}</div>
+              <div>₹${line.finalLineAmount.toFixed(2)}</div>
+            ` : `₹${lineGross.toFixed(2)}`}
           </div>
         </div>
+
+        ${line && line.label ? `
+          <div style="font-size:0.72rem; color:#065f46; background:#a7f3d0; border:1px solid #34d399; padding:2px 7px; border-radius:12px; font-weight:800; align-self:flex-start;">
+            🏷️ ${escapeHtml(line.label)} −₹${line.totalDiscount.toFixed(2)}
+          </div>
+        ` : ''}
 
         ${it.selectedModifiers && it.selectedModifiers.length ? `
           <div style="font-size:0.75rem; color:var(--text-muted);">
@@ -87,7 +124,8 @@ export class OrderBuilderDrawer {
           </div>
         </div>
       </div>
-    `).join('') : `
+    `;
+    }).join('') : `
       <div style="color:var(--text-muted); text-align:center; padding:36px 12px; font-size:0.85rem; background:var(--bg-surface-2); border-radius:6px; border:1px dashed var(--border-subtle);">
         <div style="font-size:2rem; margin-bottom:6px;">🛒</div>
         <div style="font-weight:600; color:var(--text-secondary);">Cart is Empty</div>
@@ -105,7 +143,7 @@ export class OrderBuilderDrawer {
             ${totalQty} Item${totalQty !== 1 ? 's' : ''}
           </span>
           <span class="drawer-header-total" style="font-size:0.82rem; font-weight:800; color:var(--accent-primary); white-space:nowrap;">
-            ₹${subtotal.toFixed(2)}
+            ₹${cartEval.netSubtotal.toFixed(2)}
           </span>
           <button type="button" class="drawer-cart-toggle" id="btn-toggle-cart" aria-expanded="${!this.isCollapsed}">
             ${this.isCollapsed ? 'View order' : 'Hide order'} <span aria-hidden="true">${this.isCollapsed ? '⌃' : '⌄'}</span>
@@ -120,9 +158,19 @@ export class OrderBuilderDrawer {
 
       <!-- Subtotal & Review CTA -->
       <div class="drawer-footer" style="border-top:1px solid var(--border-subtle); padding-top:12px; margin-top:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+          <span style="font-size:0.85rem; font-weight:600; color:var(--text-secondary);">Gross Subtotal:</span>
+          <span style="font-size:0.95rem; font-weight:700; color:var(--text-main);">₹${subtotal.toFixed(2)}</span>
+        </div>
+        ${cartEval.discountTotal > 0 ? `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <span style="font-size:0.85rem; font-weight:700; color:#059669;">Offer Discounts:</span>
+            <span style="font-size:0.95rem; font-weight:800; color:#059669;">−₹${cartEval.discountTotal.toFixed(2)}</span>
+          </div>
+        ` : ''}
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <span style="font-size:0.9rem; font-weight:600; color:var(--text-secondary);">Estimated Total:</span>
-          <span style="font-size:1.35rem; font-weight:800; color:var(--accent-primary);">₹${subtotal.toFixed(2)}</span>
+          <span style="font-size:1.35rem; font-weight:800; color:var(--accent-primary);">₹${cartEval.netSubtotal.toFixed(2)}</span>
         </div>
 
         <button class="btn-primary w-full" id="btn-review-order" ${!this.draftItems.length ? 'disabled style="opacity:0.4; cursor:not-allowed; padding:12px; font-weight:700; width:100%; border-radius:6px;"' : 'style="padding:12px; font-weight:700; font-size:0.95rem; width:100%; border-radius:6px; background:var(--accent-primary); color:#000; cursor:pointer;"'}>

@@ -634,8 +634,13 @@ export function offerAppliesToItem(offer, item = {}, ctx = {}) {
   }
 
   if (scope.pricingModes.length > 0) {
-    const mode = upper(item.pricingMode || item.pricing_mode || ctx.pricingMode || '');
-    if (!mode || !scope.pricingModes.includes(mode)) return false;
+    // An offer scoped to BOTH AC and NON_AC covers every area, including carts
+    // where the area pricing mode is not known (e.g. quick billing).
+    const unrestricted = scope.pricingModes.includes('AC') && scope.pricingModes.includes('NON_AC');
+    if (!unrestricted) {
+      const mode = upper(item.pricingMode || item.pricing_mode || ctx.pricingMode || '');
+      if (!mode || !scope.pricingModes.includes(mode)) return false;
+    }
   }
 
   const hasCategories = scope.categories.length > 0;
@@ -943,7 +948,9 @@ export function buildLineDiscountRecord(line = {}, snapshot = {}) {
   if (!snapshot || typeof snapshot !== 'object') return null;
   const amount = round2(snapshot.discountAmount);
   if (!Number.isFinite(amount) || amount <= 0) return null;
-  const lineItemId = snapshot.lineItemId || line.lineItemId || line.lineId || line.id || null;
+  // The billable line owns the identity (so snapshots pinned against a draft
+  // line still land on the persisted order/bill line).
+  const lineItemId = line.lineItemId || line.lineId || snapshot.lineItemId || line.id || null;
   if (!lineItemId) throw new Error('LINE_DISCOUNT_REQUIRES_LINE_ITEM_ID');
   return {
     discountId: `OFFER:${snapshot.offerId || 'unknown'}:${lineItemId}`,
@@ -960,6 +967,86 @@ export function buildLineDiscountRecord(line = {}, snapshot = {}) {
     evaluatedAt: snapshot.evaluatedAt || null,
     source: 'OFFER_SNAPSHOT'
   };
+}
+
+/**
+ * Resolve the line-scoped discount amount for a pinned snapshot against the
+ * current billable line. When the line is unchanged this returns the pinned
+ * amount verbatim. When a recalled bill changes the quantity/price the pinned
+ * offer is deterministically rescaled (BOGO recomputes free units, others keep
+ * their pinned per-unit benefit) and clamped to the line gross.
+ */
+export function resolveSnapshotDiscount(line = {}, snapshot = {}) {
+  const baseAmount = round2(snapshot && snapshot.discountAmount);
+  if (!Number.isFinite(baseAmount) || baseAmount <= 0) return 0;
+
+  const qtyRaw = Number(line.quantity ?? line.qty);
+  const quantity = Number.isFinite(qtyRaw) && qtyRaw > 0 ? qtyRaw : null;
+  const unitRaw = line.unitPrice !== undefined
+    ? Number(line.unitPrice)
+    : (line.price !== undefined ? Number(line.price) : Number(line.sellingPrice ?? line.selling_price ?? NaN));
+  const unitPrice = Number.isFinite(unitRaw) && unitRaw >= 0 ? unitRaw : null;
+  const lineGross = (quantity !== null && unitPrice !== null)
+    ? round2(quantity * unitPrice)
+    : (Number.isFinite(Number(line.lineGross)) ? round2(line.lineGross) : null);
+  if (lineGross !== null && lineGross <= 0) return 0;
+
+  const pinnedQtyRaw = Number(snapshot.quantity);
+  const pinnedQty = Number.isFinite(pinnedQtyRaw) && pinnedQtyRaw > 0 ? pinnedQtyRaw : null;
+  const pinnedUnitRaw = Number(snapshot.unitPrice);
+  const pinnedUnit = Number.isFinite(pinnedUnitRaw) && pinnedUnitRaw > 0 ? pinnedUnitRaw : null;
+  const capped = Boolean(snapshot.cappedBy);
+
+  const unchangedQty = pinnedQty === null || quantity === null || Math.abs(quantity - pinnedQty) < 0.0001;
+  const unchangedUnit = pinnedUnit === null || unitPrice === null || Math.abs(unitPrice - pinnedUnit) < 0.0001;
+  if (unchangedQty && unchangedUnit) {
+    return lineGross !== null ? Math.min(baseAmount, lineGross) : baseAmount;
+  }
+
+  const type = upper(snapshot.offerType);
+  if (type === OFFER_TYPES.BOGO) {
+    const buyQty = Number(snapshot.buyQty);
+    const freeQty = Number(snapshot.freeQty);
+    const group = buyQty + freeQty;
+    if (quantity !== null && Number.isFinite(group) && group > 0 && Number.isFinite(freeQty)) {
+      const freeUnits = Math.floor(quantity / group) * freeQty;
+      if (freeUnits <= 0) return 0;
+      const perFreeUnit = pinnedUnit
+        || (Number(snapshot.discountPerUnit) > 0 ? Number(snapshot.discountPerUnit) : (unitPrice || 0));
+      let amount = round2(perFreeUnit * freeUnits);
+      if (capped) amount = Math.min(amount, baseAmount);
+      if (lineGross !== null && amount > lineGross) amount = lineGross;
+      return amount;
+    }
+    return lineGross !== null ? Math.min(baseAmount, lineGross) : baseAmount;
+  }
+
+  // Non-BOGO: pinned per-unit benefit keeps applying to the edited quantity.
+  let amount;
+  if (type === OFFER_TYPES.FLAT) {
+    const perUnit = pinnedUnit !== null && unitPrice !== null
+      ? Math.min(Number(snapshot.discountPerUnit) || baseAmount / Math.max(1, pinnedQty || 1), unitPrice)
+      : (Number(snapshot.discountPerUnit) || (pinnedQty ? baseAmount / pinnedQty : baseAmount));
+    const qty = quantity !== null ? quantity : (pinnedQty || 1);
+    amount = round2(perUnit * qty);
+  } else if (type === OFFER_TYPES.FIXED_PRICE) {
+    const perUnit = Number(snapshot.discountPerUnit);
+    if (Number.isFinite(perUnit) && perUnit > 0) {
+      const effectivePerUnit = unitPrice !== null ? Math.min(perUnit, unitPrice) : perUnit;
+      amount = round2(effectivePerUnit * (quantity !== null ? quantity : (pinnedQty || 1)));
+    } else {
+      const factor = (pinnedQty && quantity ? quantity / pinnedQty : 1) * (pinnedUnit && unitPrice ? unitPrice / pinnedUnit : 1);
+      amount = round2(baseAmount * factor);
+    }
+  } else {
+    // PERCENT (and any custom proportional type): scale with line gross.
+    const qtyFactor = (pinnedQty && quantity) ? quantity / pinnedQty : 1;
+    const unitFactor = (pinnedUnit && unitPrice) ? unitPrice / pinnedUnit : 1;
+    amount = round2(baseAmount * qtyFactor * unitFactor);
+  }
+  if (capped) amount = Math.min(amount, baseAmount);
+  if (lineGross !== null && amount > lineGross) amount = lineGross;
+  return amount;
 }
 
 /**
@@ -980,9 +1067,189 @@ export function buildOfferDiscountRecords(items = []) {
     const snapshots = Array.isArray(rawSnaps) ? rawSnaps : [rawSnaps];
     for (const snapshot of snapshots) {
       if (!snapshot || typeof snapshot !== 'object') continue;
-      const record = buildLineDiscountRecord(item, snapshot);
+      const amount = resolveSnapshotDiscount(item, snapshot);
+      if (amount <= 0) continue;
+      const record = buildLineDiscountRecord(item, { ...snapshot, discountAmount: amount });
       if (record) records.push(record);
     }
   }
   return records;
+}
+
+function lineGrossOf(item) {
+  if (!item) return 0;
+  const shared = Number(item.lineTotal || item.total);
+  if (Number.isFinite(shared) && shared > 0) return round2(shared);
+  const price = Number(item.price ?? item.unitPrice ?? item.sellingPrice ?? 0) || 0;
+  const qty = Number(item.quantity ?? item.qty ?? 1) || 1;
+  return round2(price * qty);
+}
+
+/**
+ * Merge snapshot-derived offer discounts with explicit discount records into a
+ * valid, sanitized list for `computeBillTax`:
+ *  - snapshots remain the source of truth for offers (a matching explicit OFFER
+ *    record is ignored so the same offer is never applied twice),
+ *  - legacy/manual records without snapshots are preserved,
+ *  - records targeting a missing or ambiguous line are dropped,
+ *  - per-line totals are clamped to the line gross.
+ */
+export function resolveBillDiscountRecords(items = [], explicitRecords = []) {
+  const lines = Array.isArray(items) ? items : [];
+  const lineKeyCounts = new Map();
+  const lineGrossByKey = new Map();
+  for (const it of lines) {
+    if (!it) continue;
+    const key = (it.lineItemId || it.lineId) ? String(it.lineItemId || it.lineId) : null;
+    if (!key) continue;
+    lineKeyCounts.set(key, (lineKeyCounts.get(key) || 0) + 1);
+    if (!lineGrossByKey.has(key)) lineGrossByKey.set(key, lineGrossOf(it));
+  }
+
+  const derived = buildOfferDiscountRecords(lines);
+  const pinnedOfferKeys = new Set();
+  for (const rec of derived) {
+    pinnedOfferKeys.add(`${rec.offerId || ''}:${rec.lineItemId || ''}`);
+  }
+
+  const result = [];
+  const seenIds = new Set();
+  const lineTotals = new Map();
+
+  const add = (raw) => {
+    if (!raw || typeof raw !== 'object') return;
+    let rec = raw;
+    const scoped = upper(rec.scope) === 'LINE';
+    if (scoped) {
+      const key = rec.lineItemId || rec.lineId || null;
+      if (!key) return;
+      if ((lineKeyCounts.get(String(key)) || 0) !== 1) return;
+      const lineKey = String(key);
+      const lineGross = lineGrossByKey.get(lineKey) || 0;
+      const already = lineTotals.get(lineKey) || 0;
+      const remaining = round2(lineGross - already);
+      if (remaining <= 0) return;
+      const amount = round2(Math.min(round2(rec.discountAmount), remaining));
+      if (!Number.isFinite(amount) || amount <= 0) return;
+      rec = { ...rec, lineItemId: lineKey, discountAmount: amount };
+      if (rec.discountId) {
+        if (seenIds.has(rec.discountId)) return;
+        seenIds.add(rec.discountId);
+      }
+      lineTotals.set(lineKey, round2(already + amount));
+      result.push(rec);
+      return;
+    }
+    const amount = round2(rec.discountAmount);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    if (rec.discountId) {
+      if (seenIds.has(rec.discountId)) return;
+      seenIds.add(rec.discountId);
+    }
+    result.push({ ...rec, discountAmount: amount });
+  };
+
+  for (const rec of derived) add(rec);
+
+  for (const raw of Array.isArray(explicitRecords) ? explicitRecords : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    if (upper(raw.scope) === 'LINE' && upper(raw.discountType) === 'OFFER') {
+      const key = `${raw.offerId || ''}:${raw.lineItemId || raw.lineId || ''}`;
+      if (pinnedOfferKeys.has(key)) continue;
+    }
+    if (raw.discountId && seenIds.has(raw.discountId)) continue;
+    add(raw);
+  }
+  return result;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Cart / order helpers (UI preview + order-time pinning)                     */
+/* -------------------------------------------------------------------------- */
+
+/** Evaluate offers for a cart/order line shape and return the line evaluation. */
+export function evaluateOrderLineOffers(line = {}, offers = [], now = new Date(), ctx = {}) {
+  const pricingMode = line.pricingMode || line.pricing_mode || ctx.pricingMode || null;
+  return evaluateLineOffers({
+    ...line,
+    quantity: Number(line.quantity ?? line.qty ?? 0),
+    unitPrice: Number(line.unitPrice ?? line.price ?? line.sellingPrice ?? line.selling_price ?? 0),
+    lineItemId: line.lineItemId || line.lineId || line.id || null,
+    pricingMode
+  }, offers, now, { ...ctx, pricingMode });
+}
+
+/**
+ * Pin fresh order-time offer snapshots onto cart/order items. Every returned
+ * item carries `offerSnapshots` / `offerSnapshot` / `offerLabel` when an offer
+ * applied, and none of those fields when it did not (stale pins are cleared).
+ */
+export function pinOffersOnOrderItems(items = [], offers = [], now = new Date(), ctx = {}) {
+  return (Array.isArray(items) ? items : []).map((item, index) => {
+    if (!item) return item;
+    const lineItemId = item.lineItemId || item.lineId || item.id || `line_${index + 1}`;
+    const pricingMode = item.pricingMode || item.pricing_mode || ctx.pricingMode || null;
+    const evaluation = evaluateOrderLineOffers({ ...item, lineItemId, pricingMode }, offers, now, { ...ctx, pricingMode });
+    const next = { ...item, lineItemId, pricingMode };
+    if (evaluation.snapshots.length > 0) {
+      const snapshots = evaluation.snapshots.map((snap) => ({ ...snap, lineItemId }));
+      next.offerSnapshots = snapshots;
+      next.offerSnapshot = snapshots[0];
+      next.offerLabel = snapshots.map((s) => s.label || s.offerName).filter(Boolean).join(' + ') || null;
+      next.offerDiscount = evaluation.totalDiscount;
+      next.offerFinalLineAmount = evaluation.finalLineAmount;
+    } else {
+      delete next.offerSnapshots;
+      delete next.offerSnapshot;
+      delete next.offerLabel;
+      delete next.offerDiscount;
+      delete next.offerFinalLineAmount;
+    }
+    return next;
+  });
+}
+
+/**
+ * Preview offers for the whole cart (waiter cart drawer / review modal):
+ * returns per-line evaluations plus gross, discount and net totals.
+ */
+export function evaluateCartOffers(items = [], offers = [], now = new Date(), ctx = {}) {
+  const lines = [];
+  let grossSubtotal = 0;
+  let discountTotal = 0;
+  (Array.isArray(items) ? items : []).forEach((item, index) => {
+    if (!item) return;
+    const lineItemId = item.lineItemId || item.lineId || item.id || `cart_${index + 1}`;
+    const pricingMode = item.pricingMode || item.pricing_mode || ctx.pricingMode || null;
+    const quantity = Number(item.quantity ?? item.qty ?? 1);
+    const unitPrice = Number(item.unitPrice ?? item.price ?? item.sellingPrice ?? item.selling_price ?? 0) || 0;
+    const lineGross = round2(unitPrice * (Number.isFinite(quantity) ? quantity : 0));
+    const evaluation = evaluateOrderLineOffers(
+      { ...item, lineItemId, pricingMode, quantity, unitPrice },
+      offers,
+      now,
+      { ...ctx, pricingMode }
+    );
+    const labels = evaluation.snapshots.map((s) => s.label || s.offerName).filter(Boolean);
+    grossSubtotal = round2(grossSubtotal + lineGross);
+    discountTotal = round2(discountTotal + evaluation.totalDiscount);
+    lines.push({
+      item,
+      index,
+      lineItemId,
+      quantity,
+      unitPrice,
+      lineGross,
+      snapshots: evaluation.snapshots,
+      totalDiscount: evaluation.totalDiscount,
+      finalLineAmount: evaluation.finalLineAmount,
+      label: labels.length ? labels.join(' + ') : null
+    });
+  });
+  return {
+    lines,
+    grossSubtotal,
+    discountTotal,
+    netSubtotal: round2(Math.max(0, grossSubtotal - discountTotal))
+  };
 }

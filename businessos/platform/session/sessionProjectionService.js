@@ -14,6 +14,7 @@ import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 import { menuMasterModel } from '../ordering/menuMasterModel.js';
 import { cancellationModel } from '../ordering/cancellationModel.js';
 import { preparedHoldModel } from '../ordering/preparedHoldModel.js';
+import { resolveBillDiscountRecords } from '../offers/offerEngine.js';
 
 /**
  * Resolve an order line's menu category for tax classification, falling back to
@@ -28,6 +29,28 @@ function resolveMenuCategory(itemCode, category) {
     if (mi && mi.category) return mi.category;
   }
   return null;
+}
+
+/**
+ * Order-time offer pins travel with the billable line so the running bill can
+ * derive line-scoped discount records without re-evaluating live offers.
+ */
+function offerFieldsOf(item = {}) {
+  const rawSnaps = item.offerSnapshots || item.offer_snapshots
+    || (item.offerSnapshot ? [item.offerSnapshot] : null)
+    || (item.offer_snapshot ? [item.offer_snapshot] : null)
+    || [];
+  const offerSnapshots = (Array.isArray(rawSnaps) ? rawSnaps : [rawSnaps])
+    .filter((s) => s && typeof s === 'object');
+  if (offerSnapshots.length === 0) return {};
+  const label = item.offerLabel || item.offer_label
+    || offerSnapshots.map((s) => s.label || s.offerName).filter(Boolean).join(' + ')
+    || null;
+  return {
+    offerSnapshots,
+    offerSnapshot: offerSnapshots[0],
+    ...(label ? { offerLabel: label } : {})
+  };
 }
 
 class SessionProjectionService {
@@ -241,7 +264,7 @@ class SessionProjectionService {
         const itemQty = parseInt(item.quantity || item.qty || 1, 10);
         const lineTotal = parseFloat(item.lineTotal || item.total || (itemPrice * itemQty));
         itemizedList.push({
-          lineItemId: item.lineItemId || item.itemId || `${o.id}_${item.name}`,
+          lineItemId: item.lineItemId || item.lineId || item.id || item.itemId || `${o.id}_${item.name}`,
           itemId: item.itemId,
           itemCode: item.itemCode || item.itemId,
           category: resolveMenuCategory(item.itemCode || item.itemId, item.category),
@@ -250,7 +273,8 @@ class SessionProjectionService {
           quantity: itemQty,
           lineTotal,
           orderId: o.orderId || o.id,
-          status: itemStatus
+          status: itemStatus,
+          ...offerFieldsOf(item)
         });
       });
     });
@@ -265,7 +289,7 @@ class SessionProjectionService {
           const itemQty = parseInt(item.quantity || item.qty || 1, 10);
           const lineTotal = parseFloat(item.lineTotal || item.total || (itemPrice * itemQty));
           itemizedList.push({
-            lineItemId: item.lineItemId || item.itemId || `${t.id}_${item.name}`,
+            lineItemId: item.lineItemId || item.lineId || item.id || item.itemId || `${t.id}_${item.name}`,
             itemId: item.itemId,
             itemCode: item.itemCode || item.itemId,
             category: resolveMenuCategory(item.itemCode || item.itemId, item.category),
@@ -274,7 +298,8 @@ class SessionProjectionService {
             quantity: itemQty,
             lineTotal,
             orderId: t.orderId || t.id,
-            status: itemStatus
+            status: itemStatus,
+            ...offerFieldsOf(item)
           });
         });
       });
@@ -288,7 +313,7 @@ class SessionProjectionService {
         const price = Number(item.price || item.unitPrice || 0);
         itemizedList.push({
           ...item,
-          lineItemId: item.lineItemId || item.itemId || `cashier_${session.id}_${index}`,
+          lineItemId: item.lineItemId || item.lineId || item.id || item.itemId || `cashier_${session.id}_${index}`,
           itemId: item.itemId || item.id,
           itemCode: item.itemCode || item.itemId || item.id,
           name: item.name || item.itemName || 'Bill Item',
@@ -302,9 +327,15 @@ class SessionProjectionService {
 
     // Per-line tax via the Centralized Tax engine so the running-bill preview
     // matches the final invoice exactly (food GST vs explicitly-marked liquor VAT).
+    // Offer discounts come from order-time snapshots pinned on each line; bills
+    // never re-evaluate live offers.
+    const discountRecords = resolveBillDiscountRecords(
+      itemizedList,
+      cashierRevisionOnly ? (latestBillRevision.discountRecords || []) : []
+    );
     const computedBillTax = taxConfigurationModel.computeBillTax({
       items: itemizedList,
-      discountRecords: [],
+      discountRecords,
       isIntraState: true,
       tenantId: targetTenantId,
       includeServiceCharge: false
@@ -313,6 +344,8 @@ class SessionProjectionService {
     // and cashier-edited bills; recomputation is only a fallback for older snapshots.
     const billTax = cashierRevisionOnly ? {
       ...computedBillTax,
+      grossSales: Number(latestBillRevision.grossSales ?? computedBillTax.grossSales),
+      discountsTotal: Number(latestBillRevision.discountsTotal ?? computedBillTax.discountsTotal),
       taxableAmount: Number(latestBillRevision.taxableAmount ?? computedBillTax.taxableAmount),
       cgstAmount: Number(latestBillRevision.cgstAmount ?? computedBillTax.cgstAmount),
       sgstAmount: Number(latestBillRevision.sgstAmount ?? computedBillTax.sgstAmount),
@@ -407,6 +440,10 @@ class SessionProjectionService {
       guestScript,
       itemizedList,
       subtotal,
+      grossSales: Number(billTax.grossSales || calculatedSubtotal || 0),
+      discountsTotal: Number(billTax.discountsTotal || 0),
+      discountRecords,
+      pricingMode: session.pricingMode || session.pricing_mode || null,
       cgstAmount,
       sgstAmount,
       serviceChargeAmount,

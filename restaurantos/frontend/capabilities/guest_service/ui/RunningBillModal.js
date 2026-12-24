@@ -56,6 +56,12 @@ export class RunningBillModal {
       try { displayTotals = billRevisionModel.previewRevisionTax({ items: displayedItems, discountRecords: latestRevision.discountRecords || [] }, false, latestRevision.tenantId || latestRevision.tenant_id); }
       catch (error) { console.warn('[RunningBillModal] Recalled bill preview failed:', error); }
     }
+    const lineTaxById = new Map();
+    (displayTotals.fiscalSections || []).forEach(sec => {
+      (sec.items || []).forEach(li => {
+        if (li && li.lineItemId) lineTaxById.set(String(li.lineItemId), li);
+      });
+    });
 
     this.modalEl.innerHTML = `
       <div class="card animate-fade-in" style="max-width:540px; width:92%; max-height:90vh; display:flex; flex-direction:column; padding:0; overflow:hidden; background:var(--bg-surface-1); border:1px solid var(--border-subtle); box-shadow:var(--shadow-xl);">
@@ -122,18 +128,28 @@ export class RunningBillModal {
                   <th style="padding:6px 4px;">Item</th><th style="padding:6px 4px; text-align:center;">Qty</th><th style="padding:6px 4px; text-align:right;">Price</th><th style="padding:6px 4px; text-align:right;">Amount</th>
                   ${canEditRecalled ? '<th style="padding:6px 4px; text-align:right;">Edit</th>' : ''}
                 </tr></thead><tbody>
-                  ${displayedItems.map((item, index) => `
+                  ${displayedItems.map((item, index) => {
+                    const lineKey = String(item.lineItemId || item.lineId || item.id || '');
+                    const taxLine = lineKey ? lineTaxById.get(lineKey) : null;
+                    const offerDiscount = Number(taxLine?.lineDiscount || 0);
+                    const snapLabel = item.offerLabel || item.offer_label
+                      || (Array.isArray(item.offerSnapshots) ? item.offerSnapshots.map(s => s.label || s.offerName).filter(Boolean).join(' + ') : '')
+                      || '';
+                    const grossAmount = Number(item.lineTotal || 0);
+                    const netAmount = Math.max(0, Math.round((grossAmount - offerDiscount) * 100) / 100);
+                    return `
                     <tr style="border-bottom:1px solid var(--border-subtle);">
-                      <td style="padding:8px 4px;"><div style="font-weight:600;">${item.name || item.itemName}</div>${item.status ? `<span class="badge" style="font-size:0.65rem;">${item.status}</span>` : ''}</td>
+                      <td style="padding:8px 4px;"><div style="font-weight:600;">${item.name || item.itemName}</div>${item.status ? `<span class="badge" style="font-size:0.65rem;">${item.status}</span>` : ''}${offerDiscount > 0 ? `<div style="font-size:0.68rem; color:#10b981; font-weight:700; margin-top:2px;">🏷️ ${snapLabel || 'Offer'} −₹${offerDiscount.toFixed(2)}</div>` : ''}</td>
                       <td style="padding:8px 4px; text-align:center; font-weight:700;">${item.quantity}</td>
                       <td style="padding:8px 4px; text-align:right;">₹${Number(item.price || 0).toFixed(2)}</td>
-                      <td style="padding:8px 4px; text-align:right; font-weight:700;">₹${Number(item.lineTotal || 0).toFixed(2)}</td>
+                      <td style="padding:8px 4px; text-align:right; font-weight:700;">${offerDiscount > 0 ? `<span style="text-decoration:line-through; opacity:.6; font-weight:400;">₹${grossAmount.toFixed(2)}</span><br/>₹${netAmount.toFixed(2)}` : `₹${grossAmount.toFixed(2)}`}</td>
                       ${canEditRecalled ? `<td style="padding:6px 4px; text-align:right; white-space:nowrap;">
                         <button type="button" class="btn-recalled-qty-minus" data-index="${index}" aria-label="Decrease quantity">−</button>
                         <button type="button" class="btn-recalled-qty-plus" data-index="${index}" aria-label="Increase quantity">+</button>
                         <button type="button" class="btn-recalled-remove" data-index="${index}" aria-label="Remove item" style="color:#ef4444;">✕</button>
                       </td>` : ''}
-                    </tr>`).join('')}
+                    </tr>`;
+                  }).join('')}
                 </tbody></table>
             ` : `
               <div style="text-align:center; padding:20px; color:var(--text-muted); font-size:0.85rem;">
@@ -148,6 +164,12 @@ export class RunningBillModal {
               <span style="color:var(--text-muted);">Items Subtotal:</span>
               <strong>₹${Number(displayTotals.grossSales || displayTotals.subtotal || displayTotals.taxableAmount || 0).toFixed(2)}</strong>
             </div>
+            ${Number(displayTotals.discountsTotal || 0) > 0 ? `
+              <div style="display:flex; justify-content:space-between; color:#10b981; font-weight:700;">
+                <span>Offer Discounts:</span>
+                <strong>−₹${Number(displayTotals.discountsTotal || 0).toFixed(2)}</strong>
+              </div>
+            ` : ''}
             ${(() => {
               const secs = (displayTotals.fiscalSections || []).filter(s => s && Array.isArray(s.items) && s.items.length > 0);
               if (secs.length === 0) {
@@ -170,6 +192,10 @@ export class RunningBillModal {
                     <div style="display:flex; justify-content:space-between; font-size:0.78rem; color:var(--text-secondary); margin-top:4px;">
                       <span>Subtotal</span><span>₹${(s.subtotal || 0).toFixed(2)}</span>
                     </div>
+                    ${Number(s.discounts || 0) > 0 ? `
+                    <div style="display:flex; justify-content:space-between; font-size:0.78rem; color:#10b981;">
+                      <span>Offer Discounts</span><span>−₹${Number(s.discounts || 0).toFixed(2)}</span>
+                    </div>` : ''}
                     ${(s.taxLines || []).map(t => `
                       <div style="display:flex; justify-content:space-between; font-size:0.78rem; color:var(--text-secondary);">
                         <span>${t.type === 'LIQUOR_VAT' ? 'VAT' : t.type} (${t.rate}%)</span><span>₹${(t.amount || 0).toFixed(2)}</span>

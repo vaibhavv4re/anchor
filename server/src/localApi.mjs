@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hashPin, verifyPin, issueToken, tokenHash, generateDeviceSecret, hashSecret, verifySecret } from "./security.mjs";
 import { normalizeRoleId } from "../../businessos/platform/authorization/roleCatalog.js";
 import { resolveMenuVariant, resolveEffectiveUnitPrice } from "./services/menuPricingService.mjs";
+import { normalizeOffer, evaluateLineOffers } from "../../businessos/platform/offers/offerEngine.js";
 import { computeSessionBillPreview, generateBillRevision, issueSessionInvoices, settleSessionAndIssueInvoices } from "./services/billingService.mjs";
 import {
   postStockOperation,
@@ -338,19 +339,59 @@ export function createLocalApi(database, { realtime = null } = {}) {
            WHERE tenant_id=$1 AND item_code=ANY($2::text[]) AND lifecycle_status='ACTIVE' AND availability_status='AVAILABLE'`,[actor.tenant_id,codes]);
         const byCode=new Map(menu.rows.map(x=>[x.item_code,x]));
         if(codes.some(x=>!byCode.has(x)))throw httpError(400,"MENU_ITEM_UNAVAILABLE");
+        const offersRes=await client.query(
+          "SELECT id,code,name,offer_type,status,priority,data FROM anchor_local_offers WHERE tenant_id=$1 AND COALESCE(status,'ACTIVE')<>'ARCHIVED'",
+          [actor.tenant_id]
+        );
+        const activeOffers=[];
+        for(const row of offersRes.rows){
+          try{
+            const stored=(row.data&&typeof row.data==="object")?row.data:{};
+            activeOffers.push(normalizeOffer({
+              ...stored,
+              id:row.id,
+              code:row.code||stored.code||null,
+              name:row.name||stored.name||"",
+              type:stored.type||row.offer_type,
+              offerType:stored.offerType||row.offer_type,
+              status:row.status||stored.status||"ACTIVE",
+              priority:row.priority??stored.priority??0
+            }));
+          }catch{ /* Skip malformed offers; ordering must never fail on bad promo data. */ }
+        }
+        const offerNow=new Date();
         const normalized=lines.map((line,index)=>{
           const item=byCode.get(String(line.itemCode));const qty=Number(line.quantity??line.qty);
           if(!Number.isFinite(qty)||qty<=0||qty>99)throw httpError(400,"INVALID_QUANTITY");
           const variant=resolveMenuVariant(item,line.variantId||line.variantName||null);
           const unitPrice=resolveEffectiveUnitPrice(item,variant,pricingMode,line.overridePrice);
-          return {
-            id:randomUUID(),lineNumber:index+1,itemCode:item.item_code,
+          const lineId=randomUUID();
+          const normalizedLine={
+            id:lineId,lineItemId:lineId,lineNumber:index+1,itemCode:item.item_code,
             itemName:variant?`${item.item_name} (${variant.name})`:item.item_name,
             category:item.category,taxProfile:item.tax_profile||"GST_5",
             variantId:variant?variant.id:null,variantName:variant?variant.name:null,
             quantity:qty,unitPrice,routing:item.routing||"KITCHEN_LINE",
+            pricingMode:pricingMode||null,
             notes:String(line.notes||"").slice(0,500)
           };
+          // Evaluate offers at order time and pin snapshots on the line; bills
+          // consume these snapshots instead of re-evaluating live offers.
+          if(activeOffers.length){
+            const evaluation=evaluateLineOffers(
+              {...normalizedLine,lineItemId:lineId,quantity:qty,unitPrice,pricingMode:pricingMode||null},
+              activeOffers,offerNow,{pricingMode:pricingMode||null}
+            );
+            if(evaluation.snapshots.length){
+              const snapshots=evaluation.snapshots.map(snap=>({...snap,lineItemId:lineId}));
+              normalizedLine.offerSnapshots=snapshots;
+              normalizedLine.offerSnapshot=snapshots[0];
+              normalizedLine.offerLabel=snapshots.map(s=>s.label||s.offerName).filter(Boolean).join(" + ")||null;
+              normalizedLine.offerDiscount=evaluation.totalDiscount;
+              normalizedLine.offerFinalLineAmount=evaluation.finalLineAmount;
+            }
+          }
+          return normalizedLine;
         });
         const subtotal=normalized.reduce((sum,line)=>sum+line.quantity*line.unitPrice,0);
         const id=(body.id&&/^[A-Za-z0-9._:-]{4,80}$/.test(String(body.id)))?String(body.id):randomUUID();

@@ -6,6 +6,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { taxConfigurationModel } from "../../../businessos/platform/accounting/taxConfigurationModel.js";
 import { calculateSplitInvoiceTotals, allocateSectionDiscountRecords } from "../../../businessos/platform/billing/invoiceModel.js";
 import { calculateCeilingRoundOff } from "../../../businessos/platform/billing/billReportingUtils.js";
+import { resolveBillDiscountRecords } from "../../../businessos/platform/offers/offerEngine.js";
 import { getIstFinancialYear } from "../utils/istDate.mjs";
 
 const roundMoney = v => Math.round((Number(v) || 0) * 100) / 100;
@@ -129,8 +130,19 @@ async function loadSessionBillableItems(client, tenantId, sessionId) {
     const m = menuByCode.get(String(it.itemCode || ""));
     const qty = Number(it.quantity) || 1;
     const price = Number(it.unitPrice ?? it.price) || 0;
+    // Carry order-time offer pins through to the bill so discounts are derived
+    // from the pinned snapshot, never from a live offer re-evaluation.
+    const rawSnaps = it.offerSnapshots || it.offer_snapshots
+      || (it.offerSnapshot ? [it.offerSnapshot] : null)
+      || (it.offer_snapshot ? [it.offer_snapshot] : null)
+      || [];
+    const offerSnapshots = (Array.isArray(rawSnaps) ? rawSnaps : [rawSnaps])
+      .filter((s) => s && typeof s === "object");
+    const offerLabel = it.offerLabel || it.offer_label
+      || offerSnapshots.map((s) => s.label || s.offerName).filter(Boolean).join(" + ")
+      || null;
     return {
-      lineItemId: it.lineItemId || it.lineId || null,
+      lineItemId: it.lineItemId || it.lineId || it.id || null,
       itemId: it.itemId || null,
       itemCode: it.itemCode,
       name: it.itemName || it.name || it.itemCode,
@@ -142,7 +154,10 @@ async function loadSessionBillableItems(client, tenantId, sessionId) {
       fiscalClassification: it.fiscalClassification || null,
       isLiquor: it.isLiquor,
       taxProfile: it.taxProfile || m?.tax_profile || "GST_5",
-      routing: it.routing || m?.routing || "KITCHEN_LINE"
+      pricingMode: it.pricingMode || it.pricing_mode || null,
+      routing: it.routing || m?.routing || "KITCHEN_LINE",
+      ...(offerSnapshots.length ? { offerSnapshots, offerSnapshot: offerSnapshots[0] } : {}),
+      ...(offerSnapshots.length && offerLabel ? { offerLabel } : {})
     };
   });
 }
@@ -152,9 +167,12 @@ export async function computeSessionBillPreview(client, { tenantId, sessionId, d
     loadSessionBillableItems(client, tenantId, sessionId),
     loadTenantTaxConfig(client, tenantId)
   ]);
+  // Snapshot-derived offer records are the source of truth; merge any explicit
+  // records on top (deduped/clamped by the engine).
+  const resolvedDiscountRecords = resolveBillDiscountRecords(items, discountRecords || []);
   const rawTaxResult = taxConfigurationModel.computeBillTax({
     items,
-    discountRecords,
+    discountRecords: resolvedDiscountRecords,
     config,
     isIntraState: true,
     tenantId,
@@ -167,7 +185,7 @@ export async function computeSessionBillPreview(client, { tenantId, sessionId, d
     roundOffAmount: rounding.roundOffAmount,
     grandTotalPayable: rounding.grandTotalPayable
   };
-  return { items, taxResult };
+  return { items, discountRecords: resolvedDiscountRecords, taxResult };
 }
 
 async function allocateInvoiceNumber(client, tenantId, financialYear, prefix = "INV") {
@@ -195,7 +213,7 @@ export async function generateBillRevision(client, { tenantId, actorId, sessionI
   if (["PAYMENT_RECEIVED", "CLOSED"].includes(String(sessRow.status || "").toUpperCase()) || String(sessRow.bill_status || "").toUpperCase() === "PAID") {
     const e = new Error("SESSION_ALREADY_PAID"); e.status = 409; throw e;
   }
-  const { items, taxResult } = await computeSessionBillPreview(client, { tenantId, sessionId, discountRecords, includeServiceCharge });
+  const { items, discountRecords: resolvedDiscountRecords, taxResult } = await computeSessionBillPreview(client, { tenantId, sessionId, discountRecords, includeServiceCharge });
   if (!items.length) {
     const e = new Error("NO_BILLABLE_ITEMS"); e.status = 400; throw e;
   }
@@ -215,7 +233,7 @@ export async function generateBillRevision(client, { tenantId, actorId, sessionI
     serviceChargeApplied: Boolean(includeServiceCharge),
     billingSource: "CASHIER",
     createdAt: nowIso,
-    items, discountRecords, ...taxResult
+    items, discountRecords: resolvedDiscountRecords, ...taxResult
   };
 
   await client.query(

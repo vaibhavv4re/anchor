@@ -12,6 +12,7 @@ import { orderModel } from '../ordering/orderModel.js';
 import { sessionProjectionService } from '../session/sessionProjectionService.js';
 import { taxConfigurationModel } from '../accounting/taxConfigurationModel.js';
 import { menuMasterModel } from '../ordering/menuMasterModel.js';
+import { resolveBillDiscountRecords } from '../offers/offerEngine.js';
 
 class BillRevisionModel {
   constructor() {
@@ -63,6 +64,7 @@ class BillRevisionModel {
       const category = it.category || it.rawCategory || (menuItem && menuItem.category) || null;
       return {
         ...it,
+        lineItemId: it.lineItemId || it.lineId || it.id || null,
         itemCode,
         category,
         taxCategoryCode: it.taxCategoryCode || (menuItem && menuItem.taxCategoryCode) || null,
@@ -156,9 +158,13 @@ class BillRevisionModel {
     // Tax is computed PER LINE so food (GST) and explicitly-marked liquor
     // (State VAT) are taxed correctly, replacing the old whole-bill flat rate.
     const taxEngineItems = this._enrichItemsForTax(finalItems, targetTenantId);
+    // Offer discounts are pinned on order lines as snapshots (order-time truth).
+    // Resolve those snapshots into line-scoped records and merge any explicit
+    // records so bills never re-evaluate live offers.
+    const resolvedDiscountRecords = resolveBillDiscountRecords(taxEngineItems, discountRecords || []);
     const billTax = taxConfigurationModel.computeBillTax({
       items: taxEngineItems,
-      discountRecords: discountRecords || [],
+      discountRecords: resolvedDiscountRecords,
       isIntraState: true,
       tenantId: targetTenantId,
       includeServiceCharge
@@ -195,7 +201,7 @@ class BillRevisionModel {
       grossSales,
       subtotal: grossSales,
       discountsTotal,
-      discountRecords: Array.isArray(discountRecords) ? discountRecords : [],
+      discountRecords: resolvedDiscountRecords,
       taxableAmount,
       
       // Dynamic Tax & Charge Arrays
@@ -216,7 +222,14 @@ class BillRevisionModel {
       grand_total: grandTotal,
       items: (finalItems || []).map((it, idx) => {
         const lineTax = (billTax.lineTaxes || [])[idx] || {};
-        return {
+        const rawSnaps = it.offerSnapshots || it.offer_snapshots
+          || (it.offerSnapshot ? [it.offerSnapshot] : null)
+          || (it.offer_snapshot ? [it.offer_snapshot] : null)
+          || [];
+        const offerSnapshots = (Array.isArray(rawSnaps) ? rawSnaps : [rawSnaps])
+          .filter((s) => s && typeof s === 'object');
+        const mappedItem = {
+          lineItemId: it.lineItemId || it.lineId || it.id || null,
           itemId: it.itemId || it.id,
           itemCode: it.itemCode || it.itemId || it.id,
           name: it.name || it.itemName || 'Menu Item',
@@ -232,6 +245,14 @@ class BillRevisionModel {
           priceOverride: it.priceOverride || null,
           isCustom: it.isCustom === true
         };
+        if (offerSnapshots.length > 0) {
+          mappedItem.offerSnapshots = offerSnapshots;
+          mappedItem.offerSnapshot = offerSnapshots[0];
+          mappedItem.offerLabel = it.offerLabel || it.offer_label
+            || offerSnapshots.map((s) => s.label || s.offerName).filter(Boolean).join(' + ')
+            || null;
+        }
+        return mappedItem;
       }),
       waiterId: waiterId || 'emp-waiter',
       waiterName: waiterName || 'Staff',
@@ -405,9 +426,11 @@ class BillRevisionModel {
   previewRevisionTax(revision, includeServiceCharge = true, tenantId = null) {
     if (!revision) throw new Error('BILL_REVISION_NOT_FOUND');
     const targetTenantId = this._getTenantId(tenantId || revision.tenantId || revision.tenant_id);
+    const items = this._enrichItemsForTax(revision.items || [], targetTenantId);
+    const resolvedDiscountRecords = resolveBillDiscountRecords(items, revision.discountRecords || []);
     return taxConfigurationModel.computeBillTax({
-      items: this._enrichItemsForTax(revision.items || [], targetTenantId),
-      discountRecords: revision.discountRecords || [],
+      items,
+      discountRecords: resolvedDiscountRecords,
       isIntraState: true,
       tenantId: targetTenantId,
       includeServiceCharge
