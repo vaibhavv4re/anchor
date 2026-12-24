@@ -69,7 +69,7 @@ Engineering rules:
 5. **Historical financial records are never silently rewritten.**
 6. **Every defect has a reproducible test and acceptance criterion.**
 7. **Migrations are additive and backward-compatible** unless explicitly approved otherwise.
-8. **No implementation begins without an agreed stage scope.**
+8. **No implementation begins without an independently approved stage scope; stage branches are created only after that approval.**
 9. **A fix is closed only after its regression and acceptance tests pass.**
 
 ### 1.3 Freeze rule
@@ -341,7 +341,7 @@ Classification vocabulary: `CONFIRMED`, `HIGH RISK`, `PARTIALLY FIXED`, `FIXED`,
 
 | Stage | Workstream | Findings | Depends on | Entry condition | Exit / acceptance gate |
 |---|---|---|---|---|---|
-| **R7.0** | Trustworthy test baseline | D-16, D-22, D-17; Node runtime verification | Charter approval | No functional code changes | Two broken tests fixed; PostgreSQL 16 service in CI; migrations run; 0 fails / 0 unexpected skips; Node version chosen from evidence and pinned consistently |
+| **R7.0** | Trustworthy test baseline | D-16, D-22, D-17; Node runtime verification | R7.0 scope independently approved after charter approval | R7.0 scope approved; no functional code changes | Two broken tests fixed; PostgreSQL 16 service in CI; migrations run; 0 fails / 0 unexpected skips; Node version chosen from evidence and pinned consistently |
 | **R7.1** | Financial integrity | D-04, D-05, D-06, D-07 | R7.0; D-07 design note approved before D-07 implementation | Financial tests planned; callers of legacy routes identified | Forged/zero invoice impossible; invoice/payment immutability enforced; settlement is canonical payment path; D-07 reversal/correction separation tested; reports reconcile |
 | **R7.2** | Operational integrity | D-01, D-02, D-03 | R7.0; R7.1 financial boundary stable | State-transition matrix approved | Metadata PATCH cannot mutate items; cancelled lines cannot serve; SERVED impossible with active lines; manager-only cancellation; no ticket DELETE; inventory/audit invariants tested |
 | **R7.3** | Realtime reliability | D-09, D-10 | R7.0; R7.2 stable event producers | Event key metrics defined | Transactional/retried event persistence; tenant replay isolation; bounded buffers; slow-client policy; crash/convergence test passes |
@@ -503,4 +503,4 @@ Approvals still required before runtime implementation:
 2. **D-07 design note:** approve producing a dedicated accounting/schema design note before any D-07 code.
 3. **R7.0 scope:** independently approve R7.0 before creating `feat/r7-0-ci-baseline` or beginning implementation.
 
-No runtime implementation, migration, or production data change may begin until the applicable approvals are recorded. Branch creation and charter documentation do not authorise defect fixes.
+No runtime implementation, migration, or production data change may begin until the applicable approvals are recorded. Every stage requires independent scope approval before its feature branch is created or implementation begins. Branch creation and charter documentation do not authorise defect fixes.
