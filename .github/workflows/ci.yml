@@ -67,10 +67,18 @@ jobs:
         env:
           DATABASE_URL: postgres://anchor:anchor@127.0.0.1:5432/anchor_lan
         run: |
-          node --test --test-concurrency=1 --test-reporter=tap server/test/*.test.mjs | tee server-test.tap
-          if grep -q '# SKIP' server-test.tap; then
-            echo "ERROR: server test suite contains skipped tests."
-            grep '# SKIP' server-test.tap
+          set +e
+          node --test --test-concurrency=1 --test-reporter=tap server/test/*.test.mjs > server-test.tap 2>&1
+          test_status=$?
+          cat server-test.tap
+          set -e
+          if [ "$test_status" -ne 0 ]; then
+            echo "ERROR: server test suite failed (exit $test_status)."
+            exit "$test_status"
+          fi
+          if ! grep -Eq '^# fail 0[[:space:]]*$' server-test.tap || ! grep -Eq '^# skipped 0[[:space:]]*$' server-test.tap; then
+            echo "ERROR: server test suite must report 0 failures and 0 skips."
+            grep -E '^# (fail|skipped) ' server-test.tap || true
             exit 1
           fi
 

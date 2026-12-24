@@ -103,6 +103,18 @@ A change is permitted only when:
 - Migration and rollback implications are reviewed.
 - Documentation and finding-register status are updated.
 
+### 1.5 Acceptance evidence and field validation
+
+Release 7 distinguishes three evidence categories:
+
+| Category | Validation method |
+|---|---|
+| Product correctness | Automated tests, code review, database integrity checks |
+| Deployment readiness | Installation, upgrade, configuration, service startup and recovery checks |
+| Real-world operational readiness | Validation on actual restaurant hardware and network during deployment |
+
+The objective is to eliminate identified product defects and make Anchor LAN production-ready in the actual restaurant environment. Environmental checks that require the actual deployment site (for example installed Windows Scheduled Task startup, physical printers, or restaurant network/device hardware) are recorded as **pending field validation** and tracked to R7.9. They must not block product-correctness development or stage merges, but Release 7 is not production-ready until they pass during actual deployment.
+
 ---
 
 ## 2. Approved financial invariants
@@ -293,6 +305,14 @@ Before implementing D-07, an approved D-07 design note must define:
 
 **Do not pin Node 22 solely because it is called LTS.** Pin only after this verification passes; if Node 22 fails, select the supported version based on evidence and record why.
 
+### 5.3 R7.0 verification outcome
+
+Node `22.21.1` is pinned for the R7.0 automated baseline:
+
+- PostgreSQL 16-backed CI passed on Node 22.21.1 with 105 passed / 0 failed / 0 skipped server tests.
+- Windows portable Node 22.21.1 verification passed for the server suite, root regression suites, `npm ci`, `--env-file-if-exists`, and ops script syntax.
+- Installed Windows Scheduled Task startup verification is recorded as **pending field validation** under R7.9; it does not block R7.0 merge but remains mandatory before Release 7 production certification.
+
 ---
 
 ## 6. Finding register — D-01 through D-28
@@ -379,9 +399,10 @@ Classification vocabulary: `CONFIRMED`, `HIGH RISK`, `PARTIALLY FIXED`, `FIXED`,
 - `phaseA-critical-fixes.test.mjs` passes with ESM-compatible captain test.
 - `release1-rbac.test.mjs` passes with updated mock or PostgreSQL-backed test.
 - CI has PostgreSQL 16 service, executes migrations, sets `DATABASE_URL`.
-- `node --test server/test/*.test.mjs` reports 0 failures and 0 unexplained skips.
+- `node --test server/test/*.test.mjs` reports 0 failures and 0 unexplained skips; the CI test step explicitly propagates test-process failures and enforces `# fail 0` and `# skipped 0` TAP summary lines.
 - Existing root test suite and `node scratch/ci_check.js` pass.
 - Node runtime verification recorded; chosen Node version pinned consistently across CI, server package, installer messages, ops scripts, and docs.
+- Installed Windows Scheduled Task startup verification is recorded as pending field validation under R7.9 and does not block R7.0 merge.
 
 ### R7.1 acceptance gate
 
@@ -463,6 +484,7 @@ Classification vocabulary: `CONFIRMED`, `HIGH RISK`, `PARTIALLY FIXED`, `FIXED`,
 - Load/scale tests complete for 5,000-record history and concurrent devices.
 - Observability includes correlation IDs, health checks, disk/queue/outbox monitoring.
 - Documentation reflects actual implementation, versions, installation, upgrade, rollback, backup/restore, and HTTPS/tablet/printer onboarding.
+- Pending field validation passes on actual restaurant deployment hardware and network, including installed Windows Scheduled Task startup/restart, PostgreSQL 16 connection, printer agents, and multi-device workflows.
 
 ---
 
@@ -483,6 +505,7 @@ Anchor LAN earns Release 7 production certification only when:
 - Security and tenant isolation tests pass for every exposed API class.
 - Windows installation and upgrade are repeatable on the pinned runtime.
 - Multi-device restaurant acceptance testing passes.
+- Hardware- and site-dependent checks, including installed Windows Scheduled Task startup/restart, printers, and restaurant network/devices, have passed field validation on actual deployment hardware.
 - The Windows production installer is built only from a certified Release 7 candidate; no installer is built from an uncertified candidate.
 - The Electron desktop release workflow remains independently controlled unless explicitly brought into Release 7 scope.
 
@@ -499,8 +522,8 @@ Completed as Release 7 governance prerequisites:
 
 Approvals still required before runtime implementation:
 
-1. **Node runtime gate:** approve proceeding with the Node 22 verification plan; final pin only after Windows evidence review.
+1. **Node runtime gate:** Node 22.21.1 is pinned for the R7.0 automated baseline; installed Windows Scheduled Task startup is recorded as pending field validation under R7.9.
 2. **D-07 design note:** approve producing a dedicated accounting/schema design note before any D-07 code.
-3. **R7.0 scope:** independently approve R7.0 before creating `feat/r7-0-ci-baseline` or beginning implementation.
+3. **R7.0 scope:** approved; implementation on `feat/r7-0-ci-baseline` remains subject to technical review and merge approval.
 
 No runtime implementation, migration, or production data change may begin until the applicable approvals are recorded. Every stage requires independent scope approval before its feature branch is created or implementation begins. Branch creation and charter documentation do not authorise defect fixes.
