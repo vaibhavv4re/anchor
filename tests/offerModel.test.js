@@ -5,6 +5,8 @@ import { offlineStore } from '../businessos/platform/offline_store/offlineStore.
 import { platformEventBus } from '../businessos/platform/events/platformEvents.js';
 import { offerModel } from '../businessos/platform/offers/offerModel.js';
 import { OfferWindowWatcher } from '../businessos/platform/offers/offerWindowWatcher.js';
+import { catalogHasPermission } from '../businessos/platform/authorization/roleCatalog.js';
+import { canAccessCollection } from '../server/src/security/collectionPermissions.mjs';
 
 const TENANT = 'tenant-test';
 
@@ -277,4 +279,21 @@ test('OfferWindowWatcher schedules at the next boundary and publishes offer:wind
   // A stopped watcher ignores any late tick.
   scheduled.fn();
   assert.equal(published.length, 1);
+});
+
+test('manager is granted offer authoring alongside admin/owner/superadmin; read-only roles stay view-only', () => {
+  for (const roleId of ['role-superadmin', 'role-admin', 'role-owner', 'role-manager']) {
+    assert.equal(catalogHasPermission(roleId, 'offer.view'), true, `${roleId} offer.view`);
+    assert.equal(catalogHasPermission(roleId, 'offer.manage'), true, `${roleId} offer.manage`);
+    for (const method of ['GET', 'POST', 'PATCH', 'DELETE']) {
+      assert.equal(canAccessCollection(roleId, 'offers', method).allowed, true, `${roleId} ${method} offers`);
+    }
+  }
+  for (const roleId of ['role-waiter', 'role-cashier', 'role-chef', 'role-bartender', 'role-inventory', 'role-retail-manager', 'role-ca']) {
+    assert.equal(catalogHasPermission(roleId, 'offer.view'), true, `${roleId} offer.view`);
+    assert.equal(catalogHasPermission(roleId, 'offer.manage'), false, `${roleId} offer.manage`);
+    assert.equal(canAccessCollection(roleId, 'offers', 'GET').allowed, true, `${roleId} GET offers`);
+    assert.equal(canAccessCollection(roleId, 'offers', 'POST').allowed, false, `${roleId} POST offers`);
+    assert.equal(canAccessCollection(roleId, 'offers', 'PATCH').allowed, false, `${roleId} PATCH offers`);
+  }
 });

@@ -18,6 +18,7 @@ import { ManagerProductionView } from './ManagerProductionView.js';
 import { ManagerStockView } from './ManagerStockView.js';
 import { SalesCashierView } from './SalesCashierView.js';
 import { ManagerVoidsCompsView } from './ManagerVoidsCompsView.js';
+import { OffersAdminView } from '../../offers/ui/OffersAdminView.js';
 import { ReportsDaySummaryView } from './ReportsDaySummaryView.js';
 import { StaffShiftView } from './StaffShiftView.js';
 import { ExceptionsView } from './ExceptionsView.js';
@@ -27,7 +28,7 @@ import { platformEventBus } from '../../../../../businessos/platform/events/plat
 
 // Cloud-first collections the manager cockpit reads. All six are in the realtime
 // publication, so a fresh tab hydrates from Supabase on entry and then live-updates.
-const MANAGER_COLLECTIONS = ['table_sessions', 'orders', 'bill_revisions', 'invoices', 'payments', 'stock_balances'];
+const MANAGER_COLLECTIONS = ['table_sessions', 'orders', 'bill_revisions', 'invoices', 'payments', 'stock_balances', 'offers'];
 
 const ZONES = [
   { id: 'floor', icon: '🪑', label: 'Floor', screens: [
@@ -41,6 +42,7 @@ const ZONES = [
   { id: 'money', icon: '💰', label: 'Money', screens: [
     { id: 'sales_cashier', icon: '💳', label: 'Sales & Cashier' },
     { id: 'voids_comps', icon: '✂️', label: 'Discounts, Voids & Comps' },
+    { id: 'offers', icon: '🏷️', label: 'Offers & Promotions' },
     { id: 'reports', icon: '📈', label: 'Reports & Day Summary' }
   ] },
   { id: 'people', icon: '👥', label: 'People', screens: [
@@ -281,6 +283,7 @@ export class ManagerWorkspaceView {
       case 'stock': return new ManagerStockView(deps);
       case 'sales_cashier': return new SalesCashierView(deps);
       case 'voids_comps': return new ManagerVoidsCompsView(deps);
+      case 'offers': return new OffersAdminView(deps);
       case 'reports': return new ReportsDaySummaryView(deps);
       case 'staff_shift': return new StaffShiftView(deps);
       case 'exceptions': return new ExceptionsView(deps);

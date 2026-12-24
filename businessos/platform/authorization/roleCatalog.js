@@ -48,7 +48,7 @@ export const ROLE_CATALOG = [
     permissions: [
       'override.lock', 'floor.view', 'kitchen.view', 'attendance.view',
       'action.approve', 'void.approve', 'reports.view', 'staff.view', 'printer.manage',
-      'offer.view'
+      'offer.view', 'offer.manage'
     ]
   },
   {
