@@ -1,3 +1,5 @@
+import { evaluateMenuItemOffer, evaluateCartOffers, getNextOfferBoundary } from "/businessos/platform/offers/offerEngine.js";
+
 const TOKEN_KEY = "anchor_captain_token";
 const DRAFTS_KEY = "anchor_captain_drafts";
 const $ = (id) => document.getElementById(id);
@@ -106,6 +108,7 @@ const state = {
   tables: [],
   sessions: [],
   menu: [],
+  offers: [],
   orders: [],
   tickets: [],
   selectedTableId: null,
@@ -119,6 +122,7 @@ const state = {
   draftPayloadSignature: null,
   es: null,
   refreshTimer: null,
+  offerBoundaryTimer: null,
   wakeLock: null
 };
 
@@ -285,15 +289,17 @@ async function enterWorkspace() {
 }
 
 async function refreshAll() {
-  const [floor, menuRes, ordRes] = await Promise.all([
+  const [floor, menuRes, ordRes, offersRes] = await Promise.all([
     api("/api/floor"),
     api("/api/menu"),
-    api("/api/orders")
+    api("/api/orders"),
+    api("/api/offers").catch(() => ({ offers: [] }))
   ]);
   state.areas = floor.areas || [];
   state.tables = floor.tables || [];
   state.sessions = floor.sessions || [];
   state.menu = (menuRes.items || []).filter((i) => i.availability_status !== "ARCHIVED");
+  state.offers = Array.isArray(offersRes.offers) ? offersRes.offers : [];
   state.orders = ordRes.orders || [];
   state.tickets = ordRes.tickets || [];
 
@@ -301,7 +307,22 @@ async function refreshAll() {
     const liveSess = activeSessionForTable(state.selectedTableId);
     state.selectedSessionId = liveSess ? liveSess.id : null;
   }
+  scheduleOfferBoundaryRefresh();
   renderAll();
+}
+
+// Re-evaluate right when an offer window opens or closes so badges/prices flip live.
+function scheduleOfferBoundaryRefresh() {
+  if (state.offerBoundaryTimer) {
+    clearTimeout(state.offerBoundaryTimer);
+    state.offerBoundaryTimer = null;
+  }
+  try {
+    const boundary = getNextOfferBoundary(state.offers, new Date());
+    if (!boundary || !Number.isFinite(boundary.timestamp)) return;
+    const delay = Math.max(1000, Math.min(boundary.timestamp - Date.now() + 500, 6 * 60 * 60 * 1000));
+    state.offerBoundaryTimer = setTimeout(() => { refreshAll().catch(() => {}); }, delay);
+  } catch { /* ignore boundary scheduling failures */ }
 }
 
 function scheduleRefresh() {
@@ -364,6 +385,100 @@ function resolveItemPrice(item, variant = null) {
   if (mode === "NON_AC" && item.selling_price_non_ac != null) return Number(item.selling_price_non_ac);
   if (mode === "AC" && item.selling_price_ac != null) return Number(item.selling_price_ac);
   return Number(item.selling_price ?? 0);
+}
+
+/* ---------------- OFFERS ---------------- */
+function offerForCaptainItem(item, variant = null) {
+  if (!item || !Array.isArray(state.offers) || state.offers.length === 0) return null;
+  const price = resolveItemPrice(item, variant);
+  const pricingMode = pricingModeForSelectedTable();
+  try {
+    return evaluateMenuItemOffer({
+      ...item,
+      ...(variant || {}),
+      itemCode: item.item_code,
+      item_code: item.item_code,
+      name: variant ? `${item.item_name} (${variant.name})` : item.item_name,
+      sellingPrice: price,
+      selling_price: price,
+      price,
+      pricingMode
+    }, state.offers, new Date(), { pricingMode });
+  } catch {
+    return null;
+  }
+}
+
+function offerBadgeText(offer) {
+  if (!offer) return "";
+  const label = offer.label || offer.offerName || offer.offerCode || "Offer";
+  if (offer.type === "BOGO") return `${label} · Buy ${offer.buyQty} Get ${offer.freeQty} FREE`;
+  if (offer.type === "PERCENT") return `${label} · ${offer.effectiveDiscountPercent}% OFF`;
+  if (offer.type === "FIXED_PRICE") return `${label} · Now ₹${offer.offerUnitPrice}`;
+  if (offer.type === "FLAT") return `${label} · ₹${offer.discountPerUnit} OFF/unit`;
+  return label;
+}
+
+// Draft lines are stripped to cart fields for storage; re-attach menu routing/
+// category (and pricing mode) so domain-scoped offers match during preview.
+function draftItemsForOfferEval() {
+  const pricingMode = pricingModeForSelectedTable();
+  return state.draft.map((d) => {
+    const menuItem = state.menu.find((m) => m.item_code === d.itemCode) || {};
+    const variant = Array.isArray(menuItem.variants)
+      ? menuItem.variants.find((v) => String(v.id || v.variantId || v.name) === String(d.variantId || ""))
+      : null;
+    return {
+      ...menuItem,
+      ...(variant || {}),
+      ...d,
+      itemCode: d.itemCode,
+      price: d.price,
+      unitPrice: d.price,
+      pricingMode
+    };
+  });
+}
+
+// BOGO taps add a full buy+free bundle so the deal is realized immediately.
+function addQuantityForOffer(offer) {
+  if (offer && offer.type === "BOGO") {
+    const bundle = Number(offer.bundleQty);
+    if (Number.isFinite(bundle) && bundle > 1) return bundle;
+  }
+  return 1;
+}
+
+// Order-time offer pins carried on fired order/ticket lines.
+function ticketOfferInfo(item = {}) {
+  if (!item) return null;
+  const rawSnaps = item.offerSnapshots || item.offer_snapshots
+    || (item.offerSnapshot ? [item.offerSnapshot] : null)
+    || (item.offer_snapshot ? [item.offer_snapshot] : null)
+    || [];
+  const snaps = (Array.isArray(rawSnaps) ? rawSnaps : [rawSnaps]).filter((s) => s && typeof s === "object");
+  const label = String(
+    item.offerLabel || item.offer_label
+    || snaps.map((s) => s.label || s.offerName).filter(Boolean).join(" + ")
+    || ""
+  ).trim();
+  if (!label) return null;
+  const discount = Number(
+    item.offerDiscount ?? item.offer_discount
+    ?? snaps.reduce((sum, s) => sum + Number(s.discountAmount || 0), 0)
+  ) || 0;
+  const bogo = snaps.find((s) => String(s.offerType || s.type || "").toUpperCase() === "BOGO") || null;
+  return { label, discount, bogo };
+}
+
+function ticketOfferChipHtml(item) {
+  const info = ticketOfferInfo(item);
+  if (!info) return "";
+  const detail = info.bogo
+    ? ` · Buy ${info.bogo.buyQty || 1} Get ${info.bogo.freeQty || 1} FREE`
+    : "";
+  const save = info.discount > 0 ? ` · Save ${money(info.discount)}` : "";
+  return `<div class="offer-chip">🏷️ OFFER: ${esc(info.label)}${esc(detail)}${esc(save)}</div>`;
 }
 
 function sessionOrders(sessionId) {
@@ -498,7 +613,10 @@ function renderPickup() {
     const itemRows = items.map((i) => {
       const lid = i.id || i.lineItemId || "";
       return `<div class="live-row" style="margin-bottom:4px">
-        <span><strong>${i.quantity || 1}×</strong> ${esc(i.itemName || i.itemCode)}${i.variantName ? ` (${esc(i.variantName)})` : ""}</span>
+        <div style="min-width:0">
+          <span><strong>${i.quantity || 1}×</strong> ${esc(i.itemName || i.itemCode)}${i.variantName ? ` (${esc(i.variantName)})` : ""}</span>
+          ${ticketOfferChipHtml(i)}
+        </div>
         ${lid ? `<button type="button" class="act-mini" style="background:var(--accent);color:#052e16;border-color:var(--accent)" data-serve-ticket="${esc(t.id)}" data-serve-line="${esc(lid)}">Serve</button>` : ""}
       </div>`;
     }).join("");
@@ -577,26 +695,56 @@ function renderOrderPad() {
   const visible = baseItems.filter((i) => state.category === "ALL" || i.category === state.category);
   $("menu-grid").innerHTML = visible.length
     ? visible.map((item) => {
-        const price = item.has_variants && item.variants?.length
-          ? `From ${money(Math.min(...item.variants.map((v) => resolveItemPrice(item, v))))}`
-          : money(resolveItemPrice(item));
+        const hasVariants = Boolean(item.has_variants && Array.isArray(item.variants) && item.variants.length > 0);
         const dietDot = isBarItem(item) ? "🍸" : String(item.dietary_type).toUpperCase() === "VEG" ? "🟢" : "🔴";
-        return `<button type="button" class="menu-card" data-item="${esc(item.item_code)}">
+        const basePrice = hasVariants
+          ? Math.min(...item.variants.map((v) => resolveItemPrice(item, v)))
+          : resolveItemPrice(item);
+        if (hasVariants) {
+          const variantOffers = item.variants.map((v) => offerForCaptainItem(item, v));
+          const bestOffer = variantOffers.find(Boolean) || null;
+          const effectiveMin = Math.min(...item.variants.map((v, idx) => variantOffers[idx] ? variantOffers[idx].offerUnitPrice : resolveItemPrice(item, v)));
+          return `<button type="button" class="menu-card ${bestOffer ? "has-offer" : ""}" data-item="${esc(item.item_code)}">
+            <div style="font-size:.75rem;color:var(--muted)">${dietDot} ${esc(item.category || "")}</div>
+            <strong>${esc(item.item_name)}</strong>
+            ${bestOffer ? `<div class="offer-badge">🏷️ ${esc(offerBadgeText(bestOffer))}</div>` : ""}
+            <div class="menu-card-price">
+              <span class="price">From ${esc(money(effectiveMin))}</span>
+              ${bestOffer ? `<span class="offer-strike">${esc(money(basePrice))}</span>` : ""}
+            </div>
+          </button>`;
+        }
+        const offer = offerForCaptainItem(item);
+        const priceHtml = offer
+          ? `<span class="price">${esc(money(offer.offerUnitPrice))}</span><span class="offer-strike">${esc(money(basePrice))}</span>${offer.type === "BOGO" ? `<div class="offer-bundle">${offer.bundleQty} for ₹${offer.bundleAmount}</div>` : ""}`
+          : `<span class="price">${esc(money(basePrice))}</span>`;
+        return `<button type="button" class="menu-card ${offer ? "has-offer" : ""}" data-item="${esc(item.item_code)}">
           <div style="font-size:.75rem;color:var(--muted)">${dietDot} ${esc(item.category || "")}</div>
           <strong>${esc(item.item_name)}</strong>
-          <span class="price">${esc(price)}</span>
+          ${offer ? `<div class="offer-badge">🏷️ ${esc(offerBadgeText(offer))}</div>` : ""}
+          <div class="menu-card-price">${priceHtml}</div>
         </button>`;
       }).join("")
     : `<p class="muted">No matching items.</p>`;
 
-  // Draft list
+  // Draft list (offer-aware preview via the shared engine)
+  const pricingMode = pricingModeForSelectedTable();
+  const cartEval = evaluateCartOffers(draftItemsForOfferEval(), state.offers, new Date(), { pricingMode });
+  const draftLineByIndex = new Map((cartEval.lines || []).map((line) => [line.index, line]));
   const draftEl = $("draft-list");
   draftEl.innerHTML = state.draft.length
-    ? state.draft.map((d) => `<div class="draft-row">
+    ? state.draft.map((d, idx) => {
+        const line = draftLineByIndex.get(idx) || null;
+        const gross = d.price * d.quantity;
+        const hasDiscount = Boolean(line && line.totalDiscount > 0);
+        const net = hasDiscount ? line.finalLineAmount : gross;
+        return `<div class="draft-row">
         <div>
           <strong>${esc(d.itemName)}</strong>
           ${d.variantName ? `<div class="muted" style="font-size:.78rem">${esc(d.variantName)}</div>` : ""}
-          <div class="muted" style="font-size:.78rem">${money(d.price * d.quantity)}</div>
+          <div class="muted" style="font-size:.78rem">${hasDiscount ? `<span class="offer-strike">${money(gross)}</span> ` : ""}${money(net)}</div>
+          ${hasDiscount ? `<div class="offer-badge">🏷️ ${esc(line.label)} −${money(line.totalDiscount)}</div>` : ""}
+          ${line && line.pendingOffer ? `<div class="offer-pending">🏷️ ${esc(line.pendingOffer.hint)} · ${line.pendingOffer.bundleQty} for ₹${line.pendingOffer.bundleAmount}</div>` : ""}
           ${d.notes ? `<div class="draft-note-badge">📝 ${esc(d.notes)}</div>` : ""}
         </div>
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">
@@ -607,7 +755,10 @@ function renderOrderPad() {
           </div>
           <button type="button" class="btn-item-note ${d.notes ? "has-note" : ""}" data-note-key="${esc(d.key)}">📝 ${d.notes ? "Edit Note" : "Add Note"}</button>
         </div>
-      </div>`).join("")
+      </div>`;
+      }).join("") + (cartEval.discountTotal > 0
+        ? `<div class="draft-offer-summary">🏷️ Offer savings: −${money(cartEval.discountTotal)} · Draft total ${money(cartEval.netSubtotal)}</div>`
+        : "")
     : `<p class="muted" style="margin:0;font-size:.85rem">Tap dishes or drinks on the left to add.</p>`;
   const orderNoteWrap = $("order-note-wrap");
   if (orderNoteWrap) {
@@ -637,8 +788,12 @@ function renderOrderPad() {
       const st = isCancelled ? "CANCELLED" : lineServed ? "SERVED" : (t?.status || "QUEUED");
       if (!isCancelled && st === "READY") hasReadyInSession = true;
       const label = `${it.quantity || 1}× ${it.itemName || it.itemCode}${it.variantName ? ` (${it.variantName})` : ""}`;
+      const liveOfferChip = ticketOfferChipHtml(it) || ticketOfferChipHtml(tItem);
       liveRows.push(`<div class="live-row ${isCancelled ? "is-cancelled" : ""}">
-        <span><strong>${it.quantity || 1}×</strong> ${esc(it.itemName || it.itemCode)}${it.variantName ? ` (${esc(it.variantName)})` : ""}</span>
+        <div style="min-width:0">
+          <span><strong>${it.quantity || 1}×</strong> ${esc(it.itemName || it.itemCode)}${it.variantName ? ` (${esc(it.variantName)})` : ""}</span>
+          ${liveOfferChip}
+        </div>
         <span class="live-actions">
           <span class="st-pill st-${esc(st)}">${esc(it.transferStatus === "TRANSFERRED_OUT" ? "MOVED" : st)}</span>
           ${!isCancelled && st === "READY" && t ? `<button type="button" class="act-mini" style="background:var(--accent);color:#052e16;border-color:var(--accent)" data-serve-ticket="${esc(t.id)}" data-serve-line="${esc(lineId)}">Serve</button>` : ""}
@@ -652,7 +807,7 @@ function renderOrderPad() {
   $("live-items-list").innerHTML = liveRows.length ? liveRows.join("") : `<p class="muted" style="margin:0;font-size:.85rem">No orders fired yet.</p>`;
 
   const confirmedTotal = orders.reduce((s, o) => s + Number(o.subtotal || 0), 0);
-  const draftTotal = state.draft.reduce((s, d) => s + d.price * d.quantity, 0);
+  let confirmedOfferDiscount = 0;
   const activeItems = countActiveOrderItems(orders);
   let foodTotal = 0;
   let barTotal = 0;
@@ -661,7 +816,10 @@ function renderOrderPad() {
     for (const it of o.payload?.items || []) {
       if (it.status === "CANCELLED" || it.cancelled) continue;
       const qty = Number(it.quantity || 1);
-      const amt = qty * Number(it.unitPrice ?? it.price ?? 0);
+      const offerInfo = ticketOfferInfo(it);
+      const offerDiscount = offerInfo ? offerInfo.discount : 0;
+      confirmedOfferDiscount += offerDiscount;
+      const amt = Math.max(0, qty * Number(it.unitPrice ?? it.price ?? 0) - offerDiscount);
       const menuItem = state.menu.find((m) => m.item_code === it.itemCode);
       const isBar = String(it.routing || "").toUpperCase().includes("BAR") || (menuItem && isBarItem(menuItem));
       if (isBar) barTotal += amt;
@@ -669,9 +827,15 @@ function renderOrderPad() {
       activeQty += qty;
     }
   }
+  const confirmedNet = Math.max(0, confirmedTotal - confirmedOfferDiscount);
+  const draftDiscount = cartEval.discountTotal;
+  const draftNet = cartEval.netSubtotal;
+  const totalSavings = Number((confirmedOfferDiscount + draftDiscount).toFixed(2));
   $("rb-count").textContent = `${activeQty} item${activeQty === 1 ? "" : "s"}`;
-  $("rb-split").textContent = activeQty > 0 ? `Food ${money(foodTotal)} · Bar ${money(barTotal)}` : "No confirmed items yet";
-  $("rb-amount").textContent = money(confirmedTotal);
+  $("rb-split").textContent = activeQty > 0
+    ? `Food ${money(foodTotal)} · Bar ${money(barTotal)}${confirmedOfferDiscount > 0 ? ` · Saved ${money(confirmedOfferDiscount)}` : ""}`
+    : "No confirmed items yet";
+  $("rb-amount").textContent = money(confirmedNet);
   const rbPill = $("rb-pill");
   rbPill.className = "table-pill";
   if (isPaidClearing) { rbPill.classList.add("pill-clearing"); rbPill.textContent = "Paid · Clear"; }
@@ -680,7 +844,9 @@ function renderOrderPad() {
   else if (activeItems > 0) { rbPill.classList.add("pill-active"); rbPill.textContent = "Running"; }
   else { rbPill.classList.add("pill-avail"); rbPill.textContent = "Empty"; }
 
-  $("session-total").textContent = draftTotal > 0 ? `${money(confirmedTotal + draftTotal)} (incl. draft)` : money(confirmedTotal);
+  $("session-total").textContent = state.draft.length
+    ? `${money(confirmedNet + draftNet)}${totalSavings > 0 ? ` (saved ${money(totalSavings)})` : " (incl. draft)"}`
+    : `${money(confirmedNet)}${confirmedOfferDiscount > 0 ? ` (saved ${money(confirmedOfferDiscount)})` : ""}`;
 
   $("btn-swap-table").hidden = isLocked;
   $("btn-fire-order").hidden = isPaidClearing;
@@ -727,8 +893,10 @@ async function seatAndOpenTable(guestCount) {
 function addToDraft(item, variant = null) {
   const price = resolveItemPrice(item, variant);
   const key = `${item.item_code}::${variant?.id || ""}`;
+  const offer = offerForCaptainItem(item, variant);
+  const addQty = addQuantityForOffer(offer);
   const existing = state.draft.find((d) => d.key === key);
-  if (existing) existing.quantity += 1;
+  if (existing) existing.quantity += addQty;
   else {
     state.draft.push({
       key,
@@ -737,12 +905,17 @@ function addToDraft(item, variant = null) {
       variantId: variant?.id || null,
       variantName: variant?.name || null,
       price,
-      quantity: 1,
+      routing: item.routing || null,
+      category: item.category || null,
+      quantity: addQty,
       notes: ""
     });
   }
   saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
   renderOrderPad();
+  if (addQty > 1 && offer) {
+    toast(`🏷️ ${offerBadgeText(offer)} — added ${addQty} × ${item.item_name}`);
+  }
 }
 
 async function openRunningBillDrawer() {
@@ -768,14 +941,31 @@ async function openRunningBillDrawer() {
     const items = Array.isArray(preview.items) ? preview.items : [];
     const tax = preview.taxResult || {};
     const taxLines = Array.isArray(tax.taxLines) ? tax.taxLines : [];
+    const offerRecordsByLine = new Map();
+    for (const rec of Array.isArray(preview.discountRecords) ? preview.discountRecords : []) {
+      const key = String(rec.lineItemId || rec.lineId || "");
+      if (!key) continue;
+      const list = offerRecordsByLine.get(key) || [];
+      list.push(rec);
+      offerRecordsByLine.set(key, list);
+    }
+    const draftCart = state.draft.length
+      ? evaluateCartOffers(draftItemsForOfferEval(), state.offers, new Date(), { pricingMode: pricingModeForSelectedTable() })
+      : null;
+    const draftByIndex = new Map((draftCart?.lines || []).map((line) => [line.index, line]));
     const draftHtml = state.draft.length ? `
       <div class="rbd-section">
         <div class="rbd-section-title">Unsent Draft (Not Fired Yet)</div>
-        ${state.draft.map((d) => `
+        ${state.draft.map((d, idx) => {
+          const line = draftByIndex.get(idx) || null;
+          const gross = d.price * d.quantity;
+          const disc = line ? line.totalDiscount : 0;
+          return `
           <div class="rbd-line">
-            <span>${esc(d.itemName)}${d.variantName ? ` (${esc(d.variantName)})` : ""} × ${d.quantity}</span>
-            <strong>${money(d.price * d.quantity)}</strong>
-          </div>`).join("")}
+            <span>${esc(d.itemName)}${d.variantName ? ` (${esc(d.variantName)})` : ""} × ${d.quantity}${disc > 0 ? `<span class="offer-chip">🏷️ ${esc(line.label)} −${esc(money(disc))}</span>` : ""}</span>
+            <strong>${esc(money(gross - disc))}</strong>
+          </div>`;
+        }).join("")}
       </div>` : "";
 
     if (!items.length) {
@@ -787,16 +977,30 @@ async function openRunningBillDrawer() {
 
     const foodItems = items.filter((it) => !String(it.routing || "").toUpperCase().includes("BAR"));
     const barItems = items.filter((it) => String(it.routing || "").toUpperCase().includes("BAR"));
-    const renderItems = (list) => list.map((it) => `
+    const renderItems = (list) => list.map((it) => {
+      const lineKey = String(it.lineItemId || it.lineId || it.id || "");
+      const recs = offerRecordsByLine.get(lineKey) || [];
+      const offerDiscount = recs.reduce((s, r) => s + Number(r.discountAmount || 0), 0);
+      const offerLabel = recs.map((r) => r.discountName || r.offerName).filter(Boolean).join(" + ") || it.offerLabel || "";
+      const gross = Number(it.lineTotal ?? (Number(it.price || 0) * Number(it.quantity || 1)));
+      const net = Math.max(0, gross - offerDiscount);
+      return `
       <div class="rbd-line">
         <div>
           <strong>${esc(it.name)}</strong>
           <div class="muted" style="font-size:0.78rem">${it.quantity} × ${money(it.price)}</div>
+          ${offerDiscount > 0 ? `<div class="offer-chip">🏷️ ${esc(offerLabel || "Offer")} −${esc(money(offerDiscount))}</div>` : ""}
         </div>
-        <strong>${money(it.lineTotal ?? (it.price * it.quantity))}</strong>
-      </div>`).join("");
+        <div style="text-align:right">
+          ${offerDiscount > 0 ? `<div class="muted" style="font-size:0.78rem;text-decoration:line-through">${money(gross)}</div>` : ""}
+          <strong>${money(net)}</strong>
+        </div>
+      </div>`;
+    }).join("");
 
     const subtotal = Number(tax.taxableAmount ?? tax.subtotal ?? items.reduce((s, it) => s + Number(it.lineTotal ?? (it.price * it.quantity)), 0));
+    const grossSales = Number(tax.grossSales ?? subtotal);
+    const discountsTotal = Number(tax.discountsTotal ?? 0);
     const svc = Number(tax.serviceChargeAmount ?? 0);
     const beforeRound = Number(tax.billTotalBeforeRounding ?? tax.grandTotal ?? subtotal);
     const roundOff = Number(tax.roundOffAmount ?? 0);
@@ -807,6 +1011,8 @@ async function openRunningBillDrawer() {
       ${barItems.length ? `<div class="rbd-section"><div class="rbd-section-title">🍸 Bar Items (${barItems.length})</div>${renderItems(barItems)}</div>` : ""}
       <div class="rbd-section">
         <div class="rbd-section-title">Tax &amp; Totals</div>
+        ${discountsTotal > 0 ? `<div class="rbd-sum-row"><span>Gross Subtotal</span><span>${money(grossSales)}</span></div>
+        <div class="rbd-sum-row" style="color:#86efac"><span>Offer Discounts</span><span>−${money(discountsTotal)}</span></div>` : ""}
         <div class="rbd-sum-row"><span>Subtotal</span><span>${money(subtotal)}</span></div>
         ${taxLines.map((tl) => `<div class="rbd-sum-row muted"><span>${esc(tl.label || tl.name || tl.taxType || "Tax")} (${Number(tl.rate ?? tl.percentage ?? 0)}%)</span><span>${money(tl.amount)}</span></div>`).join("")}
         ${svc > 0 ? `<div class="rbd-sum-row muted"><span>Service Charge</span><span>${money(svc)}</span></div>` : ""}
@@ -822,12 +1028,17 @@ async function openRunningBillDrawer() {
 
 function openVariantModal(item) {
   $("var-item-name").textContent = item.item_name;
-  $("var-list").innerHTML = (item.variants || []).map((v) =>
-    `<button type="button" class="var-btn" data-var-id="${esc(v.id)}">
-      <span>${esc(v.name)}</span>
-      <span class="price">${esc(money(resolveItemPrice(item, v)))}</span>
-    </button>`
-  ).join("");
+  $("var-list").innerHTML = (item.variants || []).map((v) => {
+    const price = resolveItemPrice(item, v);
+    const offer = offerForCaptainItem(item, v);
+    const priceHtml = offer
+      ? `<span class="price">${esc(money(offer.offerUnitPrice))}</span> <span class="offer-strike">${esc(money(price))}</span>${offer.type === "BOGO" ? `<div class="offer-bundle">${offer.bundleQty} for ₹${offer.bundleAmount}</div>` : ""}`
+      : `<span class="price">${esc(money(price))}</span>`;
+    return `<button type="button" class="var-btn" data-var-id="${esc(v.id)}">
+      <span>${esc(v.name)}${offer ? `<div class="offer-badge">🏷️ ${esc(offerBadgeText(offer))}</div>` : ""}</span>
+      <span style="text-align:right">${priceHtml}</span>
+    </button>`;
+  }).join("");
   $("var-list").dataset.itemCode = item.item_code;
   $("variant-modal").hidden = false;
 }

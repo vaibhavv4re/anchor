@@ -11,6 +11,34 @@ function escDoubleSize(on) { return Buffer.from([GS, 0x21, on ? 0x11 : 0x00]); }
 function escCut() { return Buffer.from([ESC, 0x64, 0x04, GS, 0x56, 0x42, 0x00]); }
 function lineBuf(text = "") { return Buffer.from(`${String(text)}\n`, "ascii"); }
 
+/**
+ * ASCII offer tag lines for a ticket item, derived from the order-time offer
+ * snapshots pinned on the line. Lets Kitchen/Bar know the line is a promo
+ * (e.g. BOGO: 2 qty served, 1 free) before it is prepared.
+ */
+function offerLinesForTicketItem(item = {}) {
+  const rawSnaps = item.offerSnapshots || item.offer_snapshots
+    || (item.offerSnapshot ? [item.offerSnapshot] : null)
+    || (item.offer_snapshot ? [item.offer_snapshot] : null)
+    || [];
+  const snaps = (Array.isArray(rawSnaps) ? rawSnaps : [rawSnaps]).filter((s) => s && typeof s === "object");
+  const label = String(
+    item.offerLabel || item.offer_label
+    || snaps.map((s) => s.label || s.offerName).filter(Boolean).join(" + ")
+    || ""
+  ).trim();
+  if (!label) return [];
+  const lines = [`   *** OFFER: ${label} ***`];
+  const bogo = snaps.find((s) => String(s.offerType || s.type || "").toUpperCase() === "BOGO");
+  if (bogo) {
+    const buy = Number(bogo.buyQty) || 1;
+    const free = Number(bogo.freeQty) || 1;
+    const freeUnits = Number(bogo.freeUnits) || 0;
+    lines.push(`   BOGO: Buy ${buy} Get ${free} FREE${freeUnits > 0 ? ` (${freeUnits} free)` : ""}`);
+  }
+  return lines;
+}
+
 export function formatTicketEscPos(ticket, { paperWidthMm = 80, copies = 1, reprint = false, order = {} } = {}) {
   const cols = paperWidthMm === 58 ? 32 : 48;
   const sep = "-".repeat(cols);
@@ -57,6 +85,9 @@ export function formatTicketEscPos(ticket, { paperWidthMm = 80, copies = 1, repr
       const qty = Number(item.quantity ?? item.qty ?? 1);
       const name = String(item.itemName || item.name || item.itemCode || "Item");
       parts.push(escBold(true), lineBuf(`${qty}x ${name}`), escBold(false));
+      for (const offerLine of offerLinesForTicketItem(item)) {
+        parts.push(escBold(true), lineBuf(offerLine), escBold(false));
+      }
       const notes = String(item.notes || "").trim();
       if (notes) parts.push(escBold(true), lineBuf(`   Note: ${notes}`), escBold(false));
     }

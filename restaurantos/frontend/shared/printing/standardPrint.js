@@ -23,6 +23,24 @@ function formatPrintDate(value) {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
 }
 
+function ticketOfferTag(item = {}) {
+  const rawSnaps = item.offerSnapshots || item.offer_snapshots
+    || (item.offerSnapshot ? [item.offerSnapshot] : null)
+    || (item.offer_snapshot ? [item.offer_snapshot] : null)
+    || [];
+  const snaps = (Array.isArray(rawSnaps) ? rawSnaps : [rawSnaps]).filter((s) => s && typeof s === 'object');
+  const label = String(
+    item.offerLabel || item.offer_label
+    || snaps.map((s) => s.label || s.offerName).filter(Boolean).join(' + ')
+    || ''
+  ).trim();
+  if (!label) return '';
+  const bogo = snaps.find((s) => String(s.offerType || s.type || '').toUpperCase() === 'BOGO');
+  return bogo
+    ? `🏷️ OFFER: ${label} · Buy ${bogo.buyQty || 1} Get ${bogo.freeQty || 1} FREE`
+    : `🏷️ OFFER: ${label}`;
+}
+
 export function buildProductionTicketHtml(ticket, ticketType) {
   if (!ticket || typeof ticket !== 'object') throw new Error('A production ticket is required');
   const type = String(ticketType || '').toUpperCase();
@@ -37,9 +55,11 @@ export function buildProductionTicketHtml(ticket, ticketType) {
     const name = item.name || item.itemName || 'Unnamed item';
     const notes = item.notes || item.note || '';
     const status = item.itemStatus || item.status || '';
+    const offer = ticketOfferTag(item);
     return `
       <li class="ticket-line">
         <div class="ticket-item"><strong>${escapePrintText(quantity)} ×</strong> ${escapePrintText(name)}</div>
+        ${offer ? `<div class="ticket-offer">${escapePrintText(offer)}</div>` : ''}
         ${notes ? `<div class="ticket-note">Note: ${escapePrintText(notes)}</div>` : ''}
         ${status ? `<div class="ticket-status">${escapePrintText(status)}</div>` : ''}
       </li>`;
@@ -93,6 +113,7 @@ export async function printHtmlDocument({ title = 'Anchor document', bodyHtml = 
       #${PRINT_ROOT_ID} .ticket-line { padding:6px 0; border-bottom:1px dashed #777; break-inside:avoid; }
       #${PRINT_ROOT_ID} .ticket-item { font-size:14px; font-weight:700; overflow-wrap:anywhere; }
       #${PRINT_ROOT_ID} .ticket-note { font-size:11px; margin:3px 0 0 18px; }
+      #${PRINT_ROOT_ID} .ticket-offer { font-size:11px; font-weight:700; margin:3px 0 0 18px; }
       #${PRINT_ROOT_ID} .ticket-status { font-size:9px; margin:2px 0 0 18px; text-transform:uppercase; }
       #${PRINT_ROOT_ID} .ticket-footer { border-top:1px dashed #000; padding-top:6px; font-size:11px; }
       #${PRINT_ROOT_ID} .invoice-print-doc { width:72mm; max-width:100%; padding:2mm 1mm !important; margin:0 auto !important; border:0 !important; font:10px/1.18 'Courier New',monospace !important; color:#000 !important; break-inside:auto !important; page-break-inside:auto !important; }

@@ -177,7 +177,8 @@ class SessionProjectionService {
           isReady: itemStatus === 'READY',
           isPreparing: itemStatus === 'PREPARING',
           isQueued: itemStatus === 'QUEUED',
-          isServed: itemStatus === 'SERVED'
+          isServed: itemStatus === 'SERVED',
+          ...offerFieldsOf(item)
         };
 
         // Cancelled lines drop out of live buckets and the bill; they surface
@@ -237,7 +238,8 @@ class SessionProjectionService {
             isReady: itemStatus === 'READY',
             isPreparing: itemStatus === 'PREPARING',
             isQueued: itemStatus === 'QUEUED' || itemStatus === 'CONFIRMED',
-            isServed: itemStatus === 'SERVED'
+            isServed: itemStatus === 'SERVED',
+            ...offerFieldsOf(item)
           };
           if (item.routing === 'BAR_LINE' || item.category === 'BEVERAGES & BAR') {
             drinkItems.push(entry);

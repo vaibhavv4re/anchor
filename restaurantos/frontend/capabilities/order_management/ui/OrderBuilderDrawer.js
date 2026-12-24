@@ -82,6 +82,12 @@ export class OrderBuilderDrawer {
           </div>
         ` : ''}
 
+        ${line && line.pendingOffer ? `
+          <div style="font-size:0.72rem; color:#92400e; background:#fef3c7; border:1px solid #f59e0b; padding:2px 7px; border-radius:12px; font-weight:800; align-self:flex-start;">
+            🏷️ ${escapeHtml(line.pendingOffer.hint)} · ${line.pendingOffer.bundleQty} for ₹${line.pendingOffer.bundleAmount}
+          </div>
+        ` : ''}
+
         ${it.selectedModifiers && it.selectedModifiers.length ? `
           <div style="font-size:0.75rem; color:var(--text-muted);">
             ⚡ ${it.selectedModifiers.join(', ')}

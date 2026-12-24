@@ -923,6 +923,24 @@ export function evaluateMenuItemOffer(item = {}, offers = [], now = new Date(), 
   return best;
 }
 
+/**
+ * Quantity to add when a server taps a menu item: BOGO offers add one full
+ * buy+free bundle so the discount is realized on the order line immediately;
+ * every other item/offer adds a single unit.
+ */
+export function resolveOfferAddQuantity(item = {}, offers = [], now = new Date(), ctx = {}) {
+  try {
+    const offer = evaluateMenuItemOffer(item, offers, now, ctx);
+    if (offer && offer.type === OFFER_TYPES.BOGO) {
+      const bundle = Number(offer.bundleQty);
+      if (Number.isFinite(bundle) && bundle > 1) return bundle;
+    }
+  } catch (_) {
+    // Never block adding items because of malformed offer data.
+  }
+  return 1;
+}
+
 /** Build a menu overlay map keyed by itemCode. */
 export function computeMenuOverlay(items = [], offers = [], now = new Date(), ctx = {}) {
   const overlay = {};
@@ -1231,6 +1249,36 @@ export function evaluateCartOffers(items = [], offers = [], now = new Date(), ct
       { ...ctx, pricingMode }
     );
     const labels = evaluation.snapshots.map((s) => s.label || s.offerName).filter(Boolean);
+    // Pending hint: line has an advertised offer (e.g. BOGO) but not enough qty
+    // for the benefit yet. Lets the cart tell the waiter how many more to add.
+    let pendingOffer = null;
+    if (evaluation.snapshots.length === 0) {
+      try {
+        const menuOffer = evaluateMenuItemOffer(
+          {
+            ...item,
+            itemCode: item.itemCode || item.item_code,
+            sellingPrice: unitPrice,
+            selling_price: unitPrice,
+            price: unitPrice,
+            pricingMode
+          },
+          offers,
+          now,
+          { ...ctx, pricingMode }
+        );
+        if (menuOffer && menuOffer.type === OFFER_TYPES.BOGO && quantity > 0 && quantity < Number(menuOffer.bundleQty)) {
+          const missingQty = Number(menuOffer.bundleQty) - quantity;
+          pendingOffer = {
+            ...menuOffer,
+            missingQty,
+            hint: `Add ${missingQty} more for ${menuOffer.label || 'offer'}`
+          };
+        }
+      } catch (_) {
+        pendingOffer = null;
+      }
+    }
     grossSubtotal = round2(grossSubtotal + lineGross);
     discountTotal = round2(discountTotal + evaluation.totalDiscount);
     lines.push({
@@ -1243,7 +1291,8 @@ export function evaluateCartOffers(items = [], offers = [], now = new Date(), ct
       snapshots: evaluation.snapshots,
       totalDiscount: evaluation.totalDiscount,
       finalLineAmount: evaluation.finalLineAmount,
-      label: labels.length ? labels.join(' + ') : null
+      label: labels.length ? labels.join(' + ') : null,
+      pendingOffer
     });
   });
   return {

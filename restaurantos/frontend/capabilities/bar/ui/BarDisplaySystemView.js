@@ -915,6 +915,17 @@ export class BarDisplaySystemView {
                   </div>
                 ` : ''}
 
+                ${(() => {
+                  const offerLabel = String(it.offerLabel || it.offer_label || '').trim();
+                  if (!offerLabel) return '';
+                  const offerSnap = it.offerSnapshot || (Array.isArray(it.offerSnapshots) ? it.offerSnapshots[0] : null);
+                  const bogo = offerSnap && String(offerSnap.offerType || '').toUpperCase() === 'BOGO'
+                    ? ` · Buy ${offerSnap.buyQty || 1} Get ${offerSnap.freeQty || 1} FREE (${offerSnap.freeUnits || offerSnap.freeQty || 1} free)`
+                    : '';
+                  const safe = String(`${offerLabel}${bogo}`).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+                  return `<div style="font-size:0.72rem; color:#065f46; background:#a7f3d0; border:1px solid #34d399; padding:3px 7px; border-radius:5px; font-weight:800; align-self:flex-start;">🏷️ OFFER: ${safe}</div>`;
+                })()}
+
                 ${(isLineQueued || isLinePrep) && this._heldItemCodes && this._heldItemCodes.has(String(it.itemCode || it.itemId || '')) ? `
                   <div style="font-size:0.7rem; color:#8b5cf6; background:rgba(139,92,246,0.12); padding:3px 6px; border-radius:4px; font-weight:700; margin-top:2px;">
                     🧊 Held stock available — a matching prepared item can be reused (see Held Items tab).

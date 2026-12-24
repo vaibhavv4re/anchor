@@ -20,6 +20,8 @@ import {
   evaluateOfferForLine,
   evaluateLineOffers,
   evaluateMenuItemOffer,
+  resolveOfferAddQuantity,
+  evaluateCartOffers,
   computeMenuOverlay,
   buildLineDiscountRecord,
   buildOfferDiscountRecords
@@ -686,4 +688,46 @@ test('stacked snapshots sum on the same line and orphan targets fail validation'
     }),
     /LINE_DISCOUNT_TARGET_NOT_FOUND/
   );
+});
+
+/* -------------------------------------------------------------------------- */
+/* BOGO cart tap / pending hint                                               */
+/* -------------------------------------------------------------------------- */
+
+test('resolveOfferAddQuantity lands the full BOGO bundle on a single tap', () => {
+  const now = new Date('2026-01-15T13:00:00Z');
+  const bogo = mk({ id: 'offer-bogo', code: 'BOGO-TAP', name: 'BOGO-TAP', type: 'BOGO', buyQty: 1, freeQty: 1, daysOfWeek: [4] });
+  const pct = mk({ id: 'offer-pct', code: 'PCT10', name: 'PCT10', percent: 10, daysOfWeek: [4] });
+  const item = { itemCode: 'BAR-1', name: 'Craft Beer', price: 180, category: 'BEER', routing: 'BAR' };
+
+  assert.equal(resolveOfferAddQuantity(item, [bogo], now), 2);
+  assert.equal(resolveOfferAddQuantity(item, [pct], now), 1);
+  assert.equal(resolveOfferAddQuantity(item, [], now), 1);
+});
+
+test('evaluateCartOffers hints how many more to add until BOGO threshold is met', () => {
+  const now = new Date('2026-01-15T13:00:00Z');
+  const bogo = mk({
+    id: 'offer-bogo', code: 'BOGO-TAP', name: 'BOGO-TAP', type: 'BOGO', buyQty: 1, freeQty: 1,
+    daysOfWeek: [4], domain: 'BAR', itemCodes: ['BAR-1']
+  });
+  const line = {
+    itemCode: 'BAR-1', name: 'Craft Beer', category: 'BEER', routing: 'BAR',
+    price: 180, quantity: 1, pricingMode: 'AC'
+  };
+
+  const under = evaluateCartOffers([line], [bogo], now, { pricingMode: 'AC' });
+  assert.equal(under.discountTotal, 0);
+  assert.ok(under.lines[0].pendingOffer, 'expected a pending BOGO hint for qty 1');
+  assert.equal(under.lines[0].pendingOffer.missingQty, 1);
+  assert.match(under.lines[0].pendingOffer.hint, /Add 1 more/);
+  assert.equal(under.lines[0].pendingOffer.bundleQty, 2);
+  assert.equal(under.lines[0].pendingOffer.bundleAmount, 180);
+
+  const met = evaluateCartOffers([{ ...line, quantity: 2 }], [bogo], now, { pricingMode: 'AC' });
+  assert.equal(met.lines[0].pendingOffer, null);
+  assert.equal(met.grossSubtotal, 360);
+  assert.equal(met.discountTotal, 180);
+  assert.equal(met.netSubtotal, 180);
+  assert.equal(met.lines[0].label, 'BOGO-TAP');
 });

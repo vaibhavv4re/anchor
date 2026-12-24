@@ -176,6 +176,16 @@ export class MenuBrowserView {
     }
   }
 
+  // BOGO offers add the full buy+free bundle on a single tap so the guest
+  // gets the advertised deal straight away; other items add one unit.
+  _addQuantityForOffer(offer) {
+    if (offer && offer.type === 'BOGO') {
+      const bundle = Number(offer.bundleQty);
+      if (Number.isFinite(bundle) && bundle > 1) return bundle;
+    }
+    return 1;
+  }
+
   updateContent() {
     const rawCategories = menuMasterModel.getAllCategories(this.domain);
     const categories = [
@@ -300,11 +310,12 @@ export class MenuBrowserView {
       }));
       return { ...item, price, sellingPrice: price, variants };
     }).map(item => {
-      const pricedItem = { ...item, offer: this._offerForItem(item) };
-      pricedItem.variants = (item.variants || []).map(variant => ({
-        ...variant,
-        offer: this._offerForItem({ ...item, ...variant, price: variant.price, sellingPrice: variant.price })
-      }));
+      const offer = this._offerForItem(item);
+      const pricedItem = { ...item, offer, addQuantity: this._addQuantityForOffer(offer) };
+      pricedItem.variants = (item.variants || []).map(variant => {
+        const variantOffer = this._offerForItem({ ...item, ...variant, price: variant.price, sellingPrice: variant.price });
+        return { ...variant, offer: variantOffer, addQuantity: this._addQuantityForOffer(variantOffer) };
+      });
       return pricedItem;
     });
 
@@ -532,6 +543,8 @@ export class MenuBrowserView {
 
         const baseItem = menuMasterModel.getMenuItemById(itemId) || (this.currentItems && this.currentItems.find(i => (i.id && String(i.id) === String(itemId)) || (i.itemId && String(i.itemId) === String(itemId))));
         if (!baseItem) return;
+        const pricedCard = (this.currentItems || []).find(i => (i.id && String(i.id) === String(itemId)) || (i.itemId && String(i.itemId) === String(itemId)));
+        const pricedVariant = (pricedCard?.variants || []).find(v => String(v.variantId || v.id) === String(variantId));
 
         const itemWithVariant = {
           ...baseItem,
@@ -544,7 +557,8 @@ export class MenuBrowserView {
           baseName: baseItem.name,
           price: variantPrice,
           sellingPrice: variantPrice,
-          pricingMode: this.pricingMode
+          pricingMode: this.pricingMode,
+          addQuantity: pricedVariant?.addQuantity || this._addQuantityForOffer(pricedVariant?.offer)
         };
 
         const cardEl = vBtn.closest('.pos-item-card');

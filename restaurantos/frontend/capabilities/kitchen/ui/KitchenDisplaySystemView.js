@@ -471,6 +471,11 @@ export class KitchenDisplaySystemView {
 
                         const itemBorder = isReady ? '#10b981' : (isPrep ? '#f59e0b' : (isServed ? '#6b7280' : '#ef4444'));
                         const itemBg = isReady ? '#10b98115' : '#1e293b';
+                        const offerLabel = String(item.offerLabel || item.offer_label || '').trim();
+                        const offerSnap = item.offerSnapshot || (Array.isArray(item.offerSnapshots) ? item.offerSnapshots[0] : null);
+                        const offerSuffix = offerSnap && String(offerSnap.offerType || '').toUpperCase() === 'BOGO'
+                          ? ` · Buy ${offerSnap.buyQty || 1} Get ${offerSnap.freeQty || 1} FREE`
+                          : '';
 
                         return `
                           <div style="background:${itemBg}; padding:8px 10px; border-radius:6px; border-left:3px solid ${itemBorder}; display:flex; flex-direction:column; gap:4px;">
@@ -482,6 +487,12 @@ export class KitchenDisplaySystemView {
                                 ${itemStatus}
                               </span>
                             </div>
+
+                            ${offerLabel ? `
+                              <div style="font-size:0.72rem; color:#065f46; background:#a7f3d0; border:1px solid #34d399; padding:3px 6px; border-radius:4px; font-weight:800; align-self:flex-start;">
+                                🏷️ OFFER: ${String(offerLabel).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))}${String(offerSuffix).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))}
+                              </div>
+                            ` : ''}
 
                             ${(isQueued || isPrep) && heldItemCodes.has(String(item.itemCode || item.itemId || '')) ? `
                               <div style="font-size:0.72rem; color:#8b5cf6; background:#8b5cf615; padding:3px 6px; border-radius:4px; font-weight:700;">

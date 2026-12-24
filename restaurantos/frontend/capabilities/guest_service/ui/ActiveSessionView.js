@@ -167,6 +167,7 @@ export class ActiveSessionView {
                   <span style="font-weight:800; color:var(--accent-primary);">${item.quantity}x</span> 
                   <span style="font-weight:700; font-size:0.9rem; color:var(--text-primary);">${item.name}</span>
                   ${item.notes ? `<span style="font-size:0.75rem; color:#f59e0b; margin-left:6px;">⚠️ ${item.notes}</span>` : ''}
+                  ${item.offerLabel ? `<span class="badge" style="background:#a7f3d0; color:#065f46; border:1px solid #34d399; font-size:0.68rem; font-weight:800; margin-left:6px;">🏷️ ${String(item.offerLabel).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]))}${item.offerSnapshot && String(item.offerSnapshot.offerType || '').toUpperCase() === 'BOGO' ? ` · Buy ${item.offerSnapshot.buyQty} Get ${item.offerSnapshot.freeQty} FREE` : ''}</span>` : ''}
                 </div>
                 <div style="display:flex; align-items:center; gap:10px;">
                   <span style="font-size:0.75rem; color:var(--text-muted);">${elapsedStr}</span>
@@ -574,13 +575,16 @@ export class ActiveSessionView {
   }
 
   addDraftItem(item) {
+    // BOGO offers arrive with addQuantity = bundle size (e.g. 2 for Buy 1 Get 1)
+    // so one tap puts a fully-discounted line in the cart.
+    const addQty = Math.max(1, parseInt(item.addQuantity, 10) || 1);
     const existing = this.draftItems.find(i => i.itemCode === item.itemCode && i.variantId === item.variantId);
     if (existing) {
-      existing.quantity += 1;
+      existing.quantity += addQty;
     } else {
       this.draftItems.push({
         ...item,
-        quantity: 1
+        quantity: addQty
       });
     }
     this._saveDraft();

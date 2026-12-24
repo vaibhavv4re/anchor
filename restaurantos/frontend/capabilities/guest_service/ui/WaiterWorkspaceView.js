@@ -733,10 +733,12 @@ export class WaiterWorkspaceView {
         draftItems: this.posMenuDraftItems,
         onSelectItem: item => {
           const key = item.itemCode || item.itemId || item.id;
+          // BOGO offers carry addQuantity = bundle size so one tap lands the full deal.
+          const addQty = Math.max(1, parseInt(item.addQuantity, 10) || 1);
           const existing = this.posMenuDraftItems.find(d => (d.itemCode || d.itemId || d.id) === key
             && (d.variantId || d.selectedVariantId || null) === (item.variantId || item.selectedVariantId || null));
-          if (existing) existing.quantity = (existing.quantity || 1) + 1;
-          else this.posMenuDraftItems.push({ ...item, quantity: 1 });
+          if (existing) existing.quantity = (existing.quantity || 1) + addQty;
+          else this.posMenuDraftItems.push({ ...item, quantity: addQty });
           this.savePosMenuDraft(this.posMenuSessionId, this.posMenuDraftItems);
           browser.setDraftItems(this.posMenuDraftItems);
           drawer.setDraftItems(this.posMenuDraftItems);

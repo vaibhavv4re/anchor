@@ -34,6 +34,26 @@ import { runSyncCycle, runOutboxSyncCycle } from "./syncWorker.mjs";
 import { errorLogService } from "./services/errorLogService.mjs";
 import { buildDailyChopdiReport } from "./services/chopdiService.mjs";
 
+function normalizeStoredOffers(rows = []) {
+  const offers = [];
+  for (const row of rows) {
+    try {
+      const stored = (row.data && typeof row.data === "object") ? row.data : {};
+      offers.push(normalizeOffer({
+        ...stored,
+        id: row.id,
+        code: row.code || stored.code || null,
+        name: row.name || stored.name || "",
+        type: stored.type || row.offer_type,
+        offerType: stored.offerType || row.offer_type,
+        status: row.status || stored.status || "ACTIVE",
+        priority: row.priority ?? stored.priority ?? 0
+      }));
+    } catch { /* Skip malformed offers; ordering must never fail on bad promo data. */ }
+  }
+  return offers;
+}
+
 const clientLogRate = new Map();
 function allowClientLog(key) {
   const now = Date.now();
@@ -283,6 +303,13 @@ export function createLocalApi(database, { realtime = null } = {}) {
          ORDER BY category,item_name`,[actor.tenant_id]);
       return send(response,200,{items:result.rows});
     }
+    if(request.method==="GET"&&url.pathname==="/api/offers"){
+      const offersRes=await database.query(
+        "SELECT id,code,name,offer_type,status,priority,data FROM anchor_local_offers WHERE tenant_id=$1 AND COALESCE(status,'ACTIVE')<>'ARCHIVED'",
+        [actor.tenant_id]
+      );
+      return send(response,200,{offers:normalizeStoredOffers(offersRes.rows)});
+    }
     if(request.method==="POST"&&url.pathname==="/api/sessions"){
       const role=normalizeRoleId(actor.role_id);
       if(!["role-waiter","role-manager","role-admin","role-owner","role-cashier"].includes(role))return send(response,403,{error:"FORBIDDEN"});
@@ -343,22 +370,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
           "SELECT id,code,name,offer_type,status,priority,data FROM anchor_local_offers WHERE tenant_id=$1 AND COALESCE(status,'ACTIVE')<>'ARCHIVED'",
           [actor.tenant_id]
         );
-        const activeOffers=[];
-        for(const row of offersRes.rows){
-          try{
-            const stored=(row.data&&typeof row.data==="object")?row.data:{};
-            activeOffers.push(normalizeOffer({
-              ...stored,
-              id:row.id,
-              code:row.code||stored.code||null,
-              name:row.name||stored.name||"",
-              type:stored.type||row.offer_type,
-              offerType:stored.offerType||row.offer_type,
-              status:row.status||stored.status||"ACTIVE",
-              priority:row.priority??stored.priority??0
-            }));
-          }catch{ /* Skip malformed offers; ordering must never fail on bad promo data. */ }
-        }
+        const activeOffers=normalizeStoredOffers(offersRes.rows);
         const offerNow=new Date();
         const normalized=lines.map((line,index)=>{
           const item=byCode.get(String(line.itemCode));const qty=Number(line.quantity??line.qty);

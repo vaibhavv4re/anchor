@@ -133,8 +133,10 @@ export class CashierEmergencyBillModal {
   addMenuItem(item) {
     const variantId = item.selectedVariantId || item.variantId || null;
     const key = `${item.id || item.itemId || item.itemCode}::${variantId || 'BASE'}`;
+    // BOGO offers carry addQuantity = bundle size so one tap lands the full deal.
+    const addQty = Math.max(1, parseInt(item.addQuantity, 10) || 1);
     const existing = this.items.find(i => i.cartKey === key);
-    if (existing) existing.quantity += 1;
+    if (existing) existing.quantity += addQty;
     else {
       const fiscal = fiscalMetadata(item, item.category);
       const price = Number(item.price || item.sellingPrice) || 0;
@@ -146,7 +148,7 @@ export class CashierEmergencyBillModal {
         name: item.name,
         price,
         originalPrice: price,
-        quantity: 1,
+        quantity: addQty,
         selectedVariantId: variantId,
         selectedVariantName: item.selectedVariantName || item.variantName || null,
         isCustom: false,

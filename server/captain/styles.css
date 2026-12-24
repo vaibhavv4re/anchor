@@ -120,6 +120,14 @@ button { font: inherit; cursor: pointer; border: none; color: inherit; }
 .menu-card:active { border-color: var(--accent); transform: scale(0.98); }
 .menu-card strong { font-size: 0.94rem; line-height: 1.25; }
 .menu-card .price { font-weight: 800; color: var(--accent); font-size: 0.95rem; }
+.menu-card.has-offer { border-color: rgba(16, 185, 129, 0.65); }
+.menu-card-price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+.offer-badge { display: inline-block; margin-top: 4px; padding: 2px 7px; border-radius: 999px; font-size: 0.68rem; font-weight: 800; color: #065f46; background: #a7f3d0; border: 1px solid #34d399; }
+.offer-strike { font-size: 0.78rem; color: var(--muted); text-decoration: line-through; font-weight: 700; }
+.offer-bundle { width: 100%; font-size: 0.7rem; color: #fcd34d; font-weight: 800; }
+.offer-chip { display: inline-block; margin-top: 3px; padding: 2px 7px; border-radius: 6px; font-size: 0.7rem; font-weight: 800; color: #065f46; background: #a7f3d0; border: 1px solid #34d399; }
+.offer-pending { display: inline-block; margin-top: 4px; padding: 2px 7px; border-radius: 6px; font-size: 0.7rem; font-weight: 800; color: #92400e; background: #fef3c7; border: 1px solid #f59e0b; }
+.draft-offer-summary { margin-top: 8px; padding: 6px 8px; border-radius: 8px; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.45); color: #6ee7b7; font-size: 0.78rem; font-weight: 800; }
 
 .order-cart-pane {
   display: flex; flex-direction: column; min-height: 0; background: var(--surface);
