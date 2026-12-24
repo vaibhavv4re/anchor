@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart TD
-    A["Download Release from GitHub<br/>(lan-v1.0.0-rc.3)"] --> B["PC 1: Main Server PC<br/>1. Install Node.js 22 LTS<br/>2. Unzip AnchorLAN-Server zip<br/>3. Double-click INSTALL-SERVER.bat"]
+    A["Download Release from GitHub<br/>(lan-v1.0.0-rc.3)"] --> B["PC 1: Main Server PC<br/>1. Install Node.js 22.21.1 LTS<br/>2. Unzip AnchorLAN-Server zip<br/>3. Double-click INSTALL-SERVER.bat"]
     B --> B1["Auto-installs PostgreSQL 16.8<br/>(Prompt password or press Enter to auto-generate)"]
     B1 --> B2["Opens Firewall (4100) + LAN Access<br/>+ Optional Backup Restore (.dump)"]
     B2 --> B3["Registers Auto-Start Services<br/>(AnchorLANServer + Daily Backup)"]
@@ -26,7 +26,7 @@ Download from **GitHub → Releases → `lan-v1.0.0-rc.3`** (or copy onto a USB 
 
 | Machine | What to Install | Browser Link After Setup |
 | :--- | :--- | :--- |
-| **PC 1 — Main Server PC** (Cashier or Back-Office, 1 PC only) | 1. **Node.js 22 LTS** (prerequisite)<br/>2. **`AnchorLAN-Server-<ver>.zip`** *(+ `AnchorPrintAgent-<ver>.zip` if a USB printer is attached here)* | `http://127.0.0.1:4100/app`<br/>`http://127.0.0.1:4100/printers` |
+| **PC 1 — Main Server PC** (Cashier or Back-Office, 1 PC only) | 1. **Node.js 22.21.1 LTS** (prerequisite)<br/>2. **`AnchorLAN-Server-<ver>.zip`** *(+ `AnchorPrintAgent-<ver>.zip` if a USB printer is attached here)* | `http://127.0.0.1:4100/app`<br/>`http://127.0.0.1:4100/printers` |
 | **PC 2 — Kitchen PC** (with Kitchen TVS printer) | **`AnchorPrintAgent-<ver>.zip`** only *(no Node.js, no PostgreSQL)* | `http://<Main-PC-IP>:4100/app` |
 | **PC 3 — Bar PC** (with Bar TVS printer) | **`AnchorPrintAgent-<ver>.zip`** only *(no Node.js, no PostgreSQL)* | `http://<Main-PC-IP>:4100/app` |
 | **Waiter Phones / Tablets** | **Nothing to install** | `http://<Main-PC-IP>:4100/captain` |
@@ -37,10 +37,10 @@ Download from **GitHub → Releases → `lan-v1.0.0-rc.3`** (or copy onto a USB 
 
 ## 3. Prerequisite — Install Node.js (Main Server PC ONLY)
 
-**Required version:** **Node.js 22 LTS** (minimum supported: **Node.js 20.x LTS**, 64-bit Windows `.msi`).
+**Required version:** **Node.js 22.21.1 LTS** (supported line: **Node 22.x**, minimum **22.21.1**, 64-bit Windows `.msi`).
 
 1. Open Chrome/Edge on the **Main Server PC** and go to **`https://nodejs.org`**.
-2. Click the green **Download Node.js (LTS)** button (64-bit `.msi` installer).
+2. Download the **Node.js 22.21.1 LTS** (or later 22.x patch) 64-bit `.msi` installer.
 3. Double-click the downloaded `.msi` file:
    - Click **Next** → accept the license → **Next**.
    - **Important:** Keep the default install folder: **`C:\Program Files\nodejs\`** *(do NOT install inside a user folder, nvm, or fnm — the Windows auto-start service runs as `SYSTEM` and needs the system-wide path)*.
@@ -50,7 +50,7 @@ Download from **GitHub → Releases → `lan-v1.0.0-rc.3`** (or copy onto a USB 
    node -v
    where.exe node
    ```
-   - `node -v` should show `v22.x.x` (or `v20.x.x`+).
+   - `node -v` should show `v22.21.1` (or a later 22.x patch).
    - `where.exe node` should show `C:\Program Files\nodejs\node.exe`.
 
 ---

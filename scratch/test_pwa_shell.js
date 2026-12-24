@@ -55,17 +55,21 @@ check('manifest icon files exist and are real PNGs', () => {
   }
 });
 
-// 2. index.html wiring.
-check('index.html links manifest, theme-color and SW registration', () => {
+// 2. index.html wiring and module-based service worker registration.
+check('index.html links manifest, theme-color and module-based SW registration', () => {
   const html = read('index.html');
   for (const needle of [
     'rel="manifest"',
     'name="theme-color"',
     'apple-mobile-web-app-capable',
     'apple-touch-icon',
-    "navigator.serviceWorker.register('/sw.js')"
+    '<script type="module" src="./restaurantos/frontend/sw-register.js"></script>'
   ]) {
     if (!html.includes(needle)) throw new Error(`missing: ${needle}`);
+  }
+  const register = read('restaurantos/frontend/sw-register.js');
+  if (!register.includes('navigator.serviceWorker.register("/sw.js")')) {
+    throw new Error('sw-register.js must register /sw.js');
   }
 });
 

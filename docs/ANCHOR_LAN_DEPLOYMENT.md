@@ -137,7 +137,7 @@ Anchor LAN must be distributed as a self-contained offline Windows installer so 
 ### 11.1 Redistribution & Packaging Choices
 
 - **PostgreSQL Redistribution License:** The permissive PostgreSQL License permits bundling official Windows x64 binaries (`pgsql/bin/`, `pgsql/lib/`, `pgsql/share/`) inside commercial/proprietary installers with no royalties or copyleft obligations, provided `THIRD_PARTY_NOTICES.txt` includes the PostgreSQL copyright notice.
-- **Bundled Runtime:** Official EDB PostgreSQL Windows x64 ZIP archive + Microsoft VC++ x64 Redistributable (`vc_redist.x64.exe /install /quiet /norestart`) + Node.js 20+ runtime.
+- **Bundled Runtime:** Official EDB PostgreSQL Windows x64 ZIP archive + Microsoft VC++ x64 Redistributable (`vc_redist.x64.exe /install /quiet /norestart`) + Node.js 22.21.1+ runtime (Node 22.x).
 - **Installer Technology:** **Inno Setup 6** (single offline `.exe` installer with Pascal `[Code]` lifecycle orchestration and silent `/VERYSILENT` upgrade support; WiX Toolset v4 remains an option if MSI/GPO is needed later).
 
 ### 11.2 Directory Separation (Immutable App vs Persistent Data)

@@ -318,15 +318,26 @@ test("Cancelling all queued lines in an order marks order_status='CANCELLED' and
             }]
           };
         }
-        if (s.includes("SELECT id,status FROM anchor_local_tickets")) {
-          return { rowCount: 1, rows: [{ id: "tkt_1", status: "QUEUED" }] };
+        if (s.includes("FROM anchor_local_tickets")) {
+          return {
+            rowCount: 1,
+            rows: [{
+              id: "tkt_1",
+              station: "KITCHEN",
+              status: "QUEUED",
+              payload: {
+                id: "tkt_1",
+                items: [{ id: "line_1", itemCode: "FOOD1", itemName: "Paneer Tikka", quantity: 1, unitPrice: 250, routing: "KITCHEN_LINE" }]
+              }
+            }]
+          };
         }
         if (s.includes("UPDATE anchor_local_orders SET order_status=")) {
           updatedOrderStatus = params[0];
           return { rowCount: 1, rows: [] };
         }
-        if (s.includes("UPDATE anchor_local_tickets SET status='CANCELLED'")) {
-          cancelledTicket = true;
+        if (s.includes("UPDATE anchor_local_tickets SET status=")) {
+          if (params[0] === "CANCELLED" || s.includes("status='CANCELLED'")) cancelledTicket = true;
           return { rowCount: 1, rows: [] };
         }
         return { rowCount: 0, rows: [] };

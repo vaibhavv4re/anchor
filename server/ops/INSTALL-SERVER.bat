@@ -30,7 +30,7 @@ if exist "%ROOT%server\ops\bootstrap-postgres.ps1" (
 where node >nul 2>&1
 if %errorlevel% neq 0 (
   echo [ERROR] Node.js is NOT installed on this PC.
-  echo Please install Node.js 22 LTS ^(Windows Installer .msi, 64-bit^) from https://nodejs.org
+  echo Please install Node.js 22.21.1 LTS ^(Node 22.x, Windows Installer .msi, 64-bit^) from https://nodejs.org
   echo Keep the default install folder ^(C:\Program Files\nodejs\^), then double-click this file again.
   echo.
   pause

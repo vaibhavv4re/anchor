@@ -27,7 +27,7 @@ Follow Steps **1 → 9** in exact order. Do not skip the **✅ Verify** checkpoi
   npm install --prefix server
   ```
 - **✅ Verify:**
-  - `node -v` prints **v20.x or newer**.
+  - `node -v` prints **v22.21.1 or a later 22.x patch**.
   - `npm install --prefix server` completes with exit code `0`.
 
 ### Step 2 — Bootstrap Local PostgreSQL 16.8 & Database
