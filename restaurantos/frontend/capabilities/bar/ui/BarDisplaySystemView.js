@@ -32,6 +32,14 @@ import { platformEventBus } from '../../../../../businessos/platform/events/plat
 import { BAR_COCKTAIL_CODES } from '../../../../../businessos/platform/bar/barConsumptionMapping.js';
 import { printProductionTicket } from '../../../shared/printing/standardPrint.js';
 
+// A BOT leaves the board once every active line is SERVED. Checking item status
+// as well as ticket.status keeps stale ticket headers from lingering.
+function isFullyServedTicket(ticket = {}) {
+  if (String(ticket.status || '').toUpperCase() === 'SERVED') return true;
+  const activeItems = (ticket.items || []).filter(i => i && String(i.status || i.itemStatus || '').toUpperCase() !== 'CANCELLED' && !i.cancelled);
+  return activeItems.length > 0 && activeItems.every(i => String(i.itemStatus || i.status || '').toUpperCase() === 'SERVED');
+}
+
 export class BarDisplaySystemView {
   constructor(deps = {}) {
     this.container = null;
@@ -613,16 +621,19 @@ export class BarDisplaySystemView {
     if (!this.container) return;
 
     const tickets = this.getBarTickets();
-    const queued = tickets.filter(t => t.status === 'QUEUED');
-    const preparing = tickets.filter(t => t.status === 'PREPARING' || t.status === 'PARTIALLY_READY');
-    const ready = tickets.filter(t => t.status === 'READY');
+    // SERVED tickets are done: drop them from every board tab (including ALL),
+    // matching KDS behaviour where fully served KOTs leave the display.
+    const activeTickets = tickets.filter(t => String(t.status || '').toUpperCase() !== 'CANCELLED' && !isFullyServedTicket(t));
+    const queued = activeTickets.filter(t => t.status === 'QUEUED');
+    const preparing = activeTickets.filter(t => t.status === 'PREPARING' || t.status === 'PARTIALLY_READY');
+    const ready = activeTickets.filter(t => t.status === 'READY');
 
     // Tab filter
-    let visibleTickets = tickets;
+    let visibleTickets = activeTickets;
     if (this.selectedStatusTab === 'ATTENTION') visibleTickets = queued;
     else if (this.selectedStatusTab === 'PREPARING') visibleTickets = preparing;
     else if (this.selectedStatusTab === 'READY') visibleTickets = ready;
-    else if (this.selectedStatusTab === 'ALL') visibleTickets = tickets.filter(t => t.status !== 'CANCELLED');
+    else if (this.selectedStatusTab === 'ALL') visibleTickets = activeTickets;
 
     // Search query filter
     if (this.searchQuery.trim()) {
@@ -637,7 +648,7 @@ export class BarDisplaySystemView {
     }
 
     // Speed Rail aggregation (from active non-served tickets)
-    const speedRailItems = this.getSpeedRailAggregation(tickets);
+    const speedRailItems = this.getSpeedRailAggregation(activeTickets);
 
     // Open cancellation requests for the BAR station, keyed by affected BOT ticket.
     const tenantId = this._getTenantId();

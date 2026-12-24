@@ -18,6 +18,14 @@ import { offlineStore } from '../../../../../businessos/platform/offline_store/o
 import { platformEventBus } from '../../../../../businessos/platform/events/platformEvents.js';
 import { printProductionTicket } from '../../../shared/printing/standardPrint.js';
 
+// A ticket leaves the board once every active line is SERVED. Checking item
+// status as well as ticket.status keeps stale ticket headers from lingering.
+function isFullyServedTicket(ticket = {}) {
+  if (String(ticket.status || '').toUpperCase() === 'SERVED') return true;
+  const activeItems = (ticket.items || []).filter(i => i && String(i.status || i.itemStatus || '').toUpperCase() !== 'CANCELLED' && !i.cancelled);
+  return activeItems.length > 0 && activeItems.every(i => String(i.itemStatus || i.status || '').toUpperCase() === 'SERVED');
+}
+
 export class KitchenDisplaySystemView {
   constructor(deps = {}) {
     this.container = null;
@@ -235,7 +243,7 @@ export class KitchenDisplaySystemView {
    */
   _computeRenderSignature(tenantId) {
     const allTickets = orderModel.getAllTickets(tenantId) || [];
-    const kitchenTickets = allTickets.filter(t => t.destination === 'KITCHEN' && t.status !== 'SERVED' && t.status !== 'CANCELLED');
+    const kitchenTickets = allTickets.filter(t => t.destination === 'KITCHEN' && String(t.status || '').toUpperCase() !== 'CANCELLED' && !isFullyServedTicket(t));
     const tSig = kitchenTickets.map(t => {
       const items = (t.items || []).map(i => `${i.lineItemId || i.itemId}=${i.itemStatus || i.status || ''}${(i.notes && String(i.notes).trim()) ? '~' : ''}`).join(',');
       return `${t.ticketId || t.id}:${t.status}:${items}`;
@@ -261,7 +269,7 @@ export class KitchenDisplaySystemView {
 
     // 1. Fetch live tickets
     const allTickets = orderModel.getAllTickets(tenantId) || [];
-    const kitchenTickets = allTickets.filter(t => t.destination === 'KITCHEN' && t.status !== 'SERVED' && t.status !== 'CANCELLED');
+    const kitchenTickets = allTickets.filter(t => t.destination === 'KITCHEN' && String(t.status || '').toUpperCase() !== 'CANCELLED' && !isFullyServedTicket(t));
 
     // 1b. Open cancellation requests for this station, keyed by affected ticket.
     const pendingCxls = cancellationModel.getPendingRequests('KITCHEN', tenantId);

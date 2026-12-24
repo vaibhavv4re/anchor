@@ -16,6 +16,25 @@ const ALLOWED_PATCH_ROLES = new Set([
 ]);
 
 /**
+ * Keep the ticket copy embedded in its parent order's payload in sync with the
+ * authoritative anchor_local_tickets row. KDS/BDS read embedded order tickets
+ * first (orderModel.getAllTickets), so a stale embed keeps served tickets on
+ * station screens even when the ticket row itself is already SERVED.
+ */
+function patchEmbeddedOrderTickets(orderPayload, ticketRowId, patchFn) {
+  const tickets = Array.isArray(orderPayload?.tickets) ? orderPayload.tickets : null;
+  if (!tickets) return null;
+  let changed = false;
+  const updated = tickets.map((tk) => {
+    if (!tk || typeof tk !== "object") return tk;
+    if (String(tk.ticketId || tk.id || "") !== String(ticketRowId)) return tk;
+    changed = true;
+    return patchFn(tk);
+  });
+  return changed ? updated : null;
+}
+
+/**
  * Authoritative ticket state-machine transition service.
  * Used by both POST /api/production/tickets/:id/state and PATCH /api/tickets/:id
  * so role enforcement, transition rules, inventory consumption, and audit events
@@ -111,9 +130,25 @@ export async function transitionTicketState(client, {
           ? { ...oi, status: "SERVED", itemStatus: "SERVED", servedAt: nowIso, servedBy: actor.staff_id }
           : oi
       );
+      // Mirror the line serve into the embedded ticket so station displays drop it.
+      const oTickets = patchEmbeddedOrderTickets(oPayload, ticket.id, (tk) => {
+        const tkItems = Array.isArray(tk.items)
+          ? tk.items.map((ti) =>
+              String(ti?.id || ti?.lineItemId || "") === String(lineId)
+                ? { ...ti, status: "SERVED", itemStatus: "SERVED", servedAt: nowIso, servedBy: actor.staff_id }
+                : ti
+            )
+          : tk.items;
+        return { ...tk, status: nextTicketStatus, items: tkItems, updatedAt: nowIso, updatedBy: actor.staff_id };
+      });
       await client.query(
         "UPDATE anchor_local_orders SET payload=$1::jsonb,updated_at=NOW() WHERE id=$2 AND tenant_id=$3",
-        [JSON.stringify({ ...oPayload, items: oItems }), ordRes.rows[0].id, tenantId]
+        [JSON.stringify({
+          ...oPayload,
+          items: oItems,
+          ...(oTickets ? { tickets: oTickets } : {}),
+          updatedAt: nowIso
+        }), ordRes.rows[0].id, tenantId]
       );
     }
 
@@ -137,23 +172,48 @@ export async function transitionTicketState(client, {
           : { ...ti, status: "SERVED", itemStatus: "SERVED", servedAt: nowIso, servedBy: actor.staff_id }
       );
       nextTPayload = { ...nextTPayload, items: tItems };
-      const servedIds = new Set(tItems.filter((ti) => ti.status !== "CANCELLED" && !ti.cancelled).map((ti) => String(ti.id || ti.lineItemId || "")));
-      const ordRes = await client.query(
-        "SELECT id,payload FROM anchor_local_orders WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
-        [ticket.order_id, tenantId]
+    }
+
+    // Keep the parent order's items and embedded ticket copies in sync with the
+    // ticket row (station displays read embedded order tickets).
+    const ordRes = await client.query(
+      "SELECT id,payload FROM anchor_local_orders WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
+      [ticket.order_id, tenantId]
+    );
+    if (ordRes.rowCount) {
+      const oPayload = ordRes.rows[0].payload || {};
+      const oItems = Array.isArray(oPayload.items) ? oPayload.items : [];
+      const embedItems = (statusChanged && targetStatus === "SERVED") || Array.isArray(patchBody?.items)
+        ? (Array.isArray(nextTPayload.items) ? nextTPayload.items : null)
+        : null;
+      const servedIds = new Set(
+        embedItems
+          ? embedItems.filter((ti) => ti.status !== "CANCELLED" && !ti.cancelled).map((ti) => String(ti.id || ti.lineItemId || ""))
+          : []
       );
-      if (ordRes.rowCount) {
-        const oPayload = ordRes.rows[0].payload || {};
-        const oItems = (Array.isArray(oPayload.items) ? oPayload.items : []).map((oi) =>
-          servedIds.has(String(oi.id || oi.lineItemId || ""))
-            ? { ...oi, status: "SERVED", itemStatus: "SERVED", servedAt: nowIso, servedBy: actor.staff_id }
-            : oi
-        );
-        await client.query(
-          "UPDATE anchor_local_orders SET payload=$1::jsonb,updated_at=NOW() WHERE id=$2 AND tenant_id=$3",
-          [JSON.stringify({ ...oPayload, items: oItems }), ordRes.rows[0].id, tenantId]
-        );
-      }
+      const nextOItems = (statusChanged && targetStatus === "SERVED")
+        ? oItems.map((oi) =>
+            servedIds.has(String(oi.id || oi.lineItemId || ""))
+              ? { ...oi, status: "SERVED", itemStatus: "SERVED", servedAt: nowIso, servedBy: actor.staff_id }
+              : oi
+          )
+        : oItems;
+      const oTickets = patchEmbeddedOrderTickets(oPayload, ticket.id, (tk) => ({
+        ...tk,
+        status: targetStatus,
+        ...(embedItems ? { items: embedItems } : {}),
+        updatedAt: nowIso,
+        updatedBy: actor.staff_id
+      }));
+      await client.query(
+        "UPDATE anchor_local_orders SET payload=$1::jsonb,updated_at=NOW() WHERE id=$2 AND tenant_id=$3",
+        [JSON.stringify({
+          ...oPayload,
+          items: nextOItems,
+          ...(oTickets ? { tickets: oTickets } : {}),
+          updatedAt: nowIso
+        }), ordRes.rows[0].id, tenantId]
+      );
     }
 
     await client.query(
