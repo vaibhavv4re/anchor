@@ -409,8 +409,8 @@ class OrderModel {
   /**
    * Update status of an entire KOT/BOT ticket
    */
-  updateTicketStatus(ticketId, status, tenantId = null) {
-    return productionRoutingEngine.updateTicketStatus(ticketId, status, tenantId);
+  updateTicketStatus(ticketId, status, tenantId = null, options = {}) {
+    return productionRoutingEngine.updateTicketStatus(ticketId, status, tenantId, options);
   }
 
   /**

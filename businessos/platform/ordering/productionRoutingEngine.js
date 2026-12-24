@@ -536,7 +536,7 @@ class ProductionRoutingEngine {
    * @param {string|null} tenantId
    * @returns {Object|null}
    */
-  updateTicketStatus(ticketId, newStatus, tenantId = null) {
+  updateTicketStatus(ticketId, newStatus, tenantId = null, options = {}) {
     const targetTenantId = tenantId || (typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}').tenantId : null);
     const now = new Date().toISOString();
 
@@ -613,6 +613,13 @@ class ProductionRoutingEngine {
         if (!updatedTicket) updatedTicket = orderTickets[matchIdx];
       } else if (updatedTicket) {
         orderTickets.push(updatedTicket);
+      }
+
+      // Reopening a SERVED ticket (BDS undo / restore-to-ready) is the only way a
+      // ticket may leave a terminal state; flag it so the server merge allows it.
+      orderTickets.forEach(t => { if (t && t._reopen) delete t._reopen; });
+      if (options.allowReopen && newStatus === 'READY' && matchIdx >= 0) {
+        orderTickets[matchIdx]._reopen = true;
       }
 
       // Synchronize matching items in targetOrder.items

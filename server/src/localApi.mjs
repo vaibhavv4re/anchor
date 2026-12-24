@@ -27,7 +27,7 @@ import {
 } from "./services/printService.mjs";
 import { listCollection, upsertCollectionRecord, deleteCollectionRecord, SUPPORTED_COLLECTIONS } from "./services/collectionRouter.mjs";
 import { canAccessCollection } from "./security/collectionPermissions.mjs";
-import { transitionTicketState } from "./services/ticketStateService.mjs";
+import { transitionTicketState, mergeOrderPatchTickets, mergeOrderPatchItems, reopenedLineIdsFromTickets, reconcileOrderTicketState } from "./services/ticketStateService.mjs";
 import { readSyncConfig } from "./syncConfig.mjs";
 import { SYNC_TABLES } from "./syncManifest.mjs";
 import { runSyncCycle, runOutboxSyncCycle } from "./syncWorker.mjs";
@@ -451,7 +451,19 @@ export function createLocalApi(database, { realtime = null } = {}) {
         const prev=cur.rows[0];
         const prevPayload=(prev.payload&&typeof prev.payload==="object")?prev.payload:{};
         const nextStatus=String(body.orderStatus||body.status||prev.order_status||"CONFIRMED");
-        const nextPayload={...prevPayload,...body,id:orderId,orderStatus:nextStatus,status:nextStatus,updatedAt:new Date().toISOString()};
+        // A PATCH carries a whole-order snapshot from a client cache. Merge it with the
+        // persisted ticket rows/items so stale snapshots cannot resurrect SERVED lines,
+        // undo CANCELLED lines, or drop ticket copies they have not seen yet.
+        const existingTkRows=await client.query("SELECT id,status,payload FROM anchor_local_tickets WHERE tenant_id=$1 AND order_id=$2",[actor.tenant_id,orderId]);
+        const incomingTickets=Array.isArray(body.tickets)?body.tickets:(Array.isArray(prevPayload.tickets)?prevPayload.tickets:null);
+        const reopenedLineIds=reopenedLineIdsFromTickets(incomingTickets||[]);
+        const mergedTickets=mergeOrderPatchTickets({prevPayload,incomingTickets,existingTicketRows:existingTkRows.rows});
+        const ticketsForPayload=mergedTickets.length?mergedTickets:(Array.isArray(prevPayload.tickets)?prevPayload.tickets:[]);
+        const prevItems=Array.isArray(prevPayload.items)?prevPayload.items:[];
+        const hasItems=Array.isArray(prevPayload.items)||Array.isArray(body.items);
+        const incomingItems=Array.isArray(body.items)?body.items:(Array.isArray(prevPayload.items)?prevPayload.items:[]);
+        const mergedItems=hasItems?mergeOrderPatchItems({prevItems,incomingItems,reopenedLineIds}):prevPayload.items;
+        const nextPayload={...prevPayload,...body,id:orderId,orderStatus:nextStatus,status:nextStatus,...(hasItems?{items:mergedItems}:{}),tickets:ticketsForPayload,updatedAt:new Date().toISOString()};
         await client.query(
           "UPDATE anchor_local_orders SET order_status=$1,payload=$2::jsonb,updated_at=NOW() WHERE tenant_id=$3 AND id=$4",
           [nextStatus,JSON.stringify(nextPayload),actor.tenant_id,orderId]
@@ -779,21 +791,27 @@ export function createLocalApi(database, { realtime = null } = {}) {
         if(!ordRes.rowCount)throw httpError(404,"ORDER_NOT_FOUND");
         const payload=ordRes.rows[0].payload||{};
         const items=Array.isArray(payload.items)?payload.items:[];
-        const line=items.find(it=>it.id===body.lineId);
+        const line=items.find(it=>String(it.id||it.lineItemId||"")===String(body.lineId));
         if(!line)throw httpError(404,"ORDER_LINE_NOT_FOUND");
         if(line.status==="CANCELLED")return {status:"CANCELLED",lineId:line.id,replayed:true};
         const station=String(line.routing||"").toUpperCase().includes("BAR")?"BAR":"KITCHEN";
-        const tRes=await client.query("SELECT id,status FROM anchor_local_tickets WHERE order_id=$1 AND tenant_id=$2 AND station=$3 FOR UPDATE",[ordRes.rows[0].id,actor.tenant_id,station]);
-        const ticketStatus=tRes.rowCount?tRes.rows[0].status:"QUEUED";
+        const tRes=await client.query("SELECT id,station,status,payload FROM anchor_local_tickets WHERE order_id=$1 AND tenant_id=$2 FOR UPDATE",[ordRes.rows[0].id,actor.tenant_id]);
+        const stationRow=tRes.rows.find(r=>String(r.station||"").toUpperCase()===station)||tRes.rows[0]||null;
+        const ticketStatus=stationRow?String(stationRow.status||"QUEUED").toUpperCase():"QUEUED";
         if(ticketStatus==="QUEUED"||["role-manager","role-admin","role-owner"].includes(role)){
           line.status="CANCELLED";line.cancelled=true;line.cancelReason=reasonCode;
           const activeLines=items.filter(i=>i.status!=="CANCELLED"&&!i.cancelled);
           const activeSub=activeLines.reduce((s,i)=>s+Number(i.quantity)*Number(i.unitPrice),0);
           const nextOrderStatus=activeLines.length===0?"CANCELLED":(payload.orderStatus||"CONFIRMED");
+          // Mirror the cancelled line into the embedded tickets and ticket rows.
+          const reconciled=reconcileOrderTicketState({...payload,orderStatus:nextOrderStatus,status:nextOrderStatus,items,subtotal:Number(activeSub.toFixed(2))},new Map(tRes.rows.map(r=>[String(r.id),r])));
           await client.query(
             "UPDATE anchor_local_orders SET order_status=$1,payload=$2::jsonb,subtotal=$3,updated_at=NOW() WHERE id=$4",
-            [nextOrderStatus,JSON.stringify({...payload,orderStatus:nextOrderStatus,status:nextOrderStatus,items,subtotal:Number(activeSub.toFixed(2))}),activeSub,ordRes.rows[0].id]
+            [nextOrderStatus,JSON.stringify(reconciled.payload),activeSub,ordRes.rows[0].id]
           );
+          for(const upd of reconciled.ticketRowUpdates){
+            await client.query("UPDATE anchor_local_tickets SET status=$1,payload=$2::jsonb,updated_at=NOW() WHERE id=$3 AND tenant_id=$4",[upd.status,JSON.stringify(upd.payload),upd.id,actor.tenant_id]);
+          }
           if(activeLines.length===0&&tRes.rowCount){
             await client.query("UPDATE anchor_local_tickets SET status='CANCELLED',updated_at=NOW() WHERE order_id=$1 AND tenant_id=$2 AND status='QUEUED'",[ordRes.rows[0].id,actor.tenant_id]);
           }
@@ -804,7 +822,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
         await client.query(
           `INSERT INTO anchor_local_cancellation_requests (id,tenant_id,session_id,order_id,order_line_id,ticket_id,station,item_code,item_name,quantity,status,reason_code)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'REQUESTED',$11)`,
-          [reqId,actor.tenant_id,ordRes.rows[0].session_id,ordRes.rows[0].id,line.id,tRes.rows[0]?.id||null,station,line.itemCode,line.itemName,line.quantity,reasonCode]);
+          [reqId,actor.tenant_id,ordRes.rows[0].session_id,ordRes.rows[0].id,line.id,stationRow?.id||null,station,line.itemCode,line.itemName,line.quantity,reasonCode]);
         return {status:"CANCELLATION_REQUESTED",requestId:reqId,lineId:line.id,station};
       });
       emit(actor.tenant_id,"ORDER_UPDATED",{orderId:cancelLineMatch[1],...outcome});
@@ -849,11 +867,14 @@ export function createLocalApi(database, { realtime = null } = {}) {
         line.status="CANCELLED";line.cancelled=true;line.transferStatus="TRANSFERRED_OUT";
         line.transferredTo={sessionId:dstSess.id,tableCode:dstSess.table_code,transferId};
         const activeSub=items.filter(i=>i.status!=="CANCELLED"&&!i.cancelled).reduce((s,i)=>s+Number(i.quantity)*Number(i.unitPrice),0);
-        await client.query("UPDATE anchor_local_orders SET payload=$1::jsonb,subtotal=$2,updated_at=NOW() WHERE id=$3",[JSON.stringify({...payload,items,subtotal:Number(activeSub.toFixed(2))}),activeSub,srcOrd.id]);
-        if(tRes.rowCount){
-          const tPayload=tRes.rows[0].payload||{};
-          const tItems=(Array.isArray(tPayload.items)?tPayload.items:[]).map(ti=>String(ti.id||ti.lineItemId)===String(body.lineId)?{...ti,status:"CANCELLED",cancelled:true,transferStatus:"TRANSFERRED_OUT"}:ti);
-          await client.query("UPDATE anchor_local_tickets SET payload=$1::jsonb,updated_at=NOW() WHERE id=$2",[JSON.stringify({...tPayload,items:tItems}),tRes.rows[0].id]);
+        // Mirror the transferred-out line into the source order's embedded ticket and ticket row.
+        const markTransferred=(itemsList)=>(Array.isArray(itemsList)?itemsList:[]).map(ti=>String(ti?.id||ti?.lineItemId||"")===String(line.id||body.lineId)?{...ti,status:"CANCELLED",itemStatus:"CANCELLED",cancelled:true,transferStatus:"TRANSFERRED_OUT"}:ti);
+        const srcReconciled=reconcileOrderTicketState({...payload,items,subtotal:Number(activeSub.toFixed(2))},new Map(tRes.rows.map(r=>[String(r.id),r])));
+        const srcTickets=(Array.isArray(srcReconciled.payload.tickets)?srcReconciled.payload.tickets:[]).map(tk=>({...tk,items:markTransferred(tk.items)}));
+        const srcPayload={...srcReconciled.payload,tickets:srcTickets};
+        await client.query("UPDATE anchor_local_orders SET payload=$1::jsonb,subtotal=$2,updated_at=NOW() WHERE id=$3",[JSON.stringify(srcPayload),activeSub,srcOrd.id]);
+        for(const upd of srcReconciled.ticketRowUpdates){
+          await client.query("UPDATE anchor_local_tickets SET status=$1,payload=$2::jsonb,updated_at=NOW() WHERE id=$3 AND tenant_id=$4",[upd.status,JSON.stringify({...upd.payload,items:markTransferred(upd.payload?.items)}),upd.id,actor.tenant_id]);
         }
 
         const newOrderId=randomUUID();
@@ -2170,6 +2191,39 @@ export function createLocalApi(database, { realtime = null } = {}) {
         database.query("SELECT * FROM anchor_local_bill_revisions WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 300",[actor.tenant_id]),
         database.query("SELECT * FROM anchor_local_payments WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 300",[actor.tenant_id])
       ]);
+      // Self-heal stale embedded tickets/ticket rows against the order lines the
+      // waiter served or cancelled, so KDS/BDS/captain stop showing ghost tickets.
+      const ticketRowById=new Map(tktRes.rows.map(r=>[String(r.id),{id:r.id,status:r.status,payload:r.payload}]));
+      const ticketRowView=new Map(tktRes.rows.map(r=>[String(r.id),r]));
+      const orderUpdates=[];
+      const ticketUpdates=new Map();
+      const nowIso=new Date().toISOString();
+      for(let i=0;i<ordRes.rows.length;i++){
+        const ord=ordRes.rows[i];
+        const rec=reconcileOrderTicketState(ord.payload||{},ticketRowById);
+        if(rec.orderChanged){
+          ordRes.rows[i]={...ord,payload:rec.payload};
+          orderUpdates.push({id:ord.id,payload:rec.payload});
+        }
+        for(const upd of rec.ticketRowUpdates){
+          ticketUpdates.set(String(upd.id),upd);
+          const liveRow=ticketRowView.get(String(upd.id));
+          if(liveRow){liveRow.status=upd.status;liveRow.payload=upd.payload;liveRow.updated_at=nowIso;}
+          ticketRowById.set(String(upd.id),{id:upd.id,status:upd.status,payload:upd.payload});
+        }
+      }
+      if(orderUpdates.length||ticketUpdates.size){
+        await database.transaction(async client=>{
+          for(const u of orderUpdates){
+            await client.query("UPDATE anchor_local_orders SET payload=$1::jsonb,updated_at=NOW() WHERE id=$2 AND tenant_id=$3",[JSON.stringify(u.payload),u.id,actor.tenant_id]);
+          }
+          for(const u of ticketUpdates.values()){
+            await client.query("UPDATE anchor_local_tickets SET status=$1,payload=$2::jsonb,updated_at=NOW() WHERE id=$3 AND tenant_id=$4",[u.status,JSON.stringify(u.payload),u.id,actor.tenant_id]);
+          }
+        }).catch(err=>{
+          errorLogService.record({level:"WARN",source:"ORDERS",code:"RECONCILE_PERSIST_ERROR",message:err.message,actorId:actor.staff_id,tenantId:actor.tenant_id,error:err});
+        });
+      }
       return send(response,200,{orders:ordRes.rows,tickets:tktRes.rows,billRevisions:revRes.rows,payments:payRes.rows});
     }
 

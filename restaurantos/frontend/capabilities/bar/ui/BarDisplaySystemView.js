@@ -488,7 +488,7 @@ export class BarDisplaySystemView {
     this.updateContent(false);
   }
 
-  handleTicketAction(ticketId, targetStatus) {
+  handleTicketAction(ticketId, targetStatus, options = {}) {
     const tenantId = this._getTenantId();
     const tickets = this.getBarTickets();
     const ticket = tickets.find(t => (t.ticketId === ticketId || t.id === ticketId));
@@ -501,7 +501,7 @@ export class BarDisplaySystemView {
     }
 
     // Authoritative ticket update through orderModel -> productionRoutingEngine
-    orderModel.updateTicketStatus(ticketId, targetStatus, tenantId);
+    orderModel.updateTicketStatus(ticketId, targetStatus, tenantId, options);
 
     this.broadcastTicketChange(ticketId, targetStatus);
     platformEventBus.publish('bot:status_changed', { ticketId, status: targetStatus });
@@ -600,7 +600,7 @@ export class BarDisplaySystemView {
         const tId = this.undoToast.ticketId;
         this.clearUndoToast();
         // Restore ticket back to READY via domain lifecycle
-        this.handleTicketAction(tId, 'READY');
+        this.handleTicketAction(tId, 'READY', { reopen: true });
       };
     }
 
@@ -1489,7 +1489,7 @@ export class BarDisplaySystemView {
         e.stopPropagation();
         const ticketId = btn.dataset.ticketId;
         this.showRecentBumpsDrawer = false;
-        this.handleTicketAction(ticketId, 'READY');
+        this.handleTicketAction(ticketId, 'READY', { reopen: true });
       });
     });
 
