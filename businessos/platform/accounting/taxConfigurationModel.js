@@ -501,19 +501,67 @@ export class TaxConfigurationModel {
    * shape that fills the existing revision/invoice fields (taxLines, charges,
    * cgstAmount, sgstAmount, grandTotal, ...) so every downstream consumer keeps
    * working unchanged. `isIntraState` defaults true (in-state restaurant dining).
+   *
+   * Discount records support two scopes:
+   *  - `scope: 'LINE'` + `lineItemId`: targeted at exactly one line (offers).
+   *    Applied to that line before tax, so it never leaks across FOOD/BAR.
+   *  - bill-scoped (default / no scope): spread as a ratio over the post-line
+   *    base, keeping legacy whole-bill waiter/cashier discounts unchanged.
    */
   computeBillTax({ items = [], discountRecords = [], config = null, isIntraState = true, tenantId = null, includeServiceCharge = true } = {}) {
     const cfg = config || this.getTaxConfiguration(tenantId);
     const lines = Array.isArray(items) ? items : [];
+    const allDiscounts = Array.isArray(discountRecords) ? discountRecords : [];
 
     const lineBase = (it) => parseFloat(it.lineTotal || it.total || ((parseFloat(it.price || 0)) * (parseInt(it.quantity || 1, 10)))) || 0;
+    const lineKey = (it) => (it && (it.lineItemId || it.lineId)) ? String(it.lineItemId || it.lineId) : null;
+    const isLineScoped = (rec) => String((rec && rec.scope) || '').toUpperCase() === 'LINE';
     const grossSales = Math.round(lines.reduce((s, it) => s + lineBase(it), 0) * 100) / 100;
-    const discountsTotal = Math.round((Array.isArray(discountRecords) ? discountRecords : []).reduce((s, d) => s + (parseFloat(d.discountAmount) || 0), 0) * 100) / 100;
+    const discountsTotal = Math.round(allDiscounts.reduce((s, d) => s + (parseFloat(d && d.discountAmount) || 0), 0) * 100) / 100;
     if (discountsTotal < 0) throw new Error('DISCOUNT_TOTAL_CANNOT_BE_NEGATIVE');
     if (discountsTotal > grossSales + 0.009) {
       throw new Error('TOTAL_DISCOUNTS_CANNOT_EXCEED_GROSS_SALES');
     }
-    const discountRatio = grossSales > 0 ? discountsTotal / grossSales : 0;
+
+    // Partition discounts: line-scoped records stay on their own line; the
+    // bill-scoped remainder is spread proportionally over the post-line base.
+    // With no line-scoped records the ratio equals the legacy
+    // discountsTotal / grossSales, so existing bills compute identically.
+    const lineDiscountByKey = new Map();
+    const billScopedRecords = [];
+    for (const rec of allDiscounts) {
+      const amount = parseFloat(rec && rec.discountAmount) || 0;
+      if (isLineScoped(rec)) {
+        const key = rec && rec.lineItemId ? String(rec.lineItemId) : '';
+        if (!key) throw new Error('LINE_DISCOUNT_REQUIRES_LINE_ITEM_ID');
+        if (amount < 0) throw new Error('DISCOUNT_TOTAL_CANNOT_BE_NEGATIVE');
+        lineDiscountByKey.set(key, Math.round(((lineDiscountByKey.get(key) || 0) + amount) * 100) / 100);
+      } else {
+        billScopedRecords.push(rec);
+      }
+    }
+    const lineKeyCounts = new Map();
+    for (const it of lines) {
+      const key = lineKey(it);
+      if (key) lineKeyCounts.set(key, (lineKeyCounts.get(key) || 0) + 1);
+    }
+    for (const key of lineDiscountByKey.keys()) {
+      const count = lineKeyCounts.get(key) || 0;
+      if (count === 0) throw new Error('LINE_DISCOUNT_TARGET_NOT_FOUND');
+      if (count > 1) throw new Error('LINE_DISCOUNT_TARGET_AMBIGUOUS');
+    }
+    const billScopedTotal = Math.round(billScopedRecords.reduce((s, d) => s + (parseFloat(d && d.discountAmount) || 0), 0) * 100) / 100;
+    if (billScopedTotal < 0) throw new Error('DISCOUNT_TOTAL_CANNOT_BE_NEGATIVE');
+    const lineMeta = lines.map((it) => {
+      const raw = lineBase(it);
+      const key = lineKey(it);
+      const requested = key ? (lineDiscountByKey.get(key) || 0) : 0;
+      if (requested > raw + 0.009) throw new Error('LINE_DISCOUNT_EXCEEDS_LINE_TOTAL');
+      const lineDiscount = Math.min(requested, raw);
+      return { raw, lineDiscount, afterLine: Math.round((raw - lineDiscount) * 100) / 100 };
+    });
+    const postLineBaseTotal = Math.round(lineMeta.reduce((s, m) => s + m.afterLine, 0) * 100) / 100;
+    const discountRatio = postLineBaseTotal > 0 ? billScopedTotal / postLineBaseTotal : 0;
 
     const lineTaxes = [];
     const taxBreakdownByCategory = {};
@@ -530,9 +578,11 @@ export class TaxConfigurationModel {
       BAR:  { cgst: 0, sgst: 0, igst: 0, vat: 0 }
     };
 
-    for (const it of lines) {
-      const raw = lineBase(it);
-      const lineTaxable = Math.round(raw * (1 - discountRatio) * 100) / 100;
+    for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+      const it = lines[lineIndex];
+      const meta = lineMeta[lineIndex];
+      const raw = meta.raw;
+      const lineTaxable = Math.round(meta.afterLine * (1 - discountRatio) * 100) / 100;
       const { categoryCode, rule } = this._resolveForLine(it, cfg);
       const tax = this._computeRuleTax(rule, lineTaxable, isIntraState);
       
@@ -572,10 +622,13 @@ export class TaxConfigurationModel {
       const sec = sections[secKey];
       sec.items.push({
         itemCode: it.itemCode || it.itemId || null,
+        lineItemId: lineKey(it),
         name: it.name || it.itemName || 'Menu Item',
         quantity: parseInt(it.quantity || it.qty || 1, 10),
         price: Math.round((parseFloat(it.price || it.unitPrice || it.sellingPrice || 0)) * 100) / 100,
         lineTotal: Math.round(raw * 100) / 100,
+        lineDiscount: Math.round(meta.lineDiscount * 100) / 100,
+        billDiscount: Math.round((meta.afterLine - lineTaxable) * 100) / 100,
         discount: Math.round((raw - lineTaxable) * 100) / 100,
         taxableAmount: lineTaxable,
         taxCategoryCode: categoryCode,
@@ -600,7 +653,7 @@ export class TaxConfigurationModel {
       bucket.vatAmount = Math.round((bucket.vatAmount + tax.vatAmount) * 100) / 100;
       bucket.totalTax = Math.round((bucket.totalTax + tax.totalTax) * 100) / 100;
 
-      lineTaxes.push({ itemCode: it.itemCode || it.itemId, name: it.name, taxCategoryCode: categoryCode, taxRuleCode: rule ? rule.code : 'TAX-EXEMPT', taxableAmount: lineTaxable, ...tax });
+      lineTaxes.push({ itemCode: it.itemCode || it.itemId, lineItemId: lineKey(it), name: it.name, taxCategoryCode: categoryCode, taxRuleCode: rule ? rule.code : 'TAX-EXEMPT', taxableAmount: lineTaxable, discount: Math.round((raw - lineTaxable) * 100) / 100, ...tax });
     }
 
     // Service charge on the entire discounted bill value (FOOD + BAR).

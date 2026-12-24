@@ -199,3 +199,137 @@ test('bill tax engine rejects total discounts greater than original gross sales'
     discountRecords: [{ discountAmount: 100.01 }]
   }), /TOTAL_DISCOUNTS_CANNOT_EXCEED_GROSS_SALES/);
 });
+
+test('line-scoped offer discount on a BAR line stays in the BAR section and leaves FOOD taxable untouched', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  const result = model.computeBillTax({
+    config,
+    includeServiceCharge: false,
+    items: [
+      { lineItemId: 'line_1', itemCode: 'FOOD-1', name: 'Food item', category: 'BREADS', price: 500, quantity: 1 },
+      { lineItemId: 'line_2', itemCode: 'COCKTAIL-1', name: 'Cocktail', category: 'COCKTAILS', price: 250, quantity: 2 }
+    ],
+    discountRecords: [
+      { discountType: 'OFFER_BOGO', source: 'OFFER', scope: 'LINE', lineItemId: 'line_2', discountAmount: 250 }
+    ]
+  });
+
+  const food = result.fiscalSections.find(section => section.section === 'FOOD');
+  const bar = result.fiscalSections.find(section => section.section === 'BAR');
+  assert.equal(result.grossSales, 1000);
+  assert.equal(result.discountsTotal, 250);
+  assert.equal(food.subtotal, 500);
+  assert.equal(food.discounts, 0);
+  assert.equal(food.taxableAmount, 500);
+  assert.equal(bar.subtotal, 500);
+  assert.equal(bar.discounts, 250);
+  assert.equal(bar.taxableAmount, 250);
+  assert.equal(bar.vatAmount, 25);
+  assert.equal(result.cgstAmount, 12.5);
+  assert.equal(result.sgstAmount, 12.5);
+  assert.equal(result.taxableAmount, 750);
+  assert.equal(result.grandTotal, 800);
+  assert.equal(bar.items[0].lineItemId, 'line_2');
+  assert.equal(bar.items[0].lineDiscount, 250);
+  assert.equal(bar.items[0].billDiscount, 0);
+  assert.equal(bar.items[0].discount, 250);
+  assert.equal(result.lineTaxes[1].lineItemId, 'line_2');
+  assert.equal(result.lineTaxes[1].discount, 250);
+});
+
+test('bill-scoped cashier discount applies to the post-offer base alongside line-scoped offer discounts', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  const result = model.computeBillTax({
+    config,
+    includeServiceCharge: false,
+    items: [
+      { lineItemId: 'line_1', itemCode: 'FOOD-1', category: 'BREADS', price: 500, quantity: 1 },
+      { lineItemId: 'line_2', itemCode: 'COCKTAIL-1', category: 'COCKTAILS', price: 250, quantity: 2 }
+    ],
+    discountRecords: [
+      { discountType: 'OFFER_BOGO', scope: 'LINE', lineItemId: 'line_2', discountAmount: 250 },
+      { discountType: 'CASHIER_PERCENTAGE', discountPercent: 10, discountBase: 750, discountAmount: 75 }
+    ]
+  });
+
+  const food = result.fiscalSections.find(section => section.section === 'FOOD');
+  const bar = result.fiscalSections.find(section => section.section === 'BAR');
+  assert.equal(result.grossSales, 1000);
+  assert.equal(result.discountsTotal, 325);
+  assert.equal(result.taxableAmount, 675);
+  assert.equal(food.taxableAmount, 450);
+  assert.equal(food.discounts, 50);
+  assert.equal(bar.taxableAmount, 225);
+  assert.equal(bar.discounts, 275);
+  assert.equal(bar.vatAmount, 22.5);
+  assert.equal(result.cgstAmount, 11.25);
+  assert.equal(result.sgstAmount, 11.25);
+  assert.equal(result.totalTax, 45);
+  assert.equal(result.grandTotal, 720);
+  assert.equal(bar.items[0].lineDiscount, 250);
+  assert.equal(bar.items[0].billDiscount, 25);
+});
+
+test('service charge is computed on the post-offer discounted base', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  const result = model.computeBillTax({
+    config,
+    includeServiceCharge: true,
+    items: [
+      { lineItemId: 'line_1', itemCode: 'FOOD-1', category: 'BREADS', price: 500, quantity: 1 },
+      { lineItemId: 'line_2', itemCode: 'COCKTAIL-1', category: 'COCKTAILS', price: 250, quantity: 2 }
+    ],
+    discountRecords: [
+      { discountType: 'OFFER_BOGO', scope: 'LINE', lineItemId: 'line_2', discountAmount: 250 }
+    ]
+  });
+
+  assert.equal(result.serviceChargeAmount, 37.5);
+  assert.equal(result.grandTotal, 837.5);
+});
+
+test('line-scoped discount records validate their target line', () => {
+  const config = model.getDefaultConfiguration('tenant-test');
+  const items = [{ lineItemId: 'line_1', itemCode: 'FOOD-1', category: 'BREADS', price: 500, quantity: 1 }];
+
+  assert.throws(() => model.computeBillTax({
+    config,
+    items,
+    discountRecords: [{ scope: 'LINE', lineItemId: 'missing', discountAmount: 100 }]
+  }), /LINE_DISCOUNT_TARGET_NOT_FOUND/);
+
+  assert.throws(() => model.computeBillTax({
+    config,
+    items,
+    discountRecords: [{ scope: 'LINE', discountAmount: 100 }]
+  }), /LINE_DISCOUNT_REQUIRES_LINE_ITEM_ID/);
+
+  assert.throws(() => model.computeBillTax({
+    config,
+    items: [
+      { lineItemId: 'line_1', itemCode: 'FOOD-1', category: 'BREADS', price: 500, quantity: 1 },
+      { lineItemId: 'line_2', itemCode: 'FOOD-2', category: 'BREADS', price: 500, quantity: 1 }
+    ],
+    discountRecords: [{ scope: 'LINE', lineItemId: 'line_1', discountAmount: 500.01 }]
+  }), /LINE_DISCOUNT_EXCEEDS_LINE_TOTAL/);
+
+  assert.throws(() => model.computeBillTax({
+    config,
+    items: [
+      { lineItemId: 'dup', itemCode: 'A', category: 'BREADS', price: 100, quantity: 1 },
+      { lineItemId: 'dup', itemCode: 'B', category: 'BREADS', price: 100, quantity: 1 }
+    ],
+    discountRecords: [{ scope: 'LINE', lineItemId: 'dup', discountAmount: 50 }]
+  }), /LINE_DISCOUNT_TARGET_AMBIGUOUS/);
+
+  // A line-scoped discount equal to the line total is allowed (100% free line).
+  const free = model.computeBillTax({
+    config,
+    includeServiceCharge: false,
+    items: [{ lineItemId: 'line_free', itemCode: 'FREE-1', category: 'BREADS', price: 200, quantity: 1 }],
+    discountRecords: [{ scope: 'LINE', lineItemId: 'line_free', discountAmount: 200 }]
+  });
+  assert.equal(free.taxableAmount, 0);
+  assert.equal(free.totalTax, 0);
+  assert.equal(free.fiscalSections.find(section => section.section === 'FOOD').discounts, 200);
+});

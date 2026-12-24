@@ -4,7 +4,7 @@
  */
 import { randomUUID, createHash } from "node:crypto";
 import { taxConfigurationModel } from "../../../businessos/platform/accounting/taxConfigurationModel.js";
-import { calculateSplitInvoiceTotals } from "../../../businessos/platform/billing/invoiceModel.js";
+import { calculateSplitInvoiceTotals, allocateSectionDiscountRecords } from "../../../businessos/platform/billing/invoiceModel.js";
 import { calculateCeilingRoundOff } from "../../../businessos/platform/billing/billReportingUtils.js";
 import { getIstFinancialYear } from "../utils/istDate.mjs";
 
@@ -130,12 +130,17 @@ async function loadSessionBillableItems(client, tenantId, sessionId) {
     const qty = Number(it.quantity) || 1;
     const price = Number(it.unitPrice ?? it.price) || 0;
     return {
+      lineItemId: it.lineItemId || it.lineId || null,
+      itemId: it.itemId || null,
       itemCode: it.itemCode,
       name: it.itemName || it.name || it.itemCode,
       quantity: qty,
       price,
       lineTotal: roundMoney(qty * price),
       category: it.category || m?.category || "GENERAL",
+      taxCategoryCode: it.taxCategoryCode || null,
+      fiscalClassification: it.fiscalClassification || null,
+      isLiquor: it.isLiquor,
       taxProfile: it.taxProfile || m?.tax_profile || "GST_5",
       routing: it.routing || m?.routing || "KITCHEN_LINE"
     };
@@ -315,6 +320,7 @@ export async function issueAuthoritativeInvoicesForRevision(client, {
       id: invId, tenantId, sessionId, billRevisionId: rev.id, billNumber: rev.billNumber,
       invoiceNumber: invNo, billClass, financialYear: fy, tableCode: rev.tableCode,
       items: sec.items, grossSales: sec.subtotal, discountsTotal: sec.discounts,
+      discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], sec.discounts || 0, rev.discountsTotal || 0, sec.items),
       taxableAmount: sec.taxableAmount, totalTax: sec.totalTax,
       serviceChargeAmount: svcCharge, grandTotal: total,
       billTotalBeforeRounding: isSplit ? total : rev.billTotalBeforeRounding,

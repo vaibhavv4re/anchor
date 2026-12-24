@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareTableSequence, getTableDisplayLabel } from '../businessos/platform/layout/tableMasterModel.js';
-import { buildSplitInvoicePrintDocuments, calculateSplitInvoiceTotals } from '../businessos/platform/billing/invoiceModel.js';
+import { allocateSectionDiscountRecords, buildSplitInvoicePrintDocuments, calculateSplitInvoiceTotals } from '../businessos/platform/billing/invoiceModel.js';
 
 test('floor tables sort in natural numeric sequence', () => {
   const tables = [
@@ -88,4 +88,37 @@ test('FOOD and BAR print documents contain only their own items and tax details'
 
 test('ordinary consolidated invoices are not treated as split fiscal documents', () => {
   assert.deepEqual(buildSplitInvoicePrintDocuments([{ invoiceNumber: 'POS/26-27/99', items: [] }]), []);
+});
+
+test('line-scoped offer discounts are allocated only to the fiscal section owning the line', () => {
+  const records = [
+    { discountType: 'OFFER_BOGO', source: 'OFFER', scope: 'LINE', lineItemId: 'bar_line', discountAmount: 250 },
+    { discountType: 'CASHIER_PERCENTAGE', discountPercent: 10, discountAmount: 75 }
+  ];
+  const foodItems = [{ lineItemId: 'food_line' }];
+  const barItems = [{ lineItemId: 'bar_line' }];
+
+  const foodAllocation = allocateSectionDiscountRecords(records, 50, 325, foodItems);
+  const barAllocation = allocateSectionDiscountRecords(records, 275, 325, barItems);
+
+  assert.equal(foodAllocation.length, 1);
+  assert.equal(foodAllocation[0].discountType, 'CASHIER_PERCENTAGE');
+  assert.equal(foodAllocation[0].discountAmount, 50);
+  assert.equal(barAllocation.length, 2);
+  assert.equal(barAllocation[0].discountType, 'OFFER_BOGO');
+  assert.equal(barAllocation[0].discountAmount, 250);
+  assert.equal(barAllocation[1].discountType, 'CASHIER_PERCENTAGE');
+  assert.equal(barAllocation[1].discountAmount, 25);
+});
+
+test('bill-scoped discounts keep legacy proportional allocation when no line-scoped records exist', () => {
+  const records = [{ discountType: 'CASHIER_PERCENTAGE', discountAmount: 600 }];
+  assert.deepEqual(
+    allocateSectionDiscountRecords(records, 400, 600, [{ lineItemId: 'food_line' }]).map(r => r.discountAmount),
+    [400]
+  );
+  assert.deepEqual(
+    allocateSectionDiscountRecords(records, 200, 600, [{ lineItemId: 'bar_line' }]).map(r => r.discountAmount),
+    [200]
+  );
 });

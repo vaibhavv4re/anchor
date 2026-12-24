@@ -39,20 +39,68 @@ export function calculateSplitInvoiceTotals(foodSection = {}, barSection = {}, s
   };
 }
 
-function allocateSectionDiscountRecords(records = [], sectionDiscount = 0, totalDiscount = 0) {
-  const source = Array.isArray(records) ? records : [];
-  const sectionAmount = roundInvoiceMoney(sectionDiscount);
-  const totalAmount = roundInvoiceMoney(totalDiscount);
-  if (!source.length || sectionAmount <= 0 || totalAmount <= 0) return [];
+function allocateProportionalDiscounts(records = [], sectionAmount = 0, totalAmount = 0) {
   let allocated = 0;
-  return source.map((record, index) => {
+  return records.map((record, index) => {
     const original = Number(record.discountAmount) || 0;
-    const amount = index === source.length - 1
+    const amount = index === records.length - 1
       ? roundInvoiceMoney(sectionAmount - allocated)
       : roundInvoiceMoney(sectionAmount * (original / totalAmount));
     allocated = roundInvoiceMoney(allocated + amount);
     return { ...record, discountAmount: amount, allocatedSectionDiscount: true };
   }).filter(record => record.discountAmount > 0);
+}
+
+/**
+ * Split a bill revision's discount records across its FOOD / BAR fiscal
+ * invoices. Line-scoped records (offers) go verbatim to the section that owns
+ * the line; the bill-scoped remainder is spread proportionally to each
+ * section's discount share. Without line-scoped records this is the legacy
+ * proportional allocation. `sectionItems` are the fiscal section's lines and
+ * must carry `lineItemId` for line-scoped matching.
+ */
+export function allocateSectionDiscountRecords(records = [], sectionDiscount = 0, totalDiscount = 0, sectionItems = null) {
+  const source = Array.isArray(records) ? records : [];
+  const sectionAmount = roundInvoiceMoney(sectionDiscount);
+  const totalAmount = roundInvoiceMoney(totalDiscount);
+  if (!source.length || sectionAmount <= 0 || totalAmount <= 0) return [];
+
+  const isLineScoped = (record) => String((record && record.scope) || '').toUpperCase() === 'LINE' && Boolean(record && record.lineItemId);
+  const lineRecords = source.filter(isLineScoped);
+  if (!lineRecords.length || !Array.isArray(sectionItems)) {
+    return allocateProportionalDiscounts(source, sectionAmount, totalAmount);
+  }
+
+  const sectionLineKeys = new Set(
+    sectionItems.map(item => String((item && item.lineItemId) || '')).filter(Boolean)
+  );
+  const allocated = [];
+  let allocatedTotal = 0;
+  for (const record of lineRecords) {
+    if (!sectionLineKeys.has(String(record.lineItemId))) continue;
+    const original = Math.max(0, Number(record.discountAmount) || 0);
+    if (original <= 0) continue;
+    allocated.push({ ...record, discountAmount: roundInvoiceMoney(original), allocatedSectionDiscount: true });
+    allocatedTotal = roundInvoiceMoney(allocatedTotal + original);
+  }
+
+  // The section's remaining discount is its share of the bill-scoped records;
+  // the last record absorbs rounding so the section reconciles exactly.
+  const billRecords = source.filter(record => !isLineScoped(record));
+  const remainder = roundInvoiceMoney(sectionAmount - allocatedTotal);
+  const billTotal = roundInvoiceMoney(billRecords.reduce((sum, record) => sum + Math.max(0, Number(record.discountAmount) || 0), 0));
+  if (billRecords.length && remainder > 0 && billTotal > 0) {
+    let billAllocated = 0;
+    billRecords.forEach((record, index) => {
+      const original = Math.max(0, Number(record.discountAmount) || 0);
+      const amount = index === billRecords.length - 1
+        ? roundInvoiceMoney(remainder - billAllocated)
+        : roundInvoiceMoney(remainder * (original / billTotal));
+      billAllocated = roundInvoiceMoney(billAllocated + amount);
+      if (amount > 0) allocated.push({ ...record, discountAmount: amount, allocatedSectionDiscount: true });
+    });
+  }
+  return allocated;
 }
 
 export function buildSplitInvoicePrintDocuments(invoices = [], fallback = {}) {
@@ -362,7 +410,7 @@ class InvoiceModel {
       invoiceSequence: foodSeq.invoiceSequence, invoiceNumber: foodSeq.invoiceNumber, invoice_number: foodSeq.invoiceNumber,
       items: foodSec.items,
       grossSales: foodSec.subtotal, discountsTotal: foodSec.discounts || 0,
-      discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], foodSec.discounts || 0, rev.discountsTotal || 0),
+      discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], foodSec.discounts || 0, rev.discountsTotal || 0, foodSec.items),
       taxableAmount: foodSec.taxableAmount, taxLines: foodSec.taxLines || [], charges: foodCharges,
       cgstAmount: foodSec.cgstAmount, sgstAmount: foodSec.sgstAmount, igstAmount: foodSec.igstAmount, vatAmount: 0,
       serviceChargeAmount: foodServiceChargeAmount, sectionTotal: foodGrandTotal, grandTotal: foodGrandTotal,
@@ -382,7 +430,7 @@ class InvoiceModel {
       invoiceSequence: barSeq.invoiceSequence, invoiceNumber: barSeq.invoiceNumber, invoice_number: barSeq.invoiceNumber,
       items: barSec.items,
       grossSales: barSec.subtotal, discountsTotal: barSec.discounts || 0,
-      discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], barSec.discounts || 0, rev.discountsTotal || 0),
+      discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], barSec.discounts || 0, rev.discountsTotal || 0, barSec.items),
       taxableAmount: barSec.taxableAmount, taxLines: barSec.taxLines || [], charges: barCharges,
       cgstAmount: 0, sgstAmount: 0, igstAmount: 0, vatAmount: barSec.vatAmount,
       serviceChargeAmount: barServiceChargeAmount, sectionTotal: barGrandTotal, grandTotal: barGrandTotal,
