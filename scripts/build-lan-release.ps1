@@ -98,8 +98,31 @@ try {
     $srcFile = Join-Path $RepoRoot $rootFile
     if (Test-Path $srcFile) { Copy-Item -Path $srcFile -Destination (Join-Path $ServerStage $rootFile) -Force }
   }
-  # Remove any tests inside restaurantos/businessos to keep bundle lean
+  # Remove test files from the production bundle, then restore the five suites
+  # imported by restaurantos/frontend/app.js. These suites are also exposed by the
+  # in-app diagnostic buttons, so omitting them prevents the POS module graph loading.
   Get-ChildItem -Path (Join-Path $ServerStage 'restaurantos'), (Join-Path $ServerStage 'businessos') -Recurse -Include '*.test.js','*.test.mjs' -ErrorAction SilentlyContinue | Remove-Item -Force
+
+  $RuntimeTestFiles = @(
+    'businessos\platform\tests\capability_group_1.test.js',
+    'restaurantos\frontend\capabilities\restaurant_layout\tests\capability_group_2.test.js',
+    'restaurantos\frontend\capabilities\guest_service\tests\capability_group_3.test.js',
+    'restaurantos\frontend\capabilities\order_management\tests\capability_group_4.test.js',
+    'restaurantos\frontend\capabilities\setup_wizard\tests\milestone_1_setup.test.js'
+  )
+
+  foreach ($relativePath in $RuntimeTestFiles) {
+    $sourcePath = Join-Path $RepoRoot $relativePath
+    $targetPath = Join-Path $ServerStage $relativePath
+    if (-not (Test-Path $sourcePath)) {
+      throw "Required runtime test module missing from source: $relativePath"
+    }
+    New-Item -ItemType Directory -Path (Split-Path $targetPath -Parent) -Force | Out-Null
+    Copy-Item -Path $sourcePath -Destination $targetPath -Force
+    if (-not (Test-Path $targetPath)) {
+      throw "Required runtime test module missing from release stage: $relativePath"
+    }
+  }
 
   Set-Content -Path (Join-Path $ServerStage 'version.json') -Value $versionJson -Encoding UTF8
   # Place one-click installer at the root of the Server zip
