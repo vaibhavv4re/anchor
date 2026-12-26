@@ -10,19 +10,9 @@ import { notificationEngine } from '../../businessos/platform/notifications/noti
 import { rbacEngine } from '../../businessos/platform/authorization/rbacEngine.js';
 import { normalizeRoleId, catalogWorkspaceFor, canAccessObservatory } from '../../businessos/platform/authorization/roleCatalog.js';
 import { resolveAvatarUrl } from '../../businessos/platform/identity/avatarHelper.js';
-import { runCapabilityGroup1TestSuite } from '../../businessos/platform/tests/capability_group_1.test.js';
-import { runCapabilityGroup2TestSuite } from './capabilities/restaurant_layout/tests/capability_group_2.test.js';
-import { runCapabilityGroup3TestSuite } from './capabilities/guest_service/tests/capability_group_3.test.js';
-import { runCapabilityGroup4TestSuite } from './capabilities/order_management/tests/capability_group_4.test.js';
-import { runMilestone1TestSuite } from './capabilities/setup_wizard/tests/milestone_1_setup.test.js';
-
-if (typeof window !== 'undefined') {
-  window.runTestSuite = runCapabilityGroup1TestSuite;
-  window.runGroup2Tests = runCapabilityGroup2TestSuite;
-  window.runGroup3Tests = runCapabilityGroup3TestSuite;
-  window.runGroup4Tests = runCapabilityGroup4TestSuite;
-  window.runMilestone1Tests = runMilestone1TestSuite;
-}
+// Automated capability suites remain in the repository and run through the test
+// runner. Do not import them into the browser application: LAN release packaging
+// intentionally excludes *.test.js files from the production bundle.
 
 import { PinPadView } from './capabilities/identity/ui/PinPadView.js';
 import { LockScreenView } from './capabilities/identity/ui/LockScreenView.js';
