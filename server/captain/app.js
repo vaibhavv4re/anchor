@@ -160,16 +160,30 @@ function toast(msg, ms = 2400) {
   toast._t = setTimeout(() => { el.hidden = true; }, ms);
 }
 
+let captainPendingRequests = 0;
+function setCaptainActivity(active) {
+  captainPendingRequests = Math.max(0, captainPendingRequests + (active ? 1 : -1));
+  const el = $("cap-activity");
+  if (el) {
+    el.hidden = captainPendingRequests === 0;
+    el.textContent = captainPendingRequests ? "Working…" : "";
+  }
+}
 async function api(path, opts = {}) {
+  setCaptainActivity(true);
   const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
-  const res = await fetch(path, { ...opts, headers });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401) handleUnauthorized();
-    throw new Error(data.error || `HTTP_${res.status}`);
+  try {
+    const res = await fetch(path, { ...opts, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401) handleUnauthorized();
+      throw new Error(data.error || `HTTP_${res.status}`);
+    }
+    return data;
+  } finally {
+    setCaptainActivity(false);
   }
-  return data;
 }
 
 function handleUnauthorized() {
@@ -1085,7 +1099,12 @@ function openVariantModal(item) {
 async function fireDraftOrder() {
   if (!state.selectedSessionId || !state.draft.length) return;
   const btn = $("btn-fire-order");
+  if (btn.dataset.busy === "true") return;
+  btn.dataset.busy = "true";
+  const originalLabel = btn.textContent;
   btn.disabled = true;
+  btn.classList.add("is-loading");
+  btn.textContent = "Sending order…";
   try {
     const sig = buildDraftSubmissionSignature(state.selectedSessionId, state.draft, state.orderNote);
     if (!state.draftOperationId || state.draftPayloadSignature !== sig) {
@@ -1117,6 +1136,9 @@ async function fireDraftOrder() {
   } catch (err) {
     toast(`Order failed: ${err.message}`);
   } finally {
+    btn.dataset.busy = "false";
+    btn.classList.remove("is-loading");
+    btn.textContent = originalLabel;
     btn.disabled = state.draft.length === 0;
   }
 }
