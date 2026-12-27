@@ -433,3 +433,25 @@ button { font: inherit; cursor: pointer; border: none; color: inherit; }
 .empty-session-choice-primary:focus-visible { outline: 3px solid #f8fafc; outline-offset: 3px; }
 .empty-session-choice-card #empty-session-close { background: #263455; color: #f8fafc; border: 1px solid #64748b; }
 .empty-session-choice-card #empty-session-cancel { color: #cbd5e1; }
+
+
+/* Force readable text on Captain's empty-session actions across tablet browser themes. */
+#empty-session-choice #empty-session-continue,
+#empty-session-choice #empty-session-close,
+#empty-session-choice #empty-session-cancel {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  min-height: 52px !important;
+  padding: 12px 16px !important;
+  font-size: 1rem !important;
+  line-height: 1.35 !important;
+  font-weight: 800 !important;
+  white-space: normal !important;
+  opacity: 1 !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+#empty-session-choice #empty-session-continue { background: #047857 !important; color: #ffffff !important; border: 2px solid #6ee7b7 !important; }
+#empty-session-choice #empty-session-close { background: #1e293b !important; color: #ffffff !important; border: 2px solid #94a3b8 !important; }
+#empty-session-choice #empty-session-cancel { background: #334155 !important; color: #ffffff !important; border: 1px solid #64748b !important; }
