@@ -661,7 +661,7 @@ function renderFloor() {
       }
       sub = `${sess.guest_count || 1} guests · ${area?.pricing_mode || "AC"}`;
     }
-    return `<button type="button" class="table-card ${cls}" data-table="${esc(t.id)}">
+    return `<button type="button" class="table-card ${cls}" data-table="${esc(t.id)}" data-session="${esc(sess?.id || "")}" data-stage="${esc(sess ? deriveSessionStage(sess, sessionOrders(sess.id), sessionTickets(sess.id)) : "AVAILABLE")}">
       <div class="table-card-top">
         <strong>${esc(t.table_number || t.table_code)}</strong>
         <span class="table-pill ${pillCls}">${esc(pillText)}</span>
@@ -963,6 +963,29 @@ function renderOrderPad() {
 }
 
 /* ---------------- ACTIONS ---------------- */
+async function closeFloorSession(table, sess, reason) {
+  const tableLabel = table?.table_number || table?.table_code || "This table";
+  const message = reason === "settled"
+    ? `${tableLabel} is already settled. Close the table and make it available?`
+    : `${tableLabel} has no active items. Close the empty session and make it available?`;
+  if (!window.confirm(message)) return;
+  try {
+    await api(`/api/sessions/${encodeURIComponent(sess.id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "CLOSED" })
+    });
+    clearDraftForSession(sess.id);
+    if (state.selectedSessionId === sess.id) {
+      state.selectedTableId = null;
+      state.selectedSessionId = null;
+    }
+    await refreshAll();
+    toast(`${tableLabel} is now available`);
+  } catch (err) {
+    toast(`Could not close table: ${err.message}`);
+  }
+}
+
 function openSeatModal(table) {
   state.seatTargetTable = table;
   $("seat-modal-title").textContent = `Seat ${table.table_number || table.table_code}`;
@@ -1028,9 +1051,9 @@ function renderDraftDrawer() {
   const count = state.draft.reduce((n, d) => n + Number(d.quantity || 0), 0);
   $("draft-drawer-title").textContent = "Draft Order · " + (table?.table_number || table?.table_code || "Table");
   $("draft-drawer-subtitle").textContent = count + " items · Not yet sent to Kitchen / Bar";
-  body.innerHTML = state.draft.length ? '<div class="rbd-section"><div class="rbd-section-title">Items to send</div>' + state.draft.map((d, idx) => {
+  body.innerHTML = state.draft.length ? '<div class="draft-drawer-tools"><strong>Items to send</strong><button type="button" class="btn-ghost danger" data-drawer-clear>Clear draft</button></div><div class="rbd-section">' + state.draft.map((d, idx) => {
     const line = lines.get(idx) || null; const gross = d.price * d.quantity; const disc = line ? line.totalDiscount : 0;
-    return '<div class="draft-drawer-row"><div class="draft-drawer-item"><strong>' + esc(d.itemName) + '</strong>' + (d.variantName ? '<div class="muted">' + esc(d.variantName) + '</div>' : "") + '<div class="muted">' + money(gross - disc) + (disc > 0 ? " · Saved " + money(disc) : "") + '</div>' + (d.notes ? '<div class="draft-note-badge">📝 ' + esc(d.notes) + '</div>' : "") + '<button type="button" class="btn-item-note ' + (d.notes ? "has-note" : "") + '" data-drawer-note="' + esc(d.key) + '">📝 ' + (d.notes ? "Edit note" : "Add note") + '</button></div><div class="stepper"><button type="button" class="step-btn" data-drawer-step="' + esc(d.key) + '" data-delta="-1">−</button><strong>' + d.quantity + '</strong><button type="button" class="step-btn" data-drawer-step="' + esc(d.key) + '" data-delta="1">+</button></div></div>';
+    return '<div class="draft-drawer-row"><div class="draft-drawer-item"><strong>' + esc(d.itemName) + '</strong>' + (d.variantName ? '<div class="muted">' + esc(d.variantName) + '</div>' : "") + '<div class="muted">' + money(gross - disc) + (disc > 0 ? " · Saved " + money(disc) : "") + '</div>' + (d.notes ? '<div class="draft-note-badge">📝 ' + esc(d.notes) + '</div>' : "") + '<button type="button" class="btn-item-note ' + (d.notes ? "has-note" : "") + '" data-drawer-note="' + esc(d.key) + '">📝 ' + (d.notes ? "Edit note" : "Add note") + '</button></div><div class="stepper"><button type="button" class="step-btn" data-drawer-step="' + esc(d.key) + '" data-delta="-1">−</button><strong>' + d.quantity + '</strong><button type="button" class="step-btn" data-drawer-step="' + esc(d.key) + '" data-delta="1">+</button><button type="button" class="step-btn draft-remove-btn" data-drawer-remove="' + esc(d.key) + '" aria-label="Remove item">×</button></div></div>';
   }).join("") + (cart.discountTotal > 0 ? '<div class="draft-offer-summary">Offer savings: −' + money(cart.discountTotal) + '</div>' : "") + '</div><div class="rbd-section"><div class="rbd-section-title">Order note for Kitchen / Bar</div><input id="draft-drawer-note" class="order-note-input" maxlength="200" placeholder="Optional instructions..." value="' + esc(state.orderNote) + '"><div class="rbd-grand-row"><span>Draft Total</span><span>' + money(cart.netSubtotal) + '</span></div></div>' : '<div class="rbd-section"><p class="muted">Your draft is empty. Add dishes or drinks from the menu.</p></div>';
   $("draft-drawer-fire").disabled = state.draft.length === 0;
   if ($("draft-strip-count")) $("draft-strip-count").textContent = count + " items · Not sent"; if ($("draft-strip-total")) $("draft-strip-total").textContent = money(cart.netSubtotal);
@@ -1438,6 +1461,17 @@ function bindEvents() {
     if (!table) return;
     const sess = activeSessionForTable(table.id);
     if (!sess) { openSeatModal(table); return; }
+    const orders = sessionOrders(sess.id);
+    const stage = deriveSessionStage(sess, orders, sessionTickets(sess.id));
+    const activeItems = countActiveOrderItems(orders);
+    if (stage === "PAID_CLEARING") {
+      closeFloorSession(table, sess, "settled");
+      return;
+    }
+    if (activeItems === 0) {
+      closeFloorSession(table, sess, "empty");
+      return;
+    }
     state.selectedTableId = table.id;
     state.selectedSessionId = sess.id;
     applyLoadedDraft(sess.id);
@@ -1587,6 +1621,23 @@ function bindEvents() {
   floatGrip.addEventListener("pointercancel", () => { floatDrag=null; });
   $("draft-open-strip").addEventListener("click", openDraftDrawer);
   $("draft-drawer-body").addEventListener("click", (e) => {
+    const clear = e.target.closest("[data-drawer-clear]");
+    if (clear) {
+      if (!state.draft.length || !window.confirm("Clear all unsent draft items?")) return;
+      clearDraftForSession(state.selectedSessionId);
+      renderOrderPad();
+      renderDraftDrawer();
+      toast("Draft cleared");
+      return;
+    }
+    const remove = e.target.closest("[data-drawer-remove]");
+    if (remove) {
+      state.draft = state.draft.filter((d) => d.key !== remove.dataset.drawerRemove);
+      saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
+      renderOrderPad();
+      renderDraftDrawer();
+      return;
+    }
     const step = e.target.closest("[data-drawer-step]");
     if (step) { const item = state.draft.find((d) => d.key === step.dataset.drawerStep); if (!item) return; item.quantity += Number(step.dataset.delta); if (item.quantity <= 0) state.draft = state.draft.filter((d) => d.key !== step.dataset.drawerStep); saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote); renderOrderPad(); renderDraftDrawer(); return; }
     const note = e.target.closest("[data-drawer-note]");
