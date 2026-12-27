@@ -396,7 +396,7 @@ function switchTab(tab) {
 
 /* ---------------- HELPERS ---------------- */
 function activeSessionForTable(tableId) {
-  return state.sessions.find((s) => s.table_id === tableId && s.status !== "CLOSED") || null;
+  return state.sessions.find((s) => s.table_id === tableId && !["CLOSED", "CANCELLED", "ARCHIVED"].includes(String(s.status || "").toUpperCase())) || null;
 }
 
 function areaForTable(table) {
@@ -543,7 +543,7 @@ function isBarItem(item) {
 function countActiveOrderItems(orders) {
   return (orders || []).reduce((count, o) => {
     const items = Array.isArray(o.payload?.items) ? o.payload.items : [];
-    return count + items.filter((it) => it.status !== "CANCELLED" && !it.cancelled).length;
+    return count + items.filter((it) => String(it.status || it.itemStatus || "").toUpperCase() !== "CANCELLED" && !it.cancelled).length;
   }, 0);
 }
 
@@ -554,8 +554,8 @@ function deriveSessionStage(sess, orders, tickets) {
   // Cashier and settlement flows may persist either PAYMENT_RECEIVED/PAID or
   // SETTLED variants. Treat all confirmed settlement markers as paid so the
   // captain always gets the explicit Close & Free Table action.
-  if (["PAYMENT_RECEIVED", "PAID", "SETTLED", "PAYMENT_SETTLED", "SETTLEMENT_COMPLETE", "COMPLETED"].includes(st) ||
-      ["PAID", "SETTLED", "PAYMENT_SETTLED", "SETTLEMENT_COMPLETE", "COMPLETED"].includes(bs)) return "PAID_CLEARING";
+  if (["PAYMENT_RECEIVED", "PAID", "SETTLED", "PAYMENT_SETTLED", "SETTLEMENT_COMPLETE"].includes(st) ||
+      ["PAID", "SETTLED", "PAYMENT_SETTLED", "SETTLEMENT_COMPLETE"].includes(bs)) return "PAID_CLEARING";
   if (st === "BILL_GENERATED" || st === "PAYMENT_PENDING" || bs === "GENERATED") return "WITH_CASHIER";
   if (st === "WAITER_REVISION_REQUIRED" || bs === "RECALLED") return "RECALLED";
   if (countActiveOrderItems(orders) === 0) return "SEATED";
