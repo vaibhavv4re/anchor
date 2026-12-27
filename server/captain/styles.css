@@ -356,5 +356,9 @@ button { font: inherit; cursor: pointer; border: none; color: inherit; }
   border-top: 1px solid var(--border);
 }
 @media (orientation: landscape) and (max-height: 600px) {
-  .cart-footer { background: rgba(17, 26, 46, .96) !important; }
+  .cart-footer {
+    background: var(--surface-2) !important;
+    border-top-color: var(--border);
+    box-shadow: none;
+  }
 }
