@@ -426,3 +426,10 @@ button { font: inherit; cursor: pointer; border: none; color: inherit; }
 .empty-session-choice-card { display: flex; flex-direction: column; gap: 10px; }
 .empty-session-choice-card p { margin: 0 0 6px; line-height: 1.45; }
 .empty-session-choice-card button { min-height: 46px; }
+
+
+/* High-contrast primary action in the empty-session decision dialog. */
+.empty-session-choice-primary { display: block; width: 100%; min-height: 48px; margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: #10b981; color: #052e16; font-weight: 800; border: 1px solid #34d399; }
+.empty-session-choice-primary:focus-visible { outline: 3px solid #f8fafc; outline-offset: 3px; }
+.empty-session-choice-card #empty-session-close { background: #263455; color: #f8fafc; border: 1px solid #64748b; }
+.empty-session-choice-card #empty-session-cancel { color: #cbd5e1; }
