@@ -1047,11 +1047,15 @@ async function openRunningBillDrawer() {
   $("rbd-body").innerHTML = `<div class="muted">Loading itemized bill preview…</div>`;
   const orders = sessionOrders(sess.id);
   const activeItems = countActiveOrderItems(orders);
-  const st = String(sess.status || "").toUpperCase();
-  const bs = String(sess.bill_status || "").toUpperCase();
-  const isLocked = st === "BILL_GENERATED" || bs === "GENERATED" || st === "PAYMENT_RECEIVED" || bs === "PAID";
+  const stage = deriveSessionStage(sess, orders, sessionTickets(sess.id));
+  const isPaid = stage === "PAID_CLEARING";
+  const isWithCashier = stage === "WITH_CASHIER";
+  const isLocked = isPaid || isWithCashier;
+  $("rbd-subtitle").textContent = `${sess.guest_count || 2} guests · ${sess.waiter_name || state.staff?.name || "Waiter"} · ${isPaid ? "SETTLED" : isWithCashier ? "AWAITING PAYMENT" : String(sess.status || "OPEN").replaceAll("_", " ")}`;
   $("rbd-send-cashier").disabled = activeItems === 0 || isLocked;
-  $("rbd-send-cashier").hidden = (st === "PAYMENT_RECEIVED" || bs === "PAID");
+  $("rbd-send-cashier").hidden = isLocked;
+  $("rbd-close-paid").hidden = !isPaid;
+  $("rbd-free-empty").hidden = activeItems > 0 || isLocked;
   $("running-bill-drawer").hidden = false;
 
   try {
@@ -1088,7 +1092,10 @@ async function openRunningBillDrawer() {
 
     if (!items.length) {
       $("rbd-body").innerHTML = `
-        <div class="rbd-section"><div class="muted">No fired KOT/BOT items yet.</div></div>
+        <div class="rbd-section">
+          <div class="rbd-section-title">${isPaid ? "Bill Settled" : "Empty Table Session"}</div>
+          <div class="muted">${isPaid ? "Payment is settled. Close this session to make the table available." : "There are no fired items on this table. You can free it now."}</div>
+        </div>
         ${draftHtml}`;
       return;
     }
@@ -1587,6 +1594,14 @@ function bindEvents() {
   });
   $("rbd-close").addEventListener("click", () => { $("running-bill-drawer").hidden = true; });
   $("rbd-close-btn").addEventListener("click", () => { $("running-bill-drawer").hidden = true; });
+  $("rbd-close-paid").addEventListener("click", () => {
+    $("running-bill-drawer").hidden = true;
+    closeSessionAndReturnFloor("Payment settled. Table is now free.");
+  });
+  $("rbd-free-empty").addEventListener("click", () => {
+    $("running-bill-drawer").hidden = true;
+    closeSessionAndReturnFloor("Empty table session closed. Table is now free.");
+  });
   $("running-bill-drawer").addEventListener("click", (e) => {
     if (e.target.id === "running-bill-drawer") $("running-bill-drawer").hidden = true;
   });
