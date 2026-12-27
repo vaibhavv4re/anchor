@@ -36,3 +36,9 @@ test("Successful order submission retries only the table refresh", () => {
   assert.match(captain, /retrying:[\s\S]*await refreshAll\(\)/);
   assert.match(captain, /Order placed successfully\. Table view could not refresh/);
 });
+
+
+test("Captain renderer never writes to removed draft peek elements", () => {
+  assert.doesNotMatch(captain, /\$\(["']draft-count-peek["']\)\.textContent/);
+  assert.doesNotMatch(captain, /\$\(["']draft-total-peek["']\)\.textContent/);
+});
