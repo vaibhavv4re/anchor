@@ -157,8 +157,16 @@ export function createRealtimeHub({
           writeToClient(client, buffered.frame);
         }
       }
-    } catch {
-      // Replay failure should not crash the SSE stream or server
+    } catch (error) {
+      // Tell clients to reload authoritative state instead of silently ending replay.
+      writeToClient(
+        client,
+        `event: RESYNC_REQUIRED\ndata: ${JSON.stringify({
+          reason: "REPLAY_FAILED",
+          lastEventId,
+          message: String(error?.message || "SSE replay failed").slice(0, 160)
+        })}\n\n`
+      );
     } finally {
       client.liveBuffer.length = 0;
       client.replaying = false;
