@@ -318,8 +318,8 @@ test("Cancelling all queued lines in an order marks order_status='CANCELLED' and
             }]
           };
         }
-        if (s.includes("SELECT id,status FROM anchor_local_tickets")) {
-          return { rowCount: 1, rows: [{ id: "tkt_1", status: "QUEUED" }] };
+        if (s.includes("FROM anchor_local_tickets") && s.includes("FOR UPDATE")) {
+          return { rowCount: 1, rows: [{ id: "tkt_1", station: "KITCHEN", status: "QUEUED", payload: { items: [{ id: "line_1" }] } }] };
         }
         if (s.includes("UPDATE anchor_local_orders SET order_status=")) {
           updatedOrderStatus = params[0];
