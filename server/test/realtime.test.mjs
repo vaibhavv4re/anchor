@@ -31,3 +31,53 @@ test("realtimeHub subscribes, publishes tenant-isolated SSE frames, and cleans u
   assert.equal(hub.clientCount("tenant-a"), 0);
   assert.equal(hub.clientCount(), 1);
 });
+
+
+test("publishAsync surfaces persistence failures and the serialized queue recovers", async () => {
+  let insertCalls = 0;
+  const db = {
+    async query(sql) {
+      if (!sql.includes("INSERT INTO anchor_local_realtime_events")) throw new Error("Unexpected query");
+      insertCalls += 1;
+      if (insertCalls === 1) throw new Error("temporary database outage");
+      return { rows: [{ seq: 42, occurred_at: new Date("2026-12-27T00:00:00.000Z") }] };
+    }
+  };
+  const hub = createRealtimeHub({ database: db, heartbeatMs: 60000 });
+  const res = new EventEmitter();
+  res.writableEnded = false;
+  res.chunks = [];
+  res.writeHead = () => {};
+  res.write = (chunk) => { res.chunks.push(String(chunk)); };
+
+  hub.subscribe("tenant-a", "staff-1", res);
+  await assert.rejects(
+    hub.publishAsync("tenant-a", "FLOOR_UPDATED", { action: "SEATED" }),
+    /temporary database outage/
+  );
+  const published = await hub.publishAsync("tenant-a", "FLOOR_UPDATED", { action: "SEATED" });
+  assert.equal(published.seq, 42);
+  assert.equal(published.sent, 1);
+  assert.ok(res.chunks.some((chunk) => chunk.includes("event: FLOOR_UPDATED") && chunk.includes("SEATED")));
+  res.emit("close");
+});
+
+test("SSE replay database failure emits RESYNC_REQUIRED so clients can fetch authoritative state", async () => {
+  const db = {
+    async query() {
+      throw new Error("replay database unavailable");
+    }
+  };
+  const hub = createRealtimeHub({ database: db, heartbeatMs: 60000 });
+  const res = new EventEmitter();
+  res.writableEnded = false;
+  res.chunks = [];
+  res.writeHead = () => {};
+  res.write = (chunk) => { res.chunks.push(String(chunk)); };
+
+  await hub.subscribe("tenant-a", "staff-1", res, { lastEventId: 7 });
+  const output = res.chunks.join("");
+  assert.ok(output.includes("event: RESYNC_REQUIRED"));
+  assert.ok(output.includes("REPLAY_FAILED"));
+  res.emit("close");
+});
