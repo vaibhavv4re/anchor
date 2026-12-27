@@ -96,7 +96,11 @@
           <div id="menu-grid" class="menu-grid"></div>
         </div>
 
-        <button type="button" id="btn-open-cart" class="cart-peek" aria-label="Open draft order panel"><span id="cart-peek-label">Draft Order</span> <span id="draft-count-peek">0</span> · <span id="draft-total-peek">₹0.00</span></button>
+        <div id="order-float-dock" class="order-float-dock" aria-label="Order summaries">
+  <button type="button" id="draft-float-pill" class="order-float-pill draft-float-pill" aria-label="Open draft order"><span class="float-pill-label">Draft</span><strong id="float-draft-count">0</strong><span id="float-draft-total">₹0.00</span></button>
+  <button type="button" id="running-float-pill" class="order-float-pill running-float-pill" aria-label="Open running bill"><span class="float-pill-label">Running</span><strong id="float-running-count">0</strong><span id="float-running-total">₹0.00</span></button>
+</div>
+<button type="button" id="btn-open-cart" class="cart-peek" aria-label="Open order panel" hidden>Open order panel</button>
         <!-- Right: Table Session, Live KOT/BOT, Draft Cart & Billing -->
         <aside class="order-cart-pane">
           <button type="button" id="btn-close-cart" class="cart-close" aria-label="Collapse order panel">⇢</button>
