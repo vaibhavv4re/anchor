@@ -12,7 +12,7 @@ import { createUuidV4 } from "../captain/uuid.js";
 
 test("CRIT-01: Captain client persists one operationId per draft submission across retries/refresh and resets on payload change", async () => {
   const src = readFileSync(new URL("../captain/app.js", import.meta.url), "utf8")
-    .replace(/^import\\s+.*?;\\s*$/gm, "");
+    .replace(/^import\s+.*?;\s*$/gm, "");
   const storage = new Map();
   const mockLocalStorage = {
     getItem: (k) => (storage.has(k) ? storage.get(k) : null),
