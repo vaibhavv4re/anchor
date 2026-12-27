@@ -1,4 +1,5 @@
 import { evaluateMenuItemOffer, evaluateCartOffers, getNextOfferBoundary } from "/businessos/platform/offers/offerEngine.js";
+import { createUuidV4 } from "./uuid.js";
 
 const TOKEN_KEY = "anchor_captain_token";
 const DRAFTS_KEY = "anchor_captain_drafts";
@@ -1066,7 +1067,7 @@ async function fireDraftOrder() {
   try {
     const sig = buildDraftSubmissionSignature(state.selectedSessionId, state.draft, state.orderNote);
     if (!state.draftOperationId || state.draftPayloadSignature !== sig) {
-      state.draftOperationId = crypto.randomUUID();
+      state.draftOperationId = createUuidV4();
       state.draftPayloadSignature = sig;
       saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote, {
         operationId: state.draftOperationId,
