@@ -951,7 +951,7 @@ function renderOrderPad() {
   clearPaidBtn.textContent = "✓ Close & Free Table";
 
   const sendBtn = $("btn-send-cashier");
-  sendBtn.hidden = isPaidClearing;
+  // Empty sessions should show one clear action: Free Empty Table.\n  sendBtn.hidden = isPaidClearing || activeItems === 0;
   sendBtn.disabled = activeItems === 0 || isLocked;
   sendBtn.textContent = isWithCashier ? "With Cashier ✓" : isRecalled ? "Re-send Bill to Cashier" : "Send Bill to Cashier";
 
