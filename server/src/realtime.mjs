@@ -163,8 +163,7 @@ export function createRealtimeHub({
         client,
         `event: RESYNC_REQUIRED\ndata: ${JSON.stringify({
           reason: "REPLAY_FAILED",
-          lastEventId,
-          message: String(error?.message || "SSE replay failed").slice(0, 160)
+          lastEventId
         })}\n\n`
       );
     } finally {
