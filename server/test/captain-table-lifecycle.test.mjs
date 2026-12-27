@@ -42,3 +42,9 @@ test("Captain renderer never writes to removed draft peek elements", () => {
   assert.doesNotMatch(captain, /\$\(["']draft-count-peek["']\)\.textContent/);
   assert.doesNotMatch(captain, /\$\(["']draft-total-peek["']\)\.textContent/);
 });
+
+
+test("Empty table footer presents only the free-table action", () => {
+  assert.match(captain, /sendBtn\.hidden = isPaidClearing \|\| activeItems === 0/);
+  assert.match(css, /#btn-close-empty:not\(\[hidden\]\)/);
+});
