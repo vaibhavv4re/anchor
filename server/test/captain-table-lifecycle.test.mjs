@@ -48,3 +48,25 @@ test("Empty table footer presents only the free-table action", () => {
   assert.match(captain, /sendBtn\.hidden = isPaidClearing \|\| activeItems === 0/);
   assert.match(css, /#btn-close-empty:not\(\[hidden\]\)/);
 });
+
+
+test("Settled and empty floor cards offer one-confirmation direct table closure", () => {
+  assert.match(captain, /async function closeFloorSession\(table, sess, reason\)/);
+  assert.match(captain, /window\.confirm\(message\)/);
+  assert.match(captain, /if \(stage === "PAID_CLEARING"\)\s*\{\s*closeFloorSession\(table, sess, "settled"\)/);
+  assert.match(captain, /if \(activeItems === 0\)\s*\{\s*closeFloorSession\(table, sess, "empty"\)/);
+  assert.match(captain, /data-session="\$\{esc\(sess\?\.id \|\| ""\)\}"/);
+});
+
+test("Captain draft drawer supports removing individual lines and clearing all unsent items", () => {
+  assert.match(captain, /data-drawer-remove=/);
+  assert.match(captain, /data-drawer-clear/);
+  assert.match(captain, /Clear all unsent draft items\?/);
+  assert.match(captain, /state\.draft = state\.draft\.filter\(\(d\) => d\.key !== remove\.dataset\.drawerRemove\)/);
+});
+
+test("Captain order footer is compact and does not create a dark landscape obstruction", () => {
+  assert.match(css, /\.cart-footer\s*\{[^}]*max-height:\s*min\(21vh, 142px\)/s);
+  assert.match(css, /background:\s*var\(--surface\) !important/);
+  assert.match(css, /max-height:\s*116px/);
+});
