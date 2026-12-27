@@ -7,39 +7,54 @@ param(
   [int]$PgPort = 5432,
   [int]$HttpPort = 4100
 )
-
 $ErrorActionPreference = 'Continue'
 Write-Host "=== Anchor LAN Diagnostics ===" -ForegroundColor Cyan
 
-# 1. PostgreSQL port check
-$pgUp = Test-NetConnection -ComputerName 127.0.0.1 -Port $PgPort -InformationLevel Quiet -WarningAction SilentlyContinue
-Write-Host ("PostgreSQL (127.0.0.1:{0}): {1}" -f $PgPort, $(if ($pgUp) { "LISTENING" } else { "DOWN" }))
+# PostgreSQL readiness, not merely an open TCP port.
+$pgReadyExe = Join-Path $DataRoot 'pgsql\bin\pg_isready.exe'
+$pgUp = $false
+if (Test-Path $pgReadyExe) {
+  & $pgReadyExe -h 127.0.0.1 -p $PgPort -t 3 -q 2>$null
+  $pgUp = ($LASTEXITCODE -eq 0)
+}
+Write-Host ("PostgreSQL (127.0.0.1:{0}): {1}" -f $PgPort, $(if ($pgUp) { "READY" } else { "NOT_READY" }))
 
-# 2. Server env summary (redacting password)
+# Report server environment keys only; never print credentials.
 $cfgEnv = Join-Path $DataRoot 'config\server.env'
 if (Test-Path $cfgEnv) {
-  $lines = Get-Content $cfgEnv | ForEach-Object { $_ -replace '(:\/\/[^:]+:)[^@]+(@)', '$1***$2' }
-  Write-Host "server.env ($cfgEnv):"
-  $lines | ForEach-Object { Write-Host "  $_" }
+  $keys = Get-Content $cfgEnv | Where-Object { $_ -match '^\s*[A-Za-z_][A-Za-z0-9_]*\s*=' } | ForEach-Object { ($_ -split '=',2)[0].Trim() } | Select-Object -Unique
+  Write-Host ("server.env: PRESENT; keys: {0}" -f ($keys -join ', '))
 } else {
   Write-Warning "server.env not found at $cfgEnv"
 }
 
-# 3. Scheduled tasks
+# Scheduled tasks.
 foreach ($taskName in @('AnchorLANServer', 'AnchorPrintAgent', 'AnchorLANBackup')) {
   $t = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-  if ($t) {
-    Write-Host ("ScheduledTask {0}: {1}" -f $taskName, $t.State)
-  } else {
-    Write-Host ("ScheduledTask {0}: NOT_REGISTERED" -f $taskName)
-  }
+  if ($t) { Write-Host ("ScheduledTask {0}: {1}" -f $taskName, $t.State) }
+  else { Write-Host ("ScheduledTask {0}: NOT_REGISTERED" -f $taskName) }
 }
 
-# 4. Firewall rule
-$fw = Get-NetFirewallRule -DisplayName "Anchor LAN API (TCP $HttpPort)" -ErrorAction SilentlyContinue
-Write-Host ("Firewall Rule (TCP {0}): {1}" -f $HttpPort, $(if ($fw) { "ENABLED ($($fw.Profile))" } else { "NOT_SET" }))
+$listener = @(Get-NetTCPConnection -LocalPort $HttpPort -State Listen -ErrorAction SilentlyContinue)
+if ($listener.Count) {
+  $targets = @($listener | ForEach-Object { $_.LocalAddress } | Where-Object { $_ -and $_ -notin @('0.0.0.0','::') } | Select-Object -Unique)
+  if (-not $targets.Count) { $targets = @('127.0.0.1') }
+  Write-Host ("HTTP listeners (TCP {0}): {1}" -f $HttpPort, (($listener | ForEach-Object { "$($_.LocalAddress) PID=$($_.OwningProcess)" }) -join '; '))
+  $healthOk = $false
+  foreach ($ip in $targets) {
+    try {
+      $ready = Invoke-RestMethod -Method Get -Uri ("http://" + $ip + ":" + $HttpPort + "/health/ready") -TimeoutSec 3
+      Write-Host ("HTTP /health/ready: OK at {0}; status={1}" -f $ip, $ready.status) -ForegroundColor Green
+      $healthOk = $true
+      break
+    } catch {}
+  }
+  if (-not $healthOk) { Write-Warning "HTTP listener exists but /health/ready failed on its bound address(es)." }
+} else {
+  Write-Warning "No listener found on TCP $HttpPort."
+}
 
-# 5. Latest backup + SHA256
+# Latest backup + SHA256.
 $backupDir = Join-Path $DataRoot 'backups'
 $latest = Get-ChildItem -Path $backupDir -Filter 'anchor_lan-*.dump' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($latest) {
@@ -52,14 +67,4 @@ if ($latest) {
   Write-Host ("Latest Backup: {0} ({1}) SHA256={2}" -f $latest.Name, $latest.LastWriteTime, $(if ($shaOk) { "VALID" } else { "MISSING_OR_INVALID" }))
 } else {
   Write-Warning "No backups found in $backupDir"
-}
-
-# 6. HTTP /health/ready & /health/compatibility
-try {
-  $ready = Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:$HttpPort/health/ready" -TimeoutSec 3
-  $compat = Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:$HttpPort/health/compatibility" -TimeoutSec 3
-  Write-Host ("HTTP /health/ready: {0} (postgres={1})" -f $ready.status, $ready.checks.postgres)
-  Write-Host ("Compatibility: server=v{0} schema={1} minAgent=v{2}" -f $compat.serverVersion, $compat.schemaVersion, $compat.minAgentVersion)
-} catch {
-  Write-Warning "HTTP health probe failed on 127.0.0.1:$HttpPort : $($_.Exception.Message)"
 }
