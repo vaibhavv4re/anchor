@@ -116,8 +116,14 @@ test("Windows deployment & recovery scripts satisfy boot-retry, LocalSubnet, ser
   // Server startup supervision & task registration
   assert.match(startSrv, /pg_isready\.exe/);
   assert.match(startSrv, /Start-Process\s+-FilePath\s+\$NodeExe/);
-  assert.match(startSrv, /-Wait\s*`\r?\n\s*-PassThru/);
-  assert.match(startSrv, /exit\s+\$proc\.ExitCode/);
+  // The supervisor must remain alive as a watchdog instead of waiting on a
+  // detached Node process. Any unexpected exit must fail the task so Task
+  // Scheduler can apply its configured restart policy.
+  assert.match(startSrv, /-PassThru/);
+  assert.doesNotMatch(startSrv, /-Wait\s*`\r?\n\s*-PassThru/);
+  assert.match(startSrv, /while\s*\(\$true\)/);
+  assert.match(startSrv, /HTTP health probe failed/);
+  assert.match(startSrv, /exit\s+1/);
   assert.match(startSrv, /-RedirectStandardOutput/);
   assert.match(startSrv, /-RedirectStandardError/);
   assert.match(srvTask, /New-ScheduledTaskTrigger\s+-AtStartup/);
