@@ -131,7 +131,7 @@ button { font: inherit; cursor: pointer; border: none; color: inherit; }
 
 .order-cart-pane {
   display: flex; flex-direction: column; min-height: 0; background: var(--surface);
-  border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 14px; overflow: hidden; transition: transform .22s ease;
 }
 .cart-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--border); }
 .cart-header h2 { margin: 0; font-size: 1.15rem; }
