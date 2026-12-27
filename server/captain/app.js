@@ -1459,6 +1459,7 @@ function bindEvents() {
     $("note-modal").hidden = true;
     saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
     renderOrderPad();
+    if (!$("draft-order-drawer").hidden) renderDraftDrawer();
   });
   $("note-save")?.addEventListener("click", () => {
     const item = state.draft.find((d) => d.key === state.noteTargetKey);
@@ -1467,6 +1468,7 @@ function bindEvents() {
     $("note-modal").hidden = true;
     saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
     renderOrderPad();
+    if (!$("draft-order-drawer").hidden) renderDraftDrawer();
   });
   document.addEventListener("click", (e) => {
     const serveBtn = e.target.closest("[data-serve-ticket]");
@@ -1508,7 +1510,11 @@ function bindEvents() {
   });
   $("draft-drawer-body").addEventListener("input", (e) => { if (e.target.id === "draft-drawer-note") { state.orderNote = e.target.value; saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote); if ($("order-note-input")) $("order-note-input").value = state.orderNote; } });
   $("draft-drawer-close").addEventListener("click", () => { $("draft-order-drawer").hidden = true; });
-  $("draft-add-more").addEventListener("click", () => { $("draft-order-drawer").hidden = true; $("view-order").classList.remove("cart-collapsed"); });
+  $("draft-add-more").addEventListener("click", () => {
+    $("draft-order-drawer").hidden = true;
+    $("view-order").classList.remove("cart-collapsed");
+    if (window.innerWidth <= 860) $("view-order").classList.add("cart-collapsed");
+  });
   $("draft-drawer-fire").addEventListener("click", fireDraftOrder);
   $("running-bill-strip").addEventListener("click", openRunningBillDrawer);
   $("running-bill-strip").addEventListener("keydown", (e) => {
