@@ -8,9 +8,11 @@ import { createHttpServer } from "../src/server.mjs";
 import { issueToken } from "../src/security.mjs";
 import { productionBatchModel } from "../../businessos/platform/kitchen/productionBatchModel.js";
 import { offlineStore } from "../../businessos/platform/offline_store/offlineStore.js";
+import { createUuidV4 } from "../captain/uuid.js";
 
 test("CRIT-01: Captain client persists one operationId per draft submission across retries/refresh and resets on payload change", async () => {
-  const src = readFileSync(new URL("../captain/app.js", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../captain/app.js", import.meta.url), "utf8")
+    .replace(/^import\s+.*?;\s*$/gm, "");
   const storage = new Map();
   const mockLocalStorage = {
     getItem: (k) => (storage.has(k) ? storage.get(k) : null),
@@ -48,6 +50,7 @@ test("CRIT-01: Captain client persists one operationId per draft submission acro
     localStorage: mockLocalStorage,
     sessionStorage: { getItem: () => "tok_test", setItem() {}, removeItem() {} },
     crypto: { randomUUID: () => `op-uuid-${++uuidCounter}` },
+    createUuidV4: () => createUuidV4({ randomUUID: () => `op-uuid-${++uuidCounter}` }),
     document: {
       getElementById: makeEl,
       querySelector: () => null,

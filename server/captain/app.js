@@ -1,4 +1,27 @@
 import { evaluateMenuItemOffer, evaluateCartOffers, getNextOfferBoundary } from "/businessos/platform/offers/offerEngine.js";
+// Generate a secure UUID v4 without relying on randomUUID(), which is unavailable
+// in some browsers when Captain is served over plain HTTP on a private LAN.
+function createUuidV4(cryptoApi = globalThis.crypto) {
+  if (typeof cryptoApi?.randomUUID === "function") {
+    return cryptoApi.randomUUID();
+  }
+  if (typeof cryptoApi?.getRandomValues !== "function") {
+    throw new Error("Secure UUID generation is unavailable in this browser");
+  }
+  const bytes = new Uint8Array(16);
+  cryptoApi.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20)
+  ].join("-");
+}
+
 
 const TOKEN_KEY = "anchor_captain_token";
 const DRAFTS_KEY = "anchor_captain_drafts";
@@ -137,16 +160,30 @@ function toast(msg, ms = 2400) {
   toast._t = setTimeout(() => { el.hidden = true; }, ms);
 }
 
+let captainPendingRequests = 0;
+function setCaptainActivity(active) {
+  captainPendingRequests = Math.max(0, captainPendingRequests + (active ? 1 : -1));
+  const el = $("cap-activity");
+  if (el) {
+    el.hidden = captainPendingRequests === 0;
+    el.textContent = captainPendingRequests ? "Working…" : "";
+  }
+}
 async function api(path, opts = {}) {
+  setCaptainActivity(true);
   const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
-  const res = await fetch(path, { ...opts, headers });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401) handleUnauthorized();
-    throw new Error(data.error || `HTTP_${res.status}`);
+  try {
+    const res = await fetch(path, { ...opts, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401) handleUnauthorized();
+      throw new Error(data.error || `HTTP_${res.status}`);
+    }
+    return data;
+  } finally {
+    setCaptainActivity(false);
   }
-  return data;
 }
 
 function handleUnauthorized() {
@@ -359,7 +396,7 @@ function switchTab(tab) {
 
 /* ---------------- HELPERS ---------------- */
 function activeSessionForTable(tableId) {
-  return state.sessions.find((s) => s.table_id === tableId && s.status !== "CLOSED") || null;
+  return state.sessions.find((s) => s.table_id === tableId && !["CLOSED", "CANCELLED", "ARCHIVED"].includes(String(s.status || "").toUpperCase())) || null;
 }
 
 function areaForTable(table) {
@@ -506,15 +543,19 @@ function isBarItem(item) {
 function countActiveOrderItems(orders) {
   return (orders || []).reduce((count, o) => {
     const items = Array.isArray(o.payload?.items) ? o.payload.items : [];
-    return count + items.filter((it) => it.status !== "CANCELLED" && !it.cancelled).length;
+    return count + items.filter((it) => String(it.status || it.itemStatus || "").toUpperCase() !== "CANCELLED" && !it.cancelled).length;
   }, 0);
 }
 
 function deriveSessionStage(sess, orders, tickets) {
   if (!sess) return "AVAILABLE";
-  const st = String(sess.status || "").toUpperCase();
-  const bs = String(sess.bill_status || sess.billStatus || "").toUpperCase();
-  if (st === "PAYMENT_RECEIVED" || bs === "PAID") return "PAID_CLEARING";
+  const st = String(sess.status || sess.session_status || "").trim().toUpperCase();
+  const bs = String(sess.bill_status || sess.billStatus || sess.payment_status || sess.paymentStatus || sess.settlement_status || sess.settlementStatus || "").trim().toUpperCase();
+  // Cashier and settlement flows may persist either PAYMENT_RECEIVED/PAID or
+  // SETTLED variants. Treat all confirmed settlement markers as paid so the
+  // captain always gets the explicit Close & Free Table action.
+  if (["PAYMENT_RECEIVED", "PAID", "SETTLED", "PAYMENT_SETTLED", "SETTLEMENT_COMPLETE"].includes(st) ||
+      ["PAID", "SETTLED", "PAYMENT_SETTLED", "SETTLEMENT_COMPLETE"].includes(bs)) return "PAID_CLEARING";
   if (st === "BILL_GENERATED" || st === "PAYMENT_PENDING" || bs === "GENERATED") return "WITH_CASHIER";
   if (st === "WAITER_REVISION_REQUIRED" || bs === "RECALLED") return "RECALLED";
   if (countActiveOrderItems(orders) === 0) return "SEATED";
@@ -523,7 +564,28 @@ function deriveSessionStage(sess, orders, tickets) {
 }
 
 /* ---------------- RENDERERS ---------------- */
+function updateOrderFloatPills() {
+  const draftCount = state.draft.reduce((n, item) => n + Number(item.quantity || 0), 0);
+  const draftCart = evaluateCartOffers(draftItemsForOfferEval(), state.offers, new Date(), { pricingMode: pricingModeForSelectedTable() });
+  const draftTotal = Number(draftCart.netSubtotal || 0);
+  const orders = state.selectedSessionId ? sessionOrders(state.selectedSessionId) : [];
+  let runningCount = 0;
+  for (const order of orders) for (const item of order.payload?.items || []) {
+    if (String(item.status || item.itemStatus || "").toUpperCase() === "CANCELLED" || item.cancelled) continue;
+    runningCount += Number(item.quantity || 1);
+  }
+  const runningTotal = orders.reduce((sum, order) => sum + orderNetTotal(order), 0);
+  if ($("float-draft-count")) $("float-draft-count").textContent = String(draftCount);
+  if ($("float-draft-total")) $("float-draft-total").textContent = money(draftTotal);
+  if ($("float-running-count")) $("float-running-count").textContent = String(runningCount);
+  if ($("float-running-total")) $("float-running-total").textContent = money(runningTotal);
+  $("draft-float-pill")?.classList.toggle("has-items", draftCount > 0);
+  $("running-float-pill")?.classList.toggle("has-items", runningCount > 0);
+  $("running-float-pill")?.classList.toggle("is-empty", runningCount === 0);
+}
+
 function renderAll() {
+  updateOrderFloatPills();
   const ready = readyTickets();
   const badge = $("pickup-badge");
   badge.textContent = String(ready.length);
@@ -599,7 +661,7 @@ function renderFloor() {
       }
       sub = `${sess.guest_count || 1} guests · ${area?.pricing_mode || "AC"}`;
     }
-    return `<button type="button" class="table-card ${cls}" data-table="${esc(t.id)}">
+    return `<button type="button" class="table-card ${cls}" data-table="${esc(t.id)}" data-session="${esc(sess?.id || "")}" data-stage="${esc(sess ? deriveSessionStage(sess, sessionOrders(sess.id), sessionTickets(sess.id)) : "AVAILABLE")}">
       <div class="table-card-top">
         <strong>${esc(t.table_number || t.table_code)}</strong>
         <span class="table-pill ${pillCls}">${esc(pillText)}</span>
@@ -748,6 +810,13 @@ function renderOrderPad() {
   const cartEval = evaluateCartOffers(draftItemsForOfferEval(), state.offers, new Date(), { pricingMode });
   const draftLineByIndex = new Map((cartEval.lines || []).map((line) => [line.index, line]));
   const draftEl = $("draft-list");
+  const draftCount = state.draft.reduce((n, item) => n + Number(item.quantity || 0), 0);
+  const draftTotalValue = Number(cartEval.netSubtotal || 0);
+  $("draft-count").textContent = `${draftCount} ${draftCount === 1 ? "item" : "items"}`;
+  $("draft-total").textContent = money(draftTotalValue);
+  $("float-draft-count").textContent = String(draftCount);
+  $("float-draft-total").textContent = money(draftTotalValue);
+  updateOrderFloatPills();
   draftEl.innerHTML = state.draft.length
     ? state.draft.map((d, idx) => {
         const line = draftLineByIndex.get(idx) || null;
@@ -852,6 +921,18 @@ function renderOrderPad() {
     ? `Food ${money(foodTotal)} · Bar ${money(barTotal)}${confirmedOfferDiscount > 0 ? ` · Saved ${money(confirmedOfferDiscount)}` : ""}`
     : "No confirmed items yet";
   $("rb-amount").textContent = money(confirmedNet);
+  // The collapsed-panel peek prioritizes the confirmed running bill whenever one exists.
+  $("float-running-count").textContent = String(activeQty);
+  $("float-running-total").textContent = money(confirmedNet);
+  $("running-float-pill")?.classList.toggle("is-empty", activeQty === 0);
+  $("draft-float-pill")?.classList.toggle("has-items", draftCount > 0);
+  $("running-float-pill")?.classList.toggle("has-items", activeQty > 0);
+  const draftStripCount = $("draft-strip-count");
+  const draftStripTotal = $("draft-strip-total");
+  if (draftStripCount) draftStripCount.textContent = draftCount + " items · Not sent";
+  if (draftStripTotal) draftStripTotal.textContent = money(draftTotalValue);
+  if (!$("draft-order-drawer").hidden) renderDraftDrawer();
+  $("session-total-label").textContent = state.draft.length ? "Bill + Draft" : "Running Bill Total";
   const rbPill = $("rb-pill");
   rbPill.className = "table-pill";
   if (isPaidClearing) { rbPill.classList.add("pill-clearing"); rbPill.textContent = "Paid · Clear"; }
@@ -867,17 +948,67 @@ function renderOrderPad() {
   $("btn-swap-table").hidden = isLocked;
   $("btn-fire-order").hidden = isPaidClearing;
   $("btn-fire-order").disabled = isLocked || state.draft.length === 0;
-  $("btn-clear-table").hidden = !isPaidClearing;
+  const clearPaidBtn = $("btn-clear-table");
+  clearPaidBtn.hidden = !isPaidClearing;
+  clearPaidBtn.textContent = "✓ Close & Free Table";
 
   const sendBtn = $("btn-send-cashier");
-  sendBtn.hidden = isPaidClearing;
+  // Empty sessions should show one clear action: Free Empty Table.\n  sendBtn.hidden = isPaidClearing || activeItems === 0;
   sendBtn.disabled = activeItems === 0 || isLocked;
   sendBtn.textContent = isWithCashier ? "With Cashier ✓" : isRecalled ? "Re-send Bill to Cashier" : "Send Bill to Cashier";
 
-  $("btn-close-empty").hidden = activeItems > 0 || isLocked;
+  const closeEmptyBtn = $("btn-close-empty");
+  closeEmptyBtn.hidden = activeItems > 0 || isLocked;
+  closeEmptyBtn.textContent = "✓ Free Empty Table";
 }
 
 /* ---------------- ACTIONS ---------------- */
+async function closeFloorSession(table, sess) {
+  const tableLabel = table?.table_number || table?.table_code || "This table";
+  if (!window.confirm(tableLabel + " is already settled. Close the table and make it available?")) return;
+  try {
+    await api("/api/sessions/" + encodeURIComponent(sess.id), { method: "PATCH", body: JSON.stringify({ status: "CLOSED" }) });
+    clearDraftForSession(sess.id);
+    if (state.selectedSessionId === sess.id) { state.selectedTableId = null; state.selectedSessionId = null; }
+    await refreshAll();
+    toast(tableLabel + " is now available");
+  } catch (err) { toast("Could not close table: " + err.message); }
+}
+
+function openEmptySessionChoice(table, sess) {
+  state.emptySessionChoice = { tableId: table.id, sessionId: sess.id };
+  const label = table?.table_number || table?.table_code || "Table";
+  $("empty-session-choice-title").textContent = label + " · Empty session";
+  $("empty-session-choice").hidden = false;
+}
+
+function continueEmptySession() {
+  const choice = state.emptySessionChoice;
+  $("empty-session-choice").hidden = true; state.emptySessionChoice = null;
+  if (!choice) return;
+  const table = state.tables.find((t) => t.id === choice.tableId);
+  const sess = state.sessions.find((x) => x.id === choice.sessionId);
+  if (!table || !sess) { toast("Session is no longer available. Refreshing floor."); refreshAll().catch((err) => toast(err.message)); return; }
+  state.selectedTableId = table.id; state.selectedSessionId = sess.id;
+  applyLoadedDraft(sess.id); switchTab("order");
+}
+
+async function closeChosenEmptySession() {
+  const choice = state.emptySessionChoice;
+  $("empty-session-choice").hidden = true; state.emptySessionChoice = null;
+  if (!choice) return;
+  const table = state.tables.find((t) => t.id === choice.tableId);
+  const sess = state.sessions.find((x) => x.id === choice.sessionId);
+  if (!table || !sess) { toast("Session is no longer available. Refreshing floor."); refreshAll().catch((err) => toast(err.message)); return; }
+  const label = table.table_number || table.table_code || "Table";
+  try {
+    await api("/api/sessions/" + encodeURIComponent(sess.id), { method: "PATCH", body: JSON.stringify({ status: "CLOSED" }) });
+    clearDraftForSession(sess.id);
+    if (state.selectedSessionId === sess.id) { state.selectedTableId = null; state.selectedSessionId = null; }
+    await refreshAll(); toast(label + " is now available");
+  } catch (err) { toast("Could not close table: " + err.message); }
+}
+
 function openSeatModal(table) {
   state.seatTargetTable = table;
   $("seat-modal-title").textContent = `Seat ${table.table_number || table.table_code}`;
@@ -928,14 +1059,43 @@ function addToDraft(item, variant = null) {
     });
   }
   saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
+  updateOrderFloatPills();
   renderOrderPad();
   if (addQty > 1 && offer) {
     toast(`🏷️ ${offerBadgeText(offer)} — added ${addQty} × ${item.item_name}`);
   }
 }
 
+function renderDraftDrawer() {
+  const body = $("draft-drawer-body"); if (!body) return;
+  const table = state.tables.find((t) => t.id === state.selectedTableId);
+  const cart = evaluateCartOffers(draftItemsForOfferEval(), state.offers, new Date(), { pricingMode: pricingModeForSelectedTable() });
+  const lines = new Map((cart.lines || []).map((line) => [line.index, line]));
+  const count = state.draft.reduce((n, d) => n + Number(d.quantity || 0), 0);
+  $("draft-drawer-title").textContent = "Draft Order · " + (table?.table_number || table?.table_code || "Table");
+  $("draft-drawer-subtitle").textContent = count + " items · Not yet sent to Kitchen / Bar";
+  body.innerHTML = state.draft.length ? '<div class="draft-drawer-tools"><strong>Items to send</strong><button type="button" class="btn-ghost danger" data-drawer-clear>Clear draft</button></div><div class="rbd-section">' + state.draft.map((d, idx) => {
+    const line = lines.get(idx) || null; const gross = d.price * d.quantity; const disc = line ? line.totalDiscount : 0;
+    return '<div class="draft-drawer-row"><div class="draft-drawer-item"><strong>' + esc(d.itemName) + '</strong>' + (d.variantName ? '<div class="muted">' + esc(d.variantName) + '</div>' : "") + '<div class="muted">' + money(gross - disc) + (disc > 0 ? " · Saved " + money(disc) : "") + '</div>' + (d.notes ? '<div class="draft-note-badge">📝 ' + esc(d.notes) + '</div>' : "") + '<button type="button" class="btn-item-note ' + (d.notes ? "has-note" : "") + '" data-drawer-note="' + esc(d.key) + '">📝 ' + (d.notes ? "Edit note" : "Add note") + '</button></div><div class="stepper"><button type="button" class="step-btn" data-drawer-step="' + esc(d.key) + '" data-delta="-1">−</button><strong>' + d.quantity + '</strong><button type="button" class="step-btn" data-drawer-step="' + esc(d.key) + '" data-delta="1">+</button><button type="button" class="step-btn draft-remove-btn" data-drawer-remove="' + esc(d.key) + '" aria-label="Remove item">×</button></div></div>';
+  }).join("") + (cart.discountTotal > 0 ? '<div class="draft-offer-summary">Offer savings: −' + money(cart.discountTotal) + '</div>' : "") + '</div><div class="rbd-section"><div class="rbd-section-title">Order note for Kitchen / Bar</div><input id="draft-drawer-note" class="order-note-input" maxlength="200" placeholder="Optional instructions..." value="' + esc(state.orderNote) + '"><div class="rbd-grand-row"><span>Draft Total</span><span>' + money(cart.netSubtotal) + '</span></div></div>' : '<div class="rbd-section"><p class="muted">Your draft is empty. Add dishes or drinks from the menu.</p></div>';
+  $("draft-drawer-fire").disabled = state.draft.length === 0;
+  if ($("draft-strip-count")) $("draft-strip-count").textContent = count + " items · Not sent"; if ($("draft-strip-total")) $("draft-strip-total").textContent = money(cart.netSubtotal);
+}
+function openDraftDrawer() { renderDraftDrawer(); $("draft-order-drawer").hidden = false; }
 async function openRunningBillDrawer() {
   if (!state.selectedSessionId) return;
+  // Pull the latest cashier/session state before rendering the running bill.
+  // This prevents a just-settled bill from appearing as unpaid on the tablet.
+  try {
+    await refreshAll();
+  } catch (err) {
+    toast(`Could not refresh table status: ${err.message}`);
+    return;
+  }
+  if (!state.selectedSessionId) {
+    toast("This table session is already closed. Refresh the floor to see it as available.");
+    return;
+  }
   const table = state.tables.find((t) => t.id === state.selectedTableId);
   const sess = state.sessions.find((s) => s.id === state.selectedSessionId);
   if (!table || !sess) return;
@@ -945,11 +1105,15 @@ async function openRunningBillDrawer() {
   $("rbd-body").innerHTML = `<div class="muted">Loading itemized bill preview…</div>`;
   const orders = sessionOrders(sess.id);
   const activeItems = countActiveOrderItems(orders);
-  const st = String(sess.status || "").toUpperCase();
-  const bs = String(sess.bill_status || "").toUpperCase();
-  const isLocked = st === "BILL_GENERATED" || bs === "GENERATED" || st === "PAYMENT_RECEIVED" || bs === "PAID";
+  const stage = deriveSessionStage(sess, orders, sessionTickets(sess.id));
+  const isPaid = stage === "PAID_CLEARING";
+  const isWithCashier = stage === "WITH_CASHIER";
+  const isLocked = isPaid || isWithCashier;
+  $("rbd-subtitle").textContent = `${sess.guest_count || 2} guests · ${sess.waiter_name || state.staff?.name || "Waiter"} · ${isPaid ? "SETTLED" : isWithCashier ? "AWAITING PAYMENT" : String(sess.status || "OPEN").replaceAll("_", " ")}`;
   $("rbd-send-cashier").disabled = activeItems === 0 || isLocked;
-  $("rbd-send-cashier").hidden = (st === "PAYMENT_RECEIVED" || bs === "PAID");
+  $("rbd-send-cashier").hidden = isLocked;
+  $("rbd-close-paid").hidden = !isPaid;
+  $("rbd-free-empty").hidden = activeItems > 0 || isLocked;
   $("running-bill-drawer").hidden = false;
 
   try {
@@ -986,7 +1150,10 @@ async function openRunningBillDrawer() {
 
     if (!items.length) {
       $("rbd-body").innerHTML = `
-        <div class="rbd-section"><div class="muted">No fired KOT/BOT items yet.</div></div>
+        <div class="rbd-section">
+          <div class="rbd-section-title">${isPaid ? "Bill Settled" : "Empty Table Session"}</div>
+          <div class="muted">${isPaid ? "Payment is settled. Close this session to make the table available." : "There are no fired items on this table. You can free it now."}</div>
+        </div>
         ${draftHtml}`;
       return;
     }
@@ -1062,11 +1229,16 @@ function openVariantModal(item) {
 async function fireDraftOrder() {
   if (!state.selectedSessionId || !state.draft.length) return;
   const btn = $("btn-fire-order");
+  if (btn.dataset.busy === "true") return;
+  btn.dataset.busy = "true";
+  const originalLabel = btn.textContent;
   btn.disabled = true;
+  btn.classList.add("is-loading");
+  btn.textContent = "Sending order…";
   try {
     const sig = buildDraftSubmissionSignature(state.selectedSessionId, state.draft, state.orderNote);
     if (!state.draftOperationId || state.draftPayloadSignature !== sig) {
-      state.draftOperationId = crypto.randomUUID();
+      state.draftOperationId = createUuidV4();
       state.draftPayloadSignature = sig;
       saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote, {
         operationId: state.draftOperationId,
@@ -1089,11 +1261,35 @@ async function fireDraftOrder() {
       })
     });
     clearDraftForSession(state.selectedSessionId);
-    await refreshAll();
+    $("draft-order-drawer").hidden = true;
+    state.draft = [];
+    state.orderNote = "";
+    state.draftOperationId = null;
+    state.draftPayloadSignature = null;
+    updateOrderFloatPills();
     toast("KOT / BOT fired to Kitchen & Bar!");
+    // The POST is already accepted. A subsequent refresh/render problem must not
+    // misreport a successful order as failed or leave the draft drawer stuck open.
+    try {
+      await refreshAll();
+    } catch (firstRefreshErr) {
+      // A brief LAN/API hiccup should not leave the captain with a stale table.
+      // Retry only the read refresh; never repeat the successful order POST.
+      console.warn("Captain refresh failed once after order submission; retrying:", firstRefreshErr);
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      try {
+        await refreshAll();
+      } catch (refreshErr) {
+        console.error("Order sent, but Captain refresh failed after retry:", refreshErr);
+        toast("Order placed successfully. Table view could not refresh — tap Refresh or return to Floor.");
+      }
+    }
   } catch (err) {
     toast(`Order failed: ${err.message}`);
   } finally {
+    btn.dataset.busy = "false";
+    btn.classList.remove("is-loading");
+    btn.textContent = originalLabel;
     btn.disabled = state.draft.length === 0;
   }
 }
@@ -1288,6 +1484,17 @@ function bindEvents() {
     if (!table) return;
     const sess = activeSessionForTable(table.id);
     if (!sess) { openSeatModal(table); return; }
+    const orders = sessionOrders(sess.id);
+    const stage = deriveSessionStage(sess, orders, sessionTickets(sess.id));
+    const activeItems = countActiveOrderItems(orders);
+    if (stage === "PAID_CLEARING") {
+      closeFloorSession(table, sess);
+      return;
+    }
+    if (activeItems === 0) {
+      openEmptySessionChoice(table, sess);
+      return;
+    }
     state.selectedTableId = table.id;
     state.selectedSessionId = sess.id;
     applyLoadedDraft(sess.id);
@@ -1309,6 +1516,10 @@ function bindEvents() {
   $("seat-custom-count")?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); submitCustomGuests(); }
   });
+  $("empty-session-continue").addEventListener("click", continueEmptySession);
+  $("empty-session-close").addEventListener("click", closeChosenEmptySession);
+  $("empty-session-cancel").addEventListener("click", () => { $("empty-session-choice").hidden = true; state.emptySessionChoice = null; });
+  $("empty-session-choice").addEventListener("click", (e) => { if (e.target === $("empty-session-choice")) { $("empty-session-choice").hidden = true; state.emptySessionChoice = null; } });
   $("seat-cancel").addEventListener("click", () => { $("seat-modal").hidden = true; });
   $("var-cancel").addEventListener("click", () => { $("variant-modal").hidden = true; });
   $("var-list").addEventListener("click", (e) => {
@@ -1383,6 +1594,7 @@ function bindEvents() {
     $("note-modal").hidden = true;
     saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
     renderOrderPad();
+    if (!$("draft-order-drawer").hidden) renderDraftDrawer();
   });
   $("note-save")?.addEventListener("click", () => {
     const item = state.draft.find((d) => d.key === state.noteTargetKey);
@@ -1391,6 +1603,7 @@ function bindEvents() {
     $("note-modal").hidden = true;
     saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
     renderOrderPad();
+    if (!$("draft-order-drawer").hidden) renderDraftDrawer();
   });
   document.addEventListener("click", (e) => {
     const serveBtn = e.target.closest("[data-serve-ticket]");
@@ -1423,12 +1636,62 @@ function bindEvents() {
     if (btn) executeCancelItem(btn.dataset.reason);
   });
   $("btn-back-floor").addEventListener("click", () => switchTab("floor"));
+  $("draft-float-pill").addEventListener("click", openDraftDrawer);
+  $("running-float-pill").addEventListener("click", openRunningBillDrawer);
+  const floatDock = $("order-float-dock");
+  const floatGrip = $("order-float-grip");
+  let floatDrag = null;
+  try { const saved = JSON.parse(localStorage.getItem("anchor_captain_float_dock") || "null"); if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) { floatDock.style.left = saved.left + "px"; floatDock.style.top = saved.top + "px"; floatDock.style.right = "auto"; floatDock.style.bottom = "auto"; } } catch {}
+  floatGrip.addEventListener("pointerdown", (e) => { const rect = floatDock.getBoundingClientRect(); floatDrag = { id:e.pointerId, x:e.clientX, y:e.clientY, left:rect.left, top:rect.top, moved:false }; floatGrip.setPointerCapture(e.pointerId); e.preventDefault(); });
+  floatGrip.addEventListener("pointermove", (e) => { if (!floatDrag || floatDrag.id !== e.pointerId) return; const dx=e.clientX-floatDrag.x, dy=e.clientY-floatDrag.y; if (Math.abs(dx)+Math.abs(dy)>4) floatDrag.moved=true; if (!floatDrag.moved) return; const left=Math.max(4,Math.min(window.innerWidth-floatDock.offsetWidth-4,floatDrag.left+dx)); const top=Math.max(4,Math.min(window.innerHeight-floatDock.offsetHeight-4,floatDrag.top+dy)); floatDock.style.left=left+"px"; floatDock.style.top=top+"px"; floatDock.style.right="auto"; floatDock.style.bottom="auto"; });
+  floatGrip.addEventListener("pointerup", () => { if (!floatDrag) return; if (floatDrag.moved) { const rect=floatDock.getBoundingClientRect(); try { localStorage.setItem("anchor_captain_float_dock", JSON.stringify({left:rect.left,top:rect.top})); } catch {} } floatDrag=null; });
+  floatGrip.addEventListener("pointercancel", () => { floatDrag=null; });
+  $("draft-open-strip").addEventListener("click", openDraftDrawer);
+  $("draft-drawer-body").addEventListener("click", (e) => {
+    const clear = e.target.closest("[data-drawer-clear]");
+    if (clear) {
+      if (!state.draft.length || !window.confirm("Clear all unsent draft items?")) return;
+      clearDraftForSession(state.selectedSessionId);
+      renderOrderPad();
+      renderDraftDrawer();
+      toast("Draft cleared");
+      return;
+    }
+    const remove = e.target.closest("[data-drawer-remove]");
+    if (remove) {
+      state.draft = state.draft.filter((d) => d.key !== remove.dataset.drawerRemove);
+      saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
+      renderOrderPad();
+      renderDraftDrawer();
+      return;
+    }
+    const step = e.target.closest("[data-drawer-step]");
+    if (step) { const item = state.draft.find((d) => d.key === step.dataset.drawerStep); if (!item) return; item.quantity += Number(step.dataset.delta); if (item.quantity <= 0) state.draft = state.draft.filter((d) => d.key !== step.dataset.drawerStep); saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote); renderOrderPad(); renderDraftDrawer(); return; }
+    const note = e.target.closest("[data-drawer-note]");
+    if (note) { const item = state.draft.find((d) => d.key === note.dataset.drawerNote); if (!item) return; state.noteTargetKey = item.key; $("note-modal-title").textContent = "Note · " + item.itemName; $("note-modal-input").value = item.notes || ""; $("note-modal").hidden = false; $("note-modal-input").focus(); }
+  });
+  $("draft-drawer-body").addEventListener("input", (e) => { if (e.target.id === "draft-drawer-note") { state.orderNote = e.target.value; saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote); if ($("order-note-input")) $("order-note-input").value = state.orderNote; } });
+  $("draft-drawer-close").addEventListener("click", () => { $("draft-order-drawer").hidden = true; });
+  $("draft-add-more").addEventListener("click", () => {
+    $("draft-order-drawer").hidden = true;
+    $("view-order").classList.remove("cart-collapsed");
+    if (window.innerWidth <= 860) $("view-order").classList.add("cart-collapsed");
+  });
+  $("draft-drawer-fire").addEventListener("click", fireDraftOrder);
   $("running-bill-strip").addEventListener("click", openRunningBillDrawer);
   $("running-bill-strip").addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRunningBillDrawer(); }
   });
   $("rbd-close").addEventListener("click", () => { $("running-bill-drawer").hidden = true; });
   $("rbd-close-btn").addEventListener("click", () => { $("running-bill-drawer").hidden = true; });
+  $("rbd-close-paid").addEventListener("click", () => {
+    $("running-bill-drawer").hidden = true;
+    closeSessionAndReturnFloor("Payment settled. Table is now free.");
+  });
+  $("rbd-free-empty").addEventListener("click", () => {
+    $("running-bill-drawer").hidden = true;
+    closeSessionAndReturnFloor("Empty table session closed. Table is now free.");
+  });
   $("running-bill-drawer").addEventListener("click", (e) => {
     if (e.target.id === "running-bill-drawer") $("running-bill-drawer").hidden = true;
   });
@@ -1436,6 +1699,8 @@ function bindEvents() {
     $("running-bill-drawer").hidden = true;
     sendBillToCashier();
   });
+  $("btn-open-cart").addEventListener("click", () => { $("view-order").classList.remove("cart-collapsed"); openRunningBillDrawer(); });
+  $("btn-close-cart").addEventListener("click", () => $("view-order").classList.add("cart-collapsed"));
   $("btn-fire-order").addEventListener("click", fireDraftOrder);
   $("btn-send-cashier").addEventListener("click", sendBillToCashier);
   $("btn-clear-table").addEventListener("click", () => closeSessionAndReturnFloor("Table cleared & available"));

@@ -20,6 +20,7 @@
         <div>
           <strong>ANCHOR CAPTAIN</strong>
           <small id="cap-conn" class="conn-pill">● Connecting</small>
+          <small id="cap-activity" class="cap-activity" hidden aria-live="polite">Working…</small>
         </div>
       </div>
 
@@ -95,8 +96,14 @@
           <div id="menu-grid" class="menu-grid"></div>
         </div>
 
+        <div id="order-float-dock" class="order-float-dock" aria-label="Order summaries"><span id="order-float-grip" class="order-float-grip" title="Drag to move">⠿</span>
+  <button type="button" id="draft-float-pill" class="order-float-pill draft-float-pill" aria-label="Open draft order"><span class="float-pill-label">Draft</span><strong id="float-draft-count">0</strong><span id="float-draft-total">₹0.00</span></button>
+  <button type="button" id="running-float-pill" class="order-float-pill running-float-pill" aria-label="Open running bill"><span class="float-pill-label">Running</span><strong id="float-running-count">0</strong><span id="float-running-total">₹0.00</span></button>
+</div>
+<button type="button" id="btn-open-cart" class="cart-peek" aria-label="Open order panel" hidden>Open order panel</button>
         <!-- Right: Table Session, Live KOT/BOT, Draft Cart & Billing -->
         <aside class="order-cart-pane">
+          <button type="button" id="btn-close-cart" class="cart-close" aria-label="Collapse order panel">⇢</button>
           <div class="cart-header">
             <div>
               <h2 id="ord-table-title">Table</h2>
@@ -122,9 +129,11 @@
 
           <div id="session-stage-banner" class="stage-banner" hidden></div>
 
+          <button type="button" id="draft-open-strip" class="draft-open-strip"><span><strong>📝 Draft Order</strong><small id="draft-strip-count">0 items · Not sent</small></span><span><strong id="draft-strip-total">₹0.00</strong><small>Tap to review &amp; edit ›</small></span></button>
+
           <div class="cart-scroll">
             <div class="pane-block">
-              <div class="block-title">Draft Order</div>
+              <div class="draft-heading"><div class="block-title">Draft Order</div><div class="draft-total"><span id="draft-count">0 items</span> · <strong id="draft-total">₹0.00</strong></div></div>
               <div id="draft-list" class="draft-list"></div>
               <div id="order-note-wrap" class="order-note-wrap" hidden>
                 <input type="text" id="order-note-input" class="order-note-input" maxlength="200" placeholder="📝 Order note for Kitchen / Bar (optional)..." />
@@ -142,7 +151,7 @@
 
           <div class="cart-footer">
             <div class="total-row">
-              <span>Session Total</span>
+              <span id="session-total-label">Bill + Draft</span>
               <strong id="session-total">₹0.00</strong>
             </div>
             <button type="button" id="btn-fire-order" class="btn-fire" disabled>Confirm &amp; Fire KOT/BOT</button>
@@ -174,6 +183,17 @@
           <button type="button" id="seat-custom-go" class="btn-primary" style="padding:10px 16px; border-radius:10px; font-weight:700; white-space:nowrap;">Seat</button>
         </div>
         <button type="button" id="seat-cancel" class="btn-ghost full">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Empty Session Choice Modal -->
+    <div id="empty-session-choice" class="modal-backdrop" hidden>
+      <div class="modal-card empty-session-choice-card" role="dialog" aria-modal="true" aria-labelledby="empty-session-choice-title">
+        <h2 id="empty-session-choice-title">Empty session</h2>
+        <p class="muted">Guests may still be seated and ready to order. What would you like to do?</p>
+        <button type="button" id="empty-session-continue" class="empty-session-choice-primary full">Continue Session · Add Items</button>
+        <button type="button" id="empty-session-close" class="btn-ghost full">Close &amp; Free Table</button>
+        <button type="button" id="empty-session-cancel" class="btn-ghost full">Cancel</button>
       </div>
     </div>
 
@@ -255,13 +275,23 @@
           <button type="button" id="rbd-close" class="btn-ghost">✕</button>
         </div>
         <div id="rbd-body" class="drawer-body"></div>
-        <div class="drawer-footer">
-          <button type="button" id="rbd-close-btn" class="btn-ghost">Close</button>
+        <div class="drawer-footer running-bill-footer">
+          <button type="button" id="rbd-close-btn" class="btn-ghost">Back</button>
+          <button type="button" id="rbd-free-empty" class="btn-ghost danger" hidden>Free Empty Table</button>
+          <button type="button" id="rbd-close-paid" class="btn-secondary" hidden>✓ Close &amp; Free Table</button>
           <button type="button" id="rbd-send-cashier" class="btn-secondary">Send Bill to Cashier</button>
         </div>
       </div>
     </div>
 
+    <!-- Editable Draft Order Drawer -->
+    <div id="draft-order-drawer" class="drawer-backdrop" hidden>
+      <div class="drawer-panel draft-drawer-panel">
+        <div class="drawer-header"><div><h2 id="draft-drawer-title">Draft Order</h2><div id="draft-drawer-subtitle" class="muted" style="font-size:0.82rem">Not yet sent to Kitchen / Bar</div></div><button type="button" id="draft-drawer-close" class="btn-ghost">✕</button></div>
+        <div id="draft-drawer-body" class="drawer-body"></div>
+        <div class="drawer-footer draft-drawer-footer"><button type="button" id="draft-add-more" class="btn-ghost">＋ Add More Items</button><button type="button" id="draft-drawer-fire" class="btn-fire">Confirm &amp; Fire KOT/BOT</button></div>
+      </div>
+    </div>
     <div id="toast" class="cap-toast" hidden></div>
   </div>
   <script type="module" src="/captain/app.js"></script>

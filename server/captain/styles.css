@@ -131,7 +131,7 @@ button { font: inherit; cursor: pointer; border: none; color: inherit; }
 
 .order-cart-pane {
   display: flex; flex-direction: column; min-height: 0; background: var(--surface);
-  border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 14px; overflow: hidden; transition: transform .22s ease;
 }
 .cart-header { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--border); }
 .cart-header h2 { margin: 0; font-size: 1.15rem; }
@@ -220,3 +220,238 @@ button { font: inherit; cursor: pointer; border: none; color: inherit; }
   .cap-order-split { grid-template-columns: 1fr; overflow-y: auto; }
   .order-cart-pane { min-height: 360px; }
 }
+
+
+/* Captain tablet feedback and always-visible draft controls */
+.cap-activity { display: inline-flex; align-items: center; margin-top: 3px; color: #fbbf24; font-size: .72rem; font-weight: 800; }
+.cap-activity:not([hidden])::before { content: ""; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #fbbf24; animation: cap-pulse .9s ease-in-out infinite alternate; }
+@keyframes cap-pulse { from { opacity: .35; } to { opacity: 1; } }
+.btn-fire.is-loading { position: relative; opacity: .85; }
+.btn-fire.is-loading::before { content: ""; display: inline-block; width: 13px; height: 13px; margin-right: 9px; border: 2px solid rgba(5,46,22,.35); border-top-color: #052e16; border-radius: 50%; vertical-align: -2px; animation: cap-spin .7s linear infinite; }
+@keyframes cap-spin { to { transform: rotate(360deg); } }
+.cap-order-split { position: relative; }
+.cart-scroll { overflow: hidden; }
+.cart-scroll > .pane-block:first-child { flex: 0 0 auto; min-height: 0; }
+.draft-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.draft-heading .block-title { margin-bottom: 5px; }
+.draft-total { font-size: .78rem; color: var(--muted); white-space: nowrap; }
+.draft-total strong { color: var(--accent); font-size: .92rem; }
+#draft-list { max-height: clamp(125px, 24vh, 230px); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; }
+.cart-scroll > .pane-block:last-child { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.cart-peek { display: none; }
+.cart-close { min-width: 38px; min-height: 38px; border-radius: 9px; background: var(--surface-2); font-size: 1.2rem; font-weight: 800; }
+@media (min-width: 861px) {
+  .cap-order-split.cart-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .cap-order-split.cart-collapsed .order-cart-pane { position: absolute; top: 12px; right: 16px; bottom: 12px; width: min(44%, 520px); transform: translateX(calc(100% + 24px)); pointer-events: none; transition: transform .22s ease; box-shadow: 0 16px 40px rgba(0,0,0,.45); }
+  .cap-order-split.cart-collapsed .cart-peek { display: flex; position: absolute; z-index: 5; top: 12px; right: 18px; align-items: center; gap: 7px; min-height: 48px; padding: 9px 14px; border: 1px solid var(--accent); border-radius: 12px; background: var(--surface); color: var(--text); font-weight: 800; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
+  .cart-peek span { color: var(--accent); }
+}
+@media (max-width: 860px) {
+  .cap-order-split { display: flex; flex-direction: column; overflow: hidden; position: relative; }
+  .order-menu-pane { flex: 1 1 auto; min-height: 0; }
+  .order-cart-pane { position: absolute; z-index: 8; inset: 8px; min-height: 0; box-shadow: 0 16px 40px rgba(0,0,0,.5); }
+  .cap-order-split.cart-collapsed .order-cart-pane { transform: translateX(calc(100% + 24px)); pointer-events: none; transition: transform .22s ease; }
+  .cap-order-split.cart-collapsed .cart-peek { display: flex; position: absolute; z-index: 9; right: 20px; bottom: 18px; align-items: center; gap: 7px; min-height: 50px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 12px; background: var(--surface); color: var(--text); font-weight: 800; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  .cart-peek span { color: var(--accent); }
+  #draft-list { max-height: 24vh; }
+}
+
+/* Tablet order workspace: prioritize the bill, keep draft controls visible, and reduce crowding. */
+@media (min-width: 861px) {
+  .cap-order-split { grid-template-columns: minmax(0, 1.2fr) minmax(430px, 1fr); gap: 12px; padding: 10px 12px; }
+}
+.order-cart-pane { min-width: 0; }
+.cart-header { padding: 9px 12px; gap: 8px; }
+.cart-header h2 { font-size: 1.08rem; }
+.cart-header .btn-ghost { min-height: 38px; padding: 6px 9px; }
+.running-bill-strip { padding: 9px 12px; min-height: 66px; }
+.cart-scroll { padding: 10px 12px; gap: 10px; }
+.cart-scroll > .pane-block:first-child { flex: 0 1 auto; padding: 10px; border: 1px solid rgba(59,130,246,.28); border-radius: 11px; background: rgba(59,130,246,.045); }
+.cart-scroll > .pane-block:last-child { padding: 9px 10px; border: 1px solid var(--border); border-radius: 11px; }
+.draft-heading { position: sticky; top: 0; z-index: 1; padding-bottom: 6px; background: var(--surface); }
+#draft-list { max-height: clamp(150px, 27vh, 280px); }
+.cart-footer { padding: 9px 12px; gap: 7px; }
+.total-row { font-size: .96rem; }
+.btn-fire, .btn-clear-table { min-height: 48px; font-size: .96rem; }
+.footer-actions .btn-secondary { min-height: 44px; padding: 8px 10px; font-size: .9rem; }
+@media (max-width: 1100px) and (min-width: 861px) {
+  .cap-order-split { grid-template-columns: minmax(0, 1.08fr) minmax(400px, 1fr); }
+  .cart-header { flex-wrap: wrap; }
+}
+@media (max-width: 860px) {
+  .cart-header { padding: 9px 11px; }
+  .running-bill-strip { min-height: 62px; padding: 8px 11px; }
+  .cart-scroll { padding: 9px 10px; gap: 9px; }
+  .cart-scroll > .pane-block:first-child { padding: 9px; }
+  #draft-list { max-height: 25vh; }
+  .cart-footer { padding: 9px 10px; gap: 7px; }
+  .btn-fire, .btn-clear-table { min-height: 48px; font-size: .94rem; }
+}
+
+/* Draft order drawer and collision-free collapsed dock. */
+.cart-scroll > .pane-block:first-child { display:none !important; }
+.draft-open-strip { display:flex; justify-content:space-between; align-items:center; gap:10px; width:100%; padding:9px 12px; border:1px solid rgba(59,130,246,.4); border-radius:10px; background:rgba(59,130,246,.10); text-align:left; flex-shrink:0; }
+.draft-open-strip > span { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.draft-open-strip > span:last-child { text-align:right; }
+.draft-open-strip strong { color:var(--text); font-size:.9rem; }
+.draft-open-strip > span:last-child strong { color:var(--accent); font-size:1rem; }
+.draft-open-strip small { color:var(--muted); font-size:.72rem; }
+.draft-drawer-panel { max-width:540px; }
+.draft-drawer-row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid var(--border); }
+.draft-drawer-item { min-width:0; flex:1; }
+.draft-drawer-item > strong { display:block; }
+.draft-drawer-item .muted { font-size:.78rem; margin-top:3px; }
+.draft-drawer-row .step-btn { width:44px; height:44px; }
+.draft-drawer-footer { flex-wrap:wrap; }
+.draft-drawer-footer > * { min-height:48px; }
+.draft-drawer-footer .btn-fire { flex:1 1 100%; }
+@media (max-width:860px) {
+  .draft-open-strip { padding:8px 10px; }
+  .cart-peek { top:auto !important; bottom:12px !important; right:12px !important; left:auto !important; max-width:calc(100% - 24px); z-index:12 !important; }
+  .order-menu-pane { padding-bottom:76px; }
+  .draft-drawer-panel { max-width:100%; width:100%; }
+}
+
+/* Keep the collapsed summary in a reserved bottom dock on every tablet size. */
+.cap-order-split.cart-collapsed .cart-peek { top:auto !important; bottom:12px !important; right:14px !important; left:auto !important; max-width:calc(100% - 28px); }
+.cap-order-split.cart-collapsed .order-menu-pane { padding-bottom:76px; }
+
+/* Compact movable order-status pills for landscape Captain tablets. */
+.order-float-dock { position:fixed; z-index:42; right:12px; bottom:12px; display:flex; align-items:center; gap:7px; padding:0; border:0; border-radius:0; background:transparent !important; box-shadow:none !important; backdrop-filter:none !important; max-width:calc(100vw - 20px); touch-action:pan-y; }
+.order-float-grip { display:flex; align-items:center; justify-content:center; width:22px; min-width:22px; height:30px; color:var(--muted); font-size:1.1rem; cursor:grab; touch-action:none; user-select:none; }
+.order-float-grip:active { cursor:grabbing; }
+.order-float-pill { display:flex; align-items:center; gap:6px; min-height:34px; padding:5px 10px; border:1px solid var(--border); border-radius:999px; white-space:nowrap; font-size:.76rem; font-weight:800; color:var(--text); background:var(--surface-2); }
+.order-float-pill strong { display:inline-flex; align-items:center; justify-content:center; min-width:20px; height:20px; padding:0 5px; border-radius:999px; background:rgba(255,255,255,.12); font-size:.72rem; }
+.draft-float-pill { border-color:rgba(16,185,129,.55); }
+.draft-float-pill.has-items { background:rgba(6,78,59,.96); border-color:#10b981; color:#d1fae5; }
+.running-float-pill { border-color:rgba(59,130,246,.55); }
+.running-float-pill.has-items { background:rgba(23,60,102,.96); border-color:#3b82f6; color:#dbeafe; }
+.order-float-pill.is-empty { opacity:.72; }
+.float-pill-label { opacity:.85; }
+.cart-peek, .draft-open-strip, .running-bill-strip { display:none !important; }
+.cart-scroll > .pane-block:first-child { display:none !important; }
+@media (orientation:landscape) and (max-height:600px) {
+  .order-float-dock { right:8px; bottom:8px; gap:4px; padding:4px; }
+  .order-float-pill { min-height:30px; padding:4px 8px; gap:5px; font-size:.7rem; }
+  .order-float-pill strong { min-width:18px; height:18px; }
+  .order-float-grip { width:18px; min-width:18px; height:26px; }
+  .cart-footer { padding:7px 9px; gap:5px; }
+  .btn-fire, .btn-clear-table { min-height:42px; font-size:.88rem; }
+}
+@media (max-width:520px) { .order-float-pill { gap:4px; padding:5px 7px; font-size:.68rem; } .float-pill-label { display:none; } }
+
+/* The dock itself is invisible; only the two independent pills float above the menu. */
+.order-float-dock::before, .order-float-dock::after { display:none !important; content:none !important; }
+.order-float-grip { background:transparent !important; border:0 !important; box-shadow:none !important; }
+.order-float-pill { box-shadow:0 3px 12px rgba(0,0,0,.22); }
+@media (orientation:landscape) and (max-height:600px) { .order-float-dock { right:8px; bottom:8px; padding:0; gap:6px; } }
+
+
+/* Captain usability polish: notes must sit above the draft drawer; soften the
+   landscape footer so it reads as part of the order panel rather than a black bar. */
+#note-modal { z-index: 70; }
+#note-modal .modal-card { max-height: min(88dvh, 560px); overflow-y: auto; }
+.cart-footer {
+  background: var(--surface) !important;
+  border-top: 1px solid var(--border);
+}
+@media (orientation: landscape) and (max-height: 600px) {
+  .cart-footer {
+    background: var(--surface-2) !important;
+    border-top-color: var(--border);
+    box-shadow: none;
+  }
+}
+
+
+/* Final Captain footer: one obvious next action for empty/settled sessions. */
+.cart-footer {
+  background: var(--surface-2) !important;
+  border-top: 1px solid var(--border);
+  box-shadow: none !important;
+}
+.cart-footer:has(#btn-close-empty:not([hidden])) .footer-actions,
+.cart-footer:has(#btn-clear-table:not([hidden])) .footer-actions {
+  display: none;
+}
+#btn-close-empty:not([hidden]),
+#btn-clear-table:not([hidden]) {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 12px;
+  font-weight: 800;
+}
+#btn-close-empty:not([hidden]) { background: var(--accent); color: #052e16; border: 0; }
+#btn-clear-table:not([hidden]) { background: #15803d; color: #fff; border: 0; }
+
+
+/* Captain floor-card close flow and compact tablet order footer. */
+.draft-drawer-tools {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  margin-bottom:8px; font-size:.82rem; color:var(--text);
+}
+.draft-drawer-tools .btn-ghost { min-height:36px; padding:6px 11px; font-size:.78rem; }
+.draft-remove-btn { color:#fca5a5; border:1px solid rgba(239,68,68,.35); background:rgba(127,29,29,.18); }
+.cart-footer {
+  flex:0 0 auto;
+  max-height: min(21vh, 142px);
+  overflow-y:auto;
+  padding:7px 10px calc(7px + env(safe-area-inset-bottom)) !important;
+  gap:6px !important;
+  background:var(--surface) !important;
+  border-top:1px solid var(--border) !important;
+  box-shadow:none !important;
+}
+.cart-footer .total-row { font-size:.82rem; line-height:1.2; }
+.cart-footer .btn-fire,
+.cart-footer .btn-clear-table,
+.cart-footer #btn-close-empty,
+.cart-footer .footer-actions > * {
+  min-height:39px !important;
+  padding:7px 10px;
+  font-size:.86rem;
+  border-radius:9px;
+}
+.cart-footer:has(#btn-clear-table:not([hidden])) .total-row,
+.cart-footer:has(#btn-close-empty:not([hidden])) .total-row { display:none; }
+@media (orientation:landscape) and (max-height:600px) {
+  .cart-footer { max-height:116px; padding:5px 8px calc(5px + env(safe-area-inset-bottom)) !important; gap:4px !important; }
+  .cart-footer .btn-fire,
+  .cart-footer .btn-clear-table,
+  .cart-footer #btn-close-empty,
+  .cart-footer .footer-actions > * { min-height:34px !important; font-size:.8rem; }
+}
+
+
+.empty-session-choice-card { display: flex; flex-direction: column; gap: 10px; }
+.empty-session-choice-card p { margin: 0 0 6px; line-height: 1.45; }
+.empty-session-choice-card button { min-height: 46px; }
+
+
+/* High-contrast primary action in the empty-session decision dialog. */
+.empty-session-choice-primary { display: block; width: 100%; min-height: 48px; margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: #10b981; color: #052e16; font-weight: 800; border: 1px solid #34d399; }
+.empty-session-choice-primary:focus-visible { outline: 3px solid #f8fafc; outline-offset: 3px; }
+.empty-session-choice-card #empty-session-close { background: #263455; color: #f8fafc; border: 1px solid #64748b; }
+.empty-session-choice-card #empty-session-cancel { color: #cbd5e1; }
+
+
+/* Force readable text on Captain's empty-session actions across tablet browser themes. */
+#empty-session-choice #empty-session-continue,
+#empty-session-choice #empty-session-close,
+#empty-session-choice #empty-session-cancel {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  min-height: 52px !important;
+  padding: 12px 16px !important;
+  font-size: 1rem !important;
+  line-height: 1.35 !important;
+  font-weight: 800 !important;
+  white-space: normal !important;
+  opacity: 1 !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+#empty-session-choice #empty-session-continue { background: #047857 !important; color: #ffffff !important; border: 2px solid #6ee7b7 !important; }
+#empty-session-choice #empty-session-close { background: #1e293b !important; color: #ffffff !important; border: 2px solid #94a3b8 !important; }
+#empty-session-choice #empty-session-cancel { background: #334155 !important; color: #ffffff !important; border: 1px solid #64748b !important; }
