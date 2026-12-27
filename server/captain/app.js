@@ -963,27 +963,50 @@ function renderOrderPad() {
 }
 
 /* ---------------- ACTIONS ---------------- */
-async function closeFloorSession(table, sess, reason) {
+async function closeFloorSession(table, sess) {
   const tableLabel = table?.table_number || table?.table_code || "This table";
-  const message = reason === "settled"
-    ? `${tableLabel} is already settled. Close the table and make it available?`
-    : `${tableLabel} has no active items. Close the empty session and make it available?`;
-  if (!window.confirm(message)) return;
+  if (!window.confirm(tableLabel + " is already settled. Close the table and make it available?")) return;
   try {
-    await api(`/api/sessions/${encodeURIComponent(sess.id)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ status: "CLOSED" })
-    });
+    await api("/api/sessions/" + encodeURIComponent(sess.id), { method: "PATCH", body: JSON.stringify({ status: "CLOSED" }) });
     clearDraftForSession(sess.id);
-    if (state.selectedSessionId === sess.id) {
-      state.selectedTableId = null;
-      state.selectedSessionId = null;
-    }
+    if (state.selectedSessionId === sess.id) { state.selectedTableId = null; state.selectedSessionId = null; }
     await refreshAll();
-    toast(`${tableLabel} is now available`);
-  } catch (err) {
-    toast(`Could not close table: ${err.message}`);
-  }
+    toast(tableLabel + " is now available");
+  } catch (err) { toast("Could not close table: " + err.message); }
+}
+
+function openEmptySessionChoice(table, sess) {
+  state.emptySessionChoice = { tableId: table.id, sessionId: sess.id };
+  const label = table?.table_number || table?.table_code || "Table";
+  $("empty-session-choice-title").textContent = label + " · Empty session";
+  $("empty-session-choice").hidden = false;
+}
+
+function continueEmptySession() {
+  const choice = state.emptySessionChoice;
+  $("empty-session-choice").hidden = true; state.emptySessionChoice = null;
+  if (!choice) return;
+  const table = state.tables.find((t) => t.id === choice.tableId);
+  const sess = state.sessions.find((x) => x.id === choice.sessionId);
+  if (!table || !sess) { toast("Session is no longer available. Refreshing floor."); refreshAll().catch((err) => toast(err.message)); return; }
+  state.selectedTableId = table.id; state.selectedSessionId = sess.id;
+  applyLoadedDraft(sess.id); switchTab("order");
+}
+
+async function closeChosenEmptySession() {
+  const choice = state.emptySessionChoice;
+  $("empty-session-choice").hidden = true; state.emptySessionChoice = null;
+  if (!choice) return;
+  const table = state.tables.find((t) => t.id === choice.tableId);
+  const sess = state.sessions.find((x) => x.id === choice.sessionId);
+  if (!table || !sess) { toast("Session is no longer available. Refreshing floor."); refreshAll().catch((err) => toast(err.message)); return; }
+  const label = table.table_number || table.table_code || "Table";
+  try {
+    await api("/api/sessions/" + encodeURIComponent(sess.id), { method: "PATCH", body: JSON.stringify({ status: "CLOSED" }) });
+    clearDraftForSession(sess.id);
+    if (state.selectedSessionId === sess.id) { state.selectedTableId = null; state.selectedSessionId = null; }
+    await refreshAll(); toast(label + " is now available");
+  } catch (err) { toast("Could not close table: " + err.message); }
 }
 
 function openSeatModal(table) {
@@ -1465,11 +1488,11 @@ function bindEvents() {
     const stage = deriveSessionStage(sess, orders, sessionTickets(sess.id));
     const activeItems = countActiveOrderItems(orders);
     if (stage === "PAID_CLEARING") {
-      closeFloorSession(table, sess, "settled");
+      closeFloorSession(table, sess);
       return;
     }
     if (activeItems === 0) {
-      closeFloorSession(table, sess, "empty");
+      openEmptySessionChoice(table, sess);
       return;
     }
     state.selectedTableId = table.id;
@@ -1493,6 +1516,10 @@ function bindEvents() {
   $("seat-custom-count")?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); submitCustomGuests(); }
   });
+  $("empty-session-continue").addEventListener("click", continueEmptySession);
+  $("empty-session-close").addEventListener("click", closeChosenEmptySession);
+  $("empty-session-cancel").addEventListener("click", () => { $("empty-session-choice").hidden = true; state.emptySessionChoice = null; });
+  $("empty-session-choice").addEventListener("click", (e) => { if (e.target === $("empty-session-choice")) { $("empty-session-choice").hidden = true; state.emptySessionChoice = null; } });
   $("seat-cancel").addEventListener("click", () => { $("seat-modal").hidden = true; });
   $("var-cancel").addEventListener("click", () => { $("variant-modal").hidden = true; });
   $("var-list").addEventListener("click", (e) => {
