@@ -899,6 +899,9 @@ function renderOrderPad() {
   $("cart-peek-label").textContent = activeQty > 0 ? "Running Bill" : "Draft Order";
   $("draft-count-peek").textContent = String(activeQty > 0 ? activeQty : draftCount);
   $("draft-total-peek").textContent = money(activeQty > 0 ? confirmedNet : draftTotalValue);
+  $("draft-strip-count").textContent = draftCount + " items · Not sent";
+  $("draft-strip-total").textContent = money(draftTotalValue);
+  if (!$("draft-order-drawer").hidden) renderDraftDrawer();
   $("session-total-label").textContent = state.draft.length ? "Bill + Draft" : "Running Bill Total";
   const rbPill = $("rb-pill");
   rbPill.className = "table-pill";
@@ -982,6 +985,22 @@ function addToDraft(item, variant = null) {
   }
 }
 
+function renderDraftDrawer() {
+  const body = $("draft-drawer-body"); if (!body) return;
+  const table = state.tables.find((t) => t.id === state.selectedTableId);
+  const cart = evaluateCartOffers(draftItemsForOfferEval(), state.offers, new Date(), { pricingMode: pricingModeForSelectedTable() });
+  const lines = new Map((cart.lines || []).map((line) => [line.index, line]));
+  const count = state.draft.reduce((n, d) => n + Number(d.quantity || 0), 0);
+  $("draft-drawer-title").textContent = "Draft Order · " + (table?.table_number || table?.table_code || "Table");
+  $("draft-drawer-subtitle").textContent = count + " items · Not yet sent to Kitchen / Bar";
+  body.innerHTML = state.draft.length ? '<div class="rbd-section"><div class="rbd-section-title">Items to send</div>' + state.draft.map((d, idx) => {
+    const line = lines.get(idx) || null; const gross = d.price * d.quantity; const disc = line ? line.totalDiscount : 0;
+    return '<div class="draft-drawer-row"><div class="draft-drawer-item"><strong>' + esc(d.itemName) + '</strong>' + (d.variantName ? '<div class="muted">' + esc(d.variantName) + '</div>' : "") + '<div class="muted">' + money(gross - disc) + (disc > 0 ? " · Saved " + money(disc) : "") + '</div>' + (d.notes ? '<div class="draft-note-badge">📝 ' + esc(d.notes) + '</div>' : "") + '<button type="button" class="btn-item-note ' + (d.notes ? "has-note" : "") + '" data-drawer-note="' + esc(d.key) + '">📝 ' + (d.notes ? "Edit note" : "Add note") + '</button></div><div class="stepper"><button type="button" class="step-btn" data-drawer-step="' + esc(d.key) + '" data-delta="-1">−</button><strong>' + d.quantity + '</strong><button type="button" class="step-btn" data-drawer-step="' + esc(d.key) + '" data-delta="1">+</button></div></div>';
+  }).join("") + (cart.discountTotal > 0 ? '<div class="draft-offer-summary">Offer savings: −' + money(cart.discountTotal) + '</div>' : "") + '</div><div class="rbd-section"><div class="rbd-section-title">Order note for Kitchen / Bar</div><input id="draft-drawer-note" class="order-note-input" maxlength="200" placeholder="Optional instructions..." value="' + esc(state.orderNote) + '"><div class="rbd-grand-row"><span>Draft Total</span><span>' + money(cart.netSubtotal) + '</span></div></div>' : '<div class="rbd-section"><p class="muted">Your draft is empty. Add dishes or drinks from the menu.</p></div>';
+  $("draft-drawer-fire").disabled = state.draft.length === 0;
+  $("draft-strip-count").textContent = count + " items · Not sent"; $("draft-strip-total").textContent = money(cart.netSubtotal);
+}
+function openDraftDrawer() { renderDraftDrawer(); $("draft-order-drawer").hidden = false; }
 async function openRunningBillDrawer() {
   if (!state.selectedSessionId) return;
   const table = state.tables.find((t) => t.id === state.selectedTableId);
@@ -1143,6 +1162,7 @@ async function fireDraftOrder() {
     });
     clearDraftForSession(state.selectedSessionId);
     await refreshAll();
+    $("draft-order-drawer").hidden = true;
     toast("KOT / BOT fired to Kitchen & Bar!");
   } catch (err) {
     toast(`Order failed: ${err.message}`);
@@ -1479,6 +1499,17 @@ function bindEvents() {
     if (btn) executeCancelItem(btn.dataset.reason);
   });
   $("btn-back-floor").addEventListener("click", () => switchTab("floor"));
+  $("draft-open-strip").addEventListener("click", openDraftDrawer);
+  $("draft-drawer-body").addEventListener("click", (e) => {
+    const step = e.target.closest("[data-drawer-step]");
+    if (step) { const item = state.draft.find((d) => d.key === step.dataset.drawerStep); if (!item) return; item.quantity += Number(step.dataset.delta); if (item.quantity <= 0) state.draft = state.draft.filter((d) => d.key !== step.dataset.drawerStep); saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote); renderOrderPad(); renderDraftDrawer(); return; }
+    const note = e.target.closest("[data-drawer-note]");
+    if (note) { const item = state.draft.find((d) => d.key === note.dataset.drawerNote); if (!item) return; state.noteTargetKey = item.key; $("note-modal-title").textContent = "Note · " + item.itemName; $("note-modal-input").value = item.notes || ""; $("note-modal").hidden = false; $("note-modal-input").focus(); }
+  });
+  $("draft-drawer-body").addEventListener("input", (e) => { if (e.target.id === "draft-drawer-note") { state.orderNote = e.target.value; saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote); if ($("order-note-input")) $("order-note-input").value = state.orderNote; } });
+  $("draft-drawer-close").addEventListener("click", () => { $("draft-order-drawer").hidden = true; });
+  $("draft-add-more").addEventListener("click", () => { $("draft-order-drawer").hidden = true; $("view-order").classList.remove("cart-collapsed"); });
+  $("draft-drawer-fire").addEventListener("click", fireDraftOrder);
   $("running-bill-strip").addEventListener("click", openRunningBillDrawer);
   $("running-bill-strip").addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openRunningBillDrawer(); }
@@ -1492,7 +1523,7 @@ function bindEvents() {
     $("running-bill-drawer").hidden = true;
     sendBillToCashier();
   });
-  $("btn-open-cart").addEventListener("click", () => $("view-order").classList.remove("cart-collapsed"));
+  $("btn-open-cart").addEventListener("click", () => { $("view-order").classList.remove("cart-collapsed"); openRunningBillDrawer(); });
   $("btn-close-cart").addEventListener("click", () => $("view-order").classList.add("cart-collapsed"));
   $("btn-fire-order").addEventListener("click", fireDraftOrder);
   $("btn-send-cashier").addEventListener("click", sendBillToCashier);
