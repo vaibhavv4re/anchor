@@ -20,6 +20,7 @@
         <div>
           <strong>ANCHOR CAPTAIN</strong>
           <small id="cap-conn" class="conn-pill">● Connecting</small>
+          <small id="cap-activity" class="cap-activity" hidden aria-live="polite">Working…</small>
         </div>
       </div>
 
@@ -95,8 +96,10 @@
           <div id="menu-grid" class="menu-grid"></div>
         </div>
 
+        <button type="button" id="btn-open-cart" class="cart-peek" aria-label="Open draft order panel">Draft order <span id="draft-count-peek">0</span> · <span id="draft-total-peek">₹0.00</span></button>
         <!-- Right: Table Session, Live KOT/BOT, Draft Cart & Billing -->
         <aside class="order-cart-pane">
+          <button type="button" id="btn-close-cart" class="cart-close" aria-label="Collapse order panel">⇢</button>
           <div class="cart-header">
             <div>
               <h2 id="ord-table-title">Table</h2>
@@ -124,7 +127,7 @@
 
           <div class="cart-scroll">
             <div class="pane-block">
-              <div class="block-title">Draft Order</div>
+              <div class="draft-heading"><div class="block-title">Draft Order</div><div class="draft-total"><span id="draft-count">0 items</span> · <strong id="draft-total">₹0.00</strong></div></div>
               <div id="draft-list" class="draft-list"></div>
               <div id="order-note-wrap" class="order-note-wrap" hidden>
                 <input type="text" id="order-note-input" class="order-note-input" maxlength="200" placeholder="📝 Order note for Kitchen / Bar (optional)..." />
