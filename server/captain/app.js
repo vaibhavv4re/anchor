@@ -791,6 +791,8 @@ function renderOrderPad() {
   $("draft-total").textContent = money(draftTotalValue);
   $("draft-count-peek").textContent = String(draftCount);
   $("draft-total-peek").textContent = money(draftTotalValue);
+  $("float-draft-count").textContent = String(draftCount);
+  $("float-draft-total").textContent = money(draftTotalValue);
   draftEl.innerHTML = state.draft.length
     ? state.draft.map((d, idx) => {
         const line = draftLineByIndex.get(idx) || null;
@@ -896,9 +898,11 @@ function renderOrderPad() {
     : "No confirmed items yet";
   $("rb-amount").textContent = money(confirmedNet);
   // The collapsed-panel peek prioritizes the confirmed running bill whenever one exists.
-  $("cart-peek-label").textContent = activeQty > 0 ? "Running Bill" : "Draft Order";
-  $("draft-count-peek").textContent = String(activeQty > 0 ? activeQty : draftCount);
-  $("draft-total-peek").textContent = money(activeQty > 0 ? confirmedNet : draftTotalValue);
+  $("float-running-count").textContent = String(activeQty);
+  $("float-running-total").textContent = money(confirmedNet);
+  $("float-running-pill").classList.toggle("is-empty", activeQty === 0);
+  $("float-draft-pill").classList.toggle("has-items", draftCount > 0);
+  $("float-running-pill").classList.toggle("has-items", activeQty > 0);
   $("draft-strip-count").textContent = draftCount + " items · Not sent";
   $("draft-strip-total").textContent = money(draftTotalValue);
   if (!$("draft-order-drawer").hidden) renderDraftDrawer();
@@ -1501,6 +1505,16 @@ function bindEvents() {
     if (btn) executeCancelItem(btn.dataset.reason);
   });
   $("btn-back-floor").addEventListener("click", () => switchTab("floor"));
+  $("draft-float-pill").addEventListener("click", openDraftDrawer);
+  $("running-float-pill").addEventListener("click", openRunningBillDrawer);
+  const floatDock = $("order-float-dock");
+  const floatGrip = $("order-float-grip");
+  let floatDrag = null;
+  try { const saved = JSON.parse(localStorage.getItem("anchor_captain_float_dock") || "null"); if (saved && Number.isFinite(saved.left) && Number.isFinite(saved.top)) { floatDock.style.left = saved.left + "px"; floatDock.style.top = saved.top + "px"; floatDock.style.right = "auto"; floatDock.style.bottom = "auto"; } } catch {}
+  floatGrip.addEventListener("pointerdown", (e) => { const rect = floatDock.getBoundingClientRect(); floatDrag = { id:e.pointerId, x:e.clientX, y:e.clientY, left:rect.left, top:rect.top, moved:false }; floatGrip.setPointerCapture(e.pointerId); e.preventDefault(); });
+  floatGrip.addEventListener("pointermove", (e) => { if (!floatDrag || floatDrag.id !== e.pointerId) return; const dx=e.clientX-floatDrag.x, dy=e.clientY-floatDrag.y; if (Math.abs(dx)+Math.abs(dy)>4) floatDrag.moved=true; if (!floatDrag.moved) return; const left=Math.max(4,Math.min(window.innerWidth-floatDock.offsetWidth-4,floatDrag.left+dx)); const top=Math.max(4,Math.min(window.innerHeight-floatDock.offsetHeight-4,floatDrag.top+dy)); floatDock.style.left=left+"px"; floatDock.style.top=top+"px"; floatDock.style.right="auto"; floatDock.style.bottom="auto"; });
+  floatGrip.addEventListener("pointerup", () => { if (!floatDrag) return; if (floatDrag.moved) { const rect=floatDock.getBoundingClientRect(); try { localStorage.setItem("anchor_captain_float_dock", JSON.stringify({left:rect.left,top:rect.top})); } catch {} } floatDrag=null; });
+  floatGrip.addEventListener("pointercancel", () => { floatDrag=null; });
   $("draft-open-strip").addEventListener("click", openDraftDrawer);
   $("draft-drawer-body").addEventListener("click", (e) => {
     const step = e.target.closest("[data-drawer-step]");
