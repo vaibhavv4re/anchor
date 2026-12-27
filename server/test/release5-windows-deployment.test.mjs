@@ -143,5 +143,5 @@ test("Windows deployment & recovery scripts satisfy boot-retry, LocalSubnet, ser
   assert.match(upgrade, /pg_terminate_backend/);
   assert.match(upgrade, /preUpgradeDump/);
   assert.match(backupTask, /New-ScheduledTaskTrigger\s+-Daily/);
-  assert.match(diagnose, /\/health\/compatibility/);
+  assert.match(diagnose, /\/health\/ready/);
 });
