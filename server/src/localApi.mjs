@@ -336,7 +336,22 @@ export function createLocalApi(database, { realtime = null } = {}) {
         await client.query("INSERT INTO anchor_audit_events (tenant_id,actor_id,action,entity_type,entity_id) VALUES ($1,$2,'TABLE_SEATED','table_session',$3)",[actor.tenant_id,actor.staff_id,id]);
         return {id,tableId:body.tableId,tableCode:tRow.table_code,tableNumber:tRow.table_number,pricingMode:tRow.pricing_mode||null,guestCount,status:initialStatus,billStatus:"UNBILLED"};
       });
-      emit(actor.tenant_id,"FLOOR_UPDATED",{action:"SEATED",sessionId:result.id,tableId:result.tableId});
+      // Seating is already committed. Await durable event publication so failures are
+      // observable, but never turn a successful seat into a failed API response.
+      try {
+        if (typeof realtime?.publishAsync === "function") {
+          await realtime.publishAsync(actor.tenant_id,"FLOOR_UPDATED",{action:"SEATED",sessionId:result.id,tableId:result.tableId});
+        } else {
+          emit(actor.tenant_id,"FLOOR_UPDATED",{action:"SEATED",sessionId:result.id,tableId:result.tableId});
+        }
+      } catch (eventError) {
+        errorLogService.record({
+          level:"WARN",source:"REALTIME",code:"SSE_EVENT_PERSIST_FAILED",
+          message:eventError.message||"Failed to persist floor update event",
+          actorId:actor.staff_id,tenantId:actor.tenant_id,error:eventError,
+          context:{eventType:"FLOOR_UPDATED",action:"SEATED",sessionId:result.id,tableId:result.tableId}
+        });
+      }
       return send(response,201,{session:result});
     }
     if(request.method==="POST"&&url.pathname==="/api/orders"){
