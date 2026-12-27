@@ -311,3 +311,7 @@ button { font: inherit; cursor: pointer; border: none; color: inherit; }
   .order-menu-pane { padding-bottom:76px; }
   .draft-drawer-panel { max-width:100%; width:100%; }
 }
+
+/* Keep the collapsed summary in a reserved bottom dock on every tablet size. */
+.cap-order-split.cart-collapsed .cart-peek { top:auto !important; bottom:12px !important; right:14px !important; left:auto !important; max-width:calc(100% - 28px); }
+.cap-order-split.cart-collapsed .order-menu-pane { padding-bottom:76px; }
