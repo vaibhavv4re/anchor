@@ -345,3 +345,16 @@ button { font: inherit; cursor: pointer; border: none; color: inherit; }
 .order-float-grip { background:transparent !important; border:0 !important; box-shadow:none !important; }
 .order-float-pill { box-shadow:0 3px 12px rgba(0,0,0,.22); }
 @media (orientation:landscape) and (max-height:600px) { .order-float-dock { right:8px; bottom:8px; padding:0; gap:6px; } }
+
+
+/* Captain usability polish: notes must sit above the draft drawer; soften the
+   landscape footer so it reads as part of the order panel rather than a black bar. */
+#note-modal { z-index: 70; }
+#note-modal .modal-card { max-height: min(88dvh, 560px); overflow-y: auto; }
+.cart-footer {
+  background: var(--surface) !important;
+  border-top: 1px solid var(--border);
+}
+@media (orientation: landscape) and (max-height: 600px) {
+  .cart-footer { background: rgba(17, 26, 46, .96) !important; }
+}
