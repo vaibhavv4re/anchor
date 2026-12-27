@@ -1205,9 +1205,19 @@ async function fireDraftOrder() {
     toast("KOT / BOT fired to Kitchen & Bar!");
     // The POST is already accepted. A subsequent refresh/render problem must not
     // misreport a successful order as failed or leave the draft drawer stuck open.
-    try { await refreshAll(); } catch (refreshErr) {
-      console.error("Order sent, but Captain refresh failed:", refreshErr);
-      toast("Order sent. Refreshing the table view failed; please refresh Captain.");
+    try {
+      await refreshAll();
+    } catch (firstRefreshErr) {
+      // A brief LAN/API hiccup should not leave the captain with a stale table.
+      // Retry only the read refresh; never repeat the successful order POST.
+      console.warn("Captain refresh failed once after order submission; retrying:", firstRefreshErr);
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      try {
+        await refreshAll();
+      } catch (refreshErr) {
+        console.error("Order sent, but Captain refresh failed after retry:", refreshErr);
+        toast("Order placed successfully. Table view could not refresh — tap Refresh or return to Floor.");
+      }
     }
   } catch (err) {
     toast(`Order failed: ${err.message}`);
