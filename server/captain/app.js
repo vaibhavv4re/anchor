@@ -895,6 +895,11 @@ function renderOrderPad() {
     ? `Food ${money(foodTotal)} · Bar ${money(barTotal)}${confirmedOfferDiscount > 0 ? ` · Saved ${money(confirmedOfferDiscount)}` : ""}`
     : "No confirmed items yet";
   $("rb-amount").textContent = money(confirmedNet);
+  // The collapsed-panel peek prioritizes the confirmed running bill whenever one exists.
+  $("cart-peek-label").textContent = activeQty > 0 ? "Running Bill" : "Draft Order";
+  $("draft-count-peek").textContent = String(activeQty > 0 ? activeQty : draftCount);
+  $("draft-total-peek").textContent = money(activeQty > 0 ? confirmedNet : draftTotalValue);
+  $("session-total-label").textContent = state.draft.length ? "Bill + Draft" : "Running Bill Total";
   const rbPill = $("rb-pill");
   rbPill.className = "table-pill";
   if (isPaidClearing) { rbPill.classList.add("pill-clearing"); rbPill.textContent = "Paid · Clear"; }
