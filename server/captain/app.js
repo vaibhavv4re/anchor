@@ -1038,6 +1038,18 @@ function renderDraftDrawer() {
 function openDraftDrawer() { renderDraftDrawer(); $("draft-order-drawer").hidden = false; }
 async function openRunningBillDrawer() {
   if (!state.selectedSessionId) return;
+  // Pull the latest cashier/session state before rendering the running bill.
+  // This prevents a just-settled bill from appearing as unpaid on the tablet.
+  try {
+    await refreshAll();
+  } catch (err) {
+    toast(`Could not refresh table status: ${err.message}`);
+    return;
+  }
+  if (!state.selectedSessionId) {
+    toast("This table session is already closed. Refresh the floor to see it as available.");
+    return;
+  }
   const table = state.tables.find((t) => t.id === state.selectedTableId);
   const sess = state.sessions.find((s) => s.id === state.selectedSessionId);
   if (!table || !sess) return;
