@@ -421,3 +421,8 @@ button { font: inherit; cursor: pointer; border: none; color: inherit; }
   .cart-footer #btn-close-empty,
   .cart-footer .footer-actions > * { min-height:34px !important; font-size:.8rem; }
 }
+
+
+.empty-session-choice-card { display: flex; flex-direction: column; gap: 10px; }
+.empty-session-choice-card p { margin: 0 0 6px; line-height: 1.45; }
+.empty-session-choice-card button { min-height: 46px; }
