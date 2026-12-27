@@ -927,8 +927,10 @@ function renderOrderPad() {
   $("running-float-pill")?.classList.toggle("is-empty", activeQty === 0);
   $("draft-float-pill")?.classList.toggle("has-items", draftCount > 0);
   $("running-float-pill")?.classList.toggle("has-items", activeQty > 0);
-  $("draft-strip-count")?.textContent = draftCount + " items · Not sent";
-  $("draft-strip-total")?.textContent = money(draftTotalValue);
+  const draftStripCount = $("draft-strip-count");
+  const draftStripTotal = $("draft-strip-total");
+  if (draftStripCount) draftStripCount.textContent = draftCount + " items · Not sent";
+  if (draftStripTotal) draftStripTotal.textContent = money(draftTotalValue);
   if (!$("draft-order-drawer").hidden) renderDraftDrawer();
   $("session-total-label").textContent = state.draft.length ? "Bill + Draft" : "Running Bill Total";
   const rbPill = $("rb-pill");
