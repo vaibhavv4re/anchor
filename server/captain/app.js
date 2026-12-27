@@ -549,9 +549,13 @@ function countActiveOrderItems(orders) {
 
 function deriveSessionStage(sess, orders, tickets) {
   if (!sess) return "AVAILABLE";
-  const st = String(sess.status || "").toUpperCase();
-  const bs = String(sess.bill_status || sess.billStatus || "").toUpperCase();
-  if (st === "PAYMENT_RECEIVED" || bs === "PAID") return "PAID_CLEARING";
+  const st = String(sess.status || sess.session_status || "").trim().toUpperCase();
+  const bs = String(sess.bill_status || sess.billStatus || sess.payment_status || sess.paymentStatus || sess.settlement_status || sess.settlementStatus || "").trim().toUpperCase();
+  // Cashier and settlement flows may persist either PAYMENT_RECEIVED/PAID or
+  // SETTLED variants. Treat all confirmed settlement markers as paid so the
+  // captain always gets the explicit Close & Free Table action.
+  if (["PAYMENT_RECEIVED", "PAID", "SETTLED", "PAYMENT_SETTLED", "SETTLEMENT_COMPLETE", "COMPLETED"].includes(st) ||
+      ["PAID", "SETTLED", "PAYMENT_SETTLED", "SETTLEMENT_COMPLETE", "COMPLETED"].includes(bs)) return "PAID_CLEARING";
   if (st === "BILL_GENERATED" || st === "PAYMENT_PENDING" || bs === "GENERATED") return "WITH_CASHIER";
   if (st === "WAITER_REVISION_REQUIRED" || bs === "RECALLED") return "RECALLED";
   if (countActiveOrderItems(orders) === 0) return "SEATED";
@@ -944,14 +948,18 @@ function renderOrderPad() {
   $("btn-swap-table").hidden = isLocked;
   $("btn-fire-order").hidden = isPaidClearing;
   $("btn-fire-order").disabled = isLocked || state.draft.length === 0;
-  $("btn-clear-table").hidden = !isPaidClearing;
+  const clearPaidBtn = $("btn-clear-table");
+  clearPaidBtn.hidden = !isPaidClearing;
+  clearPaidBtn.textContent = "✓ Close & Free Table";
 
   const sendBtn = $("btn-send-cashier");
   sendBtn.hidden = isPaidClearing;
   sendBtn.disabled = activeItems === 0 || isLocked;
   sendBtn.textContent = isWithCashier ? "With Cashier ✓" : isRecalled ? "Re-send Bill to Cashier" : "Send Bill to Cashier";
 
-  $("btn-close-empty").hidden = activeItems > 0 || isLocked;
+  const closeEmptyBtn = $("btn-close-empty");
+  closeEmptyBtn.hidden = activeItems > 0 || isLocked;
+  closeEmptyBtn.textContent = "✓ Free Empty Table";
 }
 
 /* ---------------- ACTIONS ---------------- */
