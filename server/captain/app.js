@@ -922,9 +922,9 @@ function renderOrderPad() {
   // The collapsed-panel peek prioritizes the confirmed running bill whenever one exists.
   $("float-running-count").textContent = String(activeQty);
   $("float-running-total").textContent = money(confirmedNet);
-  $("float-running-pill").classList.toggle("is-empty", activeQty === 0);
-  $("float-draft-pill").classList.toggle("has-items", draftCount > 0);
-  $("float-running-pill").classList.toggle("has-items", activeQty > 0);
+  $("running-float-pill")?.classList.toggle("is-empty", activeQty === 0);
+  $("draft-float-pill")?.classList.toggle("has-items", draftCount > 0);
+  $("running-float-pill")?.classList.toggle("has-items", activeQty > 0);
   $("draft-strip-count").textContent = draftCount + " items · Not sent";
   $("draft-strip-total").textContent = money(draftTotalValue);
   if (!$("draft-order-drawer").hidden) renderDraftDrawer();
@@ -1188,9 +1188,19 @@ async function fireDraftOrder() {
       })
     });
     clearDraftForSession(state.selectedSessionId);
-    await refreshAll();
     $("draft-order-drawer").hidden = true;
+    state.draft = [];
+    state.orderNote = "";
+    state.draftOperationId = null;
+    state.draftPayloadSignature = null;
+    updateOrderFloatPills();
     toast("KOT / BOT fired to Kitchen & Bar!");
+    // The POST is already accepted. A subsequent refresh/render problem must not
+    // misreport a successful order as failed or leave the draft drawer stuck open.
+    try { await refreshAll(); } catch (refreshErr) {
+      console.error("Order sent, but Captain refresh failed:", refreshErr);
+      toast("Order sent. Refreshing the table view failed; please refresh Captain.");
+    }
   } catch (err) {
     toast(`Order failed: ${err.message}`);
   } finally {
