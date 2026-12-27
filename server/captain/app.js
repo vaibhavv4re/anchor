@@ -122,6 +122,8 @@ const state = {
   draftPayloadSignature: null,
   es: null,
   refreshTimer: null,
+  refreshRequestId: 0,
+  sseRecovering: false,
   offerBoundaryTimer: null,
   wakeLock: null
 };
@@ -167,7 +169,10 @@ async function requestWakeLock() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && state.staff) requestWakeLock();
+  if (document.visibilityState === "visible" && state.staff) {
+    requestWakeLock();
+    scheduleRefresh();
+  }
 });
 
 /* ---------------- PIN PAD AUTH ---------------- */
@@ -289,12 +294,15 @@ async function enterWorkspace() {
 }
 
 async function refreshAll() {
+  const requestId = ++state.refreshRequestId;
   const [floor, menuRes, ordRes, offersRes] = await Promise.all([
     api("/api/floor"),
     api("/api/menu"),
     api("/api/orders"),
     api("/api/offers").catch(() => ({ offers: [] }))
   ]);
+  // A slower earlier request must never overwrite a newer authoritative snapshot.
+  if (requestId !== state.refreshRequestId) return false;
   state.areas = floor.areas || [];
   state.tables = floor.tables || [];
   state.sessions = floor.sessions || [];
@@ -309,6 +317,7 @@ async function refreshAll() {
   }
   scheduleOfferBoundaryRefresh();
   renderAll();
+  return true;
 }
 
 // Re-evaluate right when an offer window opens or closes so badges/prices flip live.
@@ -332,17 +341,39 @@ function scheduleRefresh() {
   }, 150);
 }
 
+function recoverAfterResync(es) {
+  if (state.sseRecovering || state.es !== es) return;
+  state.sseRecovering = true;
+  es.close();
+  state.es = null;
+  // A fresh EventSource starts without the stale Last-Event-ID cursor.
+  refreshAll()
+    .catch(() => {})
+    .finally(() => {
+      state.sseRecovering = false;
+      if (state.token) connectSse();
+    });
+}
+
 function connectSse() {
   if (state.es) state.es.close();
-  if (!state.token) return;
+  if (!state.token || state.sseRecovering) return;
   const es = new EventSource(`/api/events/stream?token=${encodeURIComponent(state.token)}`);
   state.es = es;
   const onEvt = () => scheduleRefresh();
-  es.addEventListener("connected", () => setConn(true, "Live LAN"));
+  es.addEventListener("connected", () => {
+    if (state.es !== es) return;
+    setConn(true, "Live LAN");
+    // Also closes the initial fetch-to-subscribe gap and reconciles after reconnect.
+    scheduleRefresh();
+  });
   for (const type of ["FLOOR_UPDATED", "ORDER_CONFIRMED", "ORDER_UPDATED", "TICKET_UPDATED", "BILL_GENERATED", "SESSION_SETTLED"]) {
     es.addEventListener(type, onEvt);
   }
-  es.onerror = () => setConn(false, "Reconnecting");
+  es.addEventListener("RESYNC_REQUIRED", () => recoverAfterResync(es));
+  es.onerror = () => {
+    if (state.es === es) setConn(false, "Reconnecting");
+  };
 }
 
 function switchTab(tab) {
