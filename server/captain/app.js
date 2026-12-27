@@ -1,5 +1,27 @@
 import { evaluateMenuItemOffer, evaluateCartOffers, getNextOfferBoundary } from "/businessos/platform/offers/offerEngine.js";
-import { createUuidV4 } from "./uuid.js";
+// Generate a secure UUID v4 without relying on randomUUID(), which is unavailable
+// in some browsers when Captain is served over plain HTTP on a private LAN.
+function createUuidV4(cryptoApi = globalThis.crypto) {
+  if (typeof cryptoApi?.randomUUID === "function") {
+    return cryptoApi.randomUUID();
+  }
+  if (typeof cryptoApi?.getRandomValues !== "function") {
+    throw new Error("Secure UUID generation is unavailable in this browser");
+  }
+  const bytes = new Uint8Array(16);
+  cryptoApi.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20)
+  ].join("-");
+}
+
 
 const TOKEN_KEY = "anchor_captain_token";
 const DRAFTS_KEY = "anchor_captain_drafts";
