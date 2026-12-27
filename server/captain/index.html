@@ -125,6 +125,8 @@
 
           <div id="session-stage-banner" class="stage-banner" hidden></div>
 
+          <button type="button" id="draft-open-strip" class="draft-open-strip"><span><strong>📝 Draft Order</strong><small id="draft-strip-count">0 items · Not sent</small></span><span><strong id="draft-strip-total">₹0.00</strong><small>Tap to review &amp; edit ›</small></span></button>
+
           <div class="cart-scroll">
             <div class="pane-block">
               <div class="draft-heading"><div class="block-title">Draft Order</div><div class="draft-total"><span id="draft-count">0 items</span> · <strong id="draft-total">₹0.00</strong></div></div>
@@ -265,6 +267,14 @@
       </div>
     </div>
 
+    <!-- Editable Draft Order Drawer -->
+    <div id="draft-order-drawer" class="drawer-backdrop" hidden>
+      <div class="drawer-panel draft-drawer-panel">
+        <div class="drawer-header"><div><h2 id="draft-drawer-title">Draft Order</h2><div id="draft-drawer-subtitle" class="muted" style="font-size:0.82rem">Not yet sent to Kitchen / Bar</div></div><button type="button" id="draft-drawer-close" class="btn-ghost">✕</button></div>
+        <div id="draft-drawer-body" class="drawer-body"></div>
+        <div class="drawer-footer draft-drawer-footer"><button type="button" id="draft-add-more" class="btn-ghost">＋ Add More Items</button><button type="button" id="draft-drawer-fire" class="btn-fire">Confirm &amp; Fire KOT/BOT</button></div>
+      </div>
+    </div>
     <div id="toast" class="cap-toast" hidden></div>
   </div>
   <script type="module" src="/captain/app.js"></script>
