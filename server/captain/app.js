@@ -814,8 +814,6 @@ function renderOrderPad() {
   const draftTotalValue = Number(cartEval.netSubtotal || 0);
   $("draft-count").textContent = `${draftCount} ${draftCount === 1 ? "item" : "items"}`;
   $("draft-total").textContent = money(draftTotalValue);
-  $("draft-count-peek").textContent = String(draftCount);
-  $("draft-total-peek").textContent = money(draftTotalValue);
   $("float-draft-count").textContent = String(draftCount);
   $("float-draft-total").textContent = money(draftTotalValue);
   updateOrderFloatPills();
@@ -929,8 +927,8 @@ function renderOrderPad() {
   $("running-float-pill")?.classList.toggle("is-empty", activeQty === 0);
   $("draft-float-pill")?.classList.toggle("has-items", draftCount > 0);
   $("running-float-pill")?.classList.toggle("has-items", activeQty > 0);
-  $("draft-strip-count").textContent = draftCount + " items · Not sent";
-  $("draft-strip-total").textContent = money(draftTotalValue);
+  $("draft-strip-count")?.textContent = draftCount + " items · Not sent";
+  $("draft-strip-total")?.textContent = money(draftTotalValue);
   if (!$("draft-order-drawer").hidden) renderDraftDrawer();
   $("session-total-label").textContent = state.draft.length ? "Bill + Draft" : "Running Bill Total";
   const rbPill = $("rb-pill");
@@ -1033,7 +1031,7 @@ function renderDraftDrawer() {
     return '<div class="draft-drawer-row"><div class="draft-drawer-item"><strong>' + esc(d.itemName) + '</strong>' + (d.variantName ? '<div class="muted">' + esc(d.variantName) + '</div>' : "") + '<div class="muted">' + money(gross - disc) + (disc > 0 ? " · Saved " + money(disc) : "") + '</div>' + (d.notes ? '<div class="draft-note-badge">📝 ' + esc(d.notes) + '</div>' : "") + '<button type="button" class="btn-item-note ' + (d.notes ? "has-note" : "") + '" data-drawer-note="' + esc(d.key) + '">📝 ' + (d.notes ? "Edit note" : "Add note") + '</button></div><div class="stepper"><button type="button" class="step-btn" data-drawer-step="' + esc(d.key) + '" data-delta="-1">−</button><strong>' + d.quantity + '</strong><button type="button" class="step-btn" data-drawer-step="' + esc(d.key) + '" data-delta="1">+</button></div></div>';
   }).join("") + (cart.discountTotal > 0 ? '<div class="draft-offer-summary">Offer savings: −' + money(cart.discountTotal) + '</div>' : "") + '</div><div class="rbd-section"><div class="rbd-section-title">Order note for Kitchen / Bar</div><input id="draft-drawer-note" class="order-note-input" maxlength="200" placeholder="Optional instructions..." value="' + esc(state.orderNote) + '"><div class="rbd-grand-row"><span>Draft Total</span><span>' + money(cart.netSubtotal) + '</span></div></div>' : '<div class="rbd-section"><p class="muted">Your draft is empty. Add dishes or drinks from the menu.</p></div>';
   $("draft-drawer-fire").disabled = state.draft.length === 0;
-  $("draft-strip-count").textContent = count + " items · Not sent"; $("draft-strip-total").textContent = money(cart.netSubtotal);
+  if ($("draft-strip-count")) $("draft-strip-count").textContent = count + " items · Not sent"; if ($("draft-strip-total")) $("draft-strip-total").textContent = money(cart.netSubtotal);
 }
 function openDraftDrawer() { renderDraftDrawer(); $("draft-order-drawer").hidden = false; }
 async function openRunningBillDrawer() {
