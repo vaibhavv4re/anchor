@@ -785,6 +785,12 @@ function renderOrderPad() {
   const cartEval = evaluateCartOffers(draftItemsForOfferEval(), state.offers, new Date(), { pricingMode });
   const draftLineByIndex = new Map((cartEval.lines || []).map((line) => [line.index, line]));
   const draftEl = $("draft-list");
+  const draftCount = state.draft.reduce((n, item) => n + Number(item.quantity || 0), 0);
+  const draftTotalValue = Number(cartEval.netSubtotal || 0);
+  $("draft-count").textContent = `${draftCount} ${draftCount === 1 ? "item" : "items"}`;
+  $("draft-total").textContent = money(draftTotalValue);
+  $("draft-count-peek").textContent = String(draftCount);
+  $("draft-total-peek").textContent = money(draftTotalValue);
   draftEl.innerHTML = state.draft.length
     ? state.draft.map((d, idx) => {
         const line = draftLineByIndex.get(idx) || null;
@@ -1481,6 +1487,8 @@ function bindEvents() {
     $("running-bill-drawer").hidden = true;
     sendBillToCashier();
   });
+  $("btn-open-cart").addEventListener("click", () => $("view-order").classList.remove("cart-collapsed"));
+  $("btn-close-cart").addEventListener("click", () => $("view-order").classList.add("cart-collapsed"));
   $("btn-fire-order").addEventListener("click", fireDraftOrder);
   $("btn-send-cashier").addEventListener("click", sendBillToCashier);
   $("btn-clear-table").addEventListener("click", () => closeSessionAndReturnFloor("Table cleared & available"));
