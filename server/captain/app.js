@@ -560,7 +560,28 @@ function deriveSessionStage(sess, orders, tickets) {
 }
 
 /* ---------------- RENDERERS ---------------- */
+function updateOrderFloatPills() {
+  const draftCount = state.draft.reduce((n, item) => n + Number(item.quantity || 0), 0);
+  const draftCart = evaluateCartOffers(draftItemsForOfferEval(), state.offers, new Date(), { pricingMode: pricingModeForSelectedTable() });
+  const draftTotal = Number(draftCart.netSubtotal || 0);
+  const orders = state.selectedSessionId ? sessionOrders(state.selectedSessionId) : [];
+  let runningCount = 0;
+  for (const order of orders) for (const item of order.payload?.items || []) {
+    if (String(item.status || item.itemStatus || "").toUpperCase() === "CANCELLED" || item.cancelled) continue;
+    runningCount += Number(item.quantity || 1);
+  }
+  const runningTotal = orders.reduce((sum, order) => sum + orderNetTotal(order), 0);
+  if ($("float-draft-count")) $("float-draft-count").textContent = String(draftCount);
+  if ($("float-draft-total")) $("float-draft-total").textContent = money(draftTotal);
+  if ($("float-running-count")) $("float-running-count").textContent = String(runningCount);
+  if ($("float-running-total")) $("float-running-total").textContent = money(runningTotal);
+  $("draft-float-pill")?.classList.toggle("has-items", draftCount > 0);
+  $("running-float-pill")?.classList.toggle("has-items", runningCount > 0);
+  $("running-float-pill")?.classList.toggle("is-empty", runningCount === 0);
+}
+
 function renderAll() {
+  updateOrderFloatPills();
   const ready = readyTickets();
   const badge = $("pickup-badge");
   badge.textContent = String(ready.length);
@@ -793,6 +814,7 @@ function renderOrderPad() {
   $("draft-total-peek").textContent = money(draftTotalValue);
   $("float-draft-count").textContent = String(draftCount);
   $("float-draft-total").textContent = money(draftTotalValue);
+  updateOrderFloatPills();
   draftEl.innerHTML = state.draft.length
     ? state.draft.map((d, idx) => {
         const line = draftLineByIndex.get(idx) || null;
@@ -983,6 +1005,7 @@ function addToDraft(item, variant = null) {
     });
   }
   saveDraftForSession(state.selectedSessionId, state.draft, state.orderNote);
+  updateOrderFloatPills();
   renderOrderPad();
   if (addQty > 1 && offer) {
     toast(`🏷️ ${offerBadgeText(offer)} — added ${addQty} × ${item.item_name}`);
