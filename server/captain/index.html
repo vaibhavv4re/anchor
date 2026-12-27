@@ -96,7 +96,7 @@
           <div id="menu-grid" class="menu-grid"></div>
         </div>
 
-        <button type="button" id="btn-open-cart" class="cart-peek" aria-label="Open draft order panel">Draft order <span id="draft-count-peek">0</span> · <span id="draft-total-peek">₹0.00</span></button>
+        <button type="button" id="btn-open-cart" class="cart-peek" aria-label="Open draft order panel"><span id="cart-peek-label">Draft Order</span> <span id="draft-count-peek">0</span> · <span id="draft-total-peek">₹0.00</span></button>
         <!-- Right: Table Session, Live KOT/BOT, Draft Cart & Billing -->
         <aside class="order-cart-pane">
           <button type="button" id="btn-close-cart" class="cart-close" aria-label="Collapse order panel">⇢</button>
@@ -145,7 +145,7 @@
 
           <div class="cart-footer">
             <div class="total-row">
-              <span>Session Total</span>
+              <span id="session-total-label">Bill + Draft</span>
               <strong id="session-total">₹0.00</strong>
             </div>
             <button type="button" id="btn-fire-order" class="btn-fire" disabled>Confirm &amp; Fire KOT/BOT</button>
