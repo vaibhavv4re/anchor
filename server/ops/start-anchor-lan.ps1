@@ -105,7 +105,7 @@ try {
     if ($NodeProcess.HasExited) {
       $exitCode = $NodeProcess.ExitCode
       Write-SupervisorLog "NODE exited pid=$($NodeProcess.Id) code=$exitCode"
-      exit $exitCode
+      exit 1
     }
     if (Test-AnchorHttpReady) {
       $failedHealthChecks = 0
