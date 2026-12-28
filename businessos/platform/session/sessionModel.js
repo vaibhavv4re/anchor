@@ -42,7 +42,7 @@ class SessionModel {
    * @param {Object} params { tableNumber, guestCount, assignedWaiterId, guestNotes, dietaryTags, celebrationFlag, tenantId }
    * @returns {Object} Created session
    */
-  async createSession({ tableNumber, guestCount = 2, assignedWaiterId, guestNotes = '', dietaryTags = [], celebrationFlag = null, tenantId = null }) {
+  async createSession({ tableNumber, guestCount = 2, assignedWaiterId, guestNotes = '', dietaryTags = [], celebrationFlag = null, tenantId = null, operationId = null }) {
     const targetTenantId = this._getTenantId(tenantId);
     const correlationId = 'CID-' + Math.floor(10000 + Math.random() * 90000);
     const strVal = String(tableNumber || '').trim();
@@ -52,11 +52,13 @@ class SessionModel {
     const tableCode = master ? master.tableCode : (strVal.includes('-') ? strVal : `T-${String(tableNum).padStart(2, '0')}`);
     const randomId = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') ? crypto.randomUUID().replace(/-/g, '') : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
     const sessionId = `sess_${randomId}`;
+    const sessionOperationId = operationId || `SESSION-${sessionId}`;
     const now = new Date().toISOString();
 
     const newSession = {
       id: sessionId,
       sessionId,
+      operationId: sessionOperationId,
       tableNumber: tableNum,
       tableId: master ? master.id : `tbl_${tableNum}`,
       tableCode,
@@ -75,10 +77,19 @@ class SessionModel {
     // Supabase acknowledgement is required before the session is considered open.
     const dg = this._getDataGateway();
     let confirmedSession;
-    if (dg && typeof dg.create === 'function') {
+    if (dg?.authoritativeMode) {
+      const response = await dg.rpc('rpc_anchor_create_session', {
+        p_tenant_id: targetTenantId,
+        p_session: newSession,
+        p_operation_id: sessionOperationId
+      });
+      const payload = response.data || {};
+      if (payload.success !== true || !payload.session) throw new Error(payload.error || 'SESSION_CREATE_NOT_CONFIRMED');
+      confirmedSession = await dg.getById('table_sessions', payload.session.id, targetTenantId);
+      if (!confirmedSession) throw new Error('SESSION_COMMITTED_BUT_NOT_READABLE');
+    } else if (dg && typeof dg.create === 'function') {
       confirmedSession = await dg.create('table_sessions', newSession);
     } else if (typeof window === 'undefined') {
-      // Non-browser unit-test harness only; the browser application always fails closed.
       offlineStore.appendItem('table_sessions', newSession);
       confirmedSession = newSession;
     } else {
@@ -226,6 +237,18 @@ class SessionModel {
     };
 
     // Commit to Supabase before updating projections or publishing success.
+    if (dg?.authoritativeMode) {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          return await dg.updateSessionAggregate(sessionToUpdate, tenantId || sessionToUpdate.tenantId || sessionToUpdate.tenant_id);
+        } catch (error) {
+          if (!/SESSION_VERSION_CONFLICT/.test(String(error?.message || error)) || attempt === 2) throw error;
+          existing = await dg.getById('table_sessions', sessionId, tenantId);
+          if (!existing) throw new Error('SESSION_NOT_FOUND_DURING_CONFLICT_RETRY');
+          Object.assign(sessionToUpdate, existing, updates, { version: Number(existing.version || 1), updatedAt: now, lastActivityAt: now });
+        }
+      }
+    }
     if (dg && typeof dg.update === 'function') {
       const saved = await dg.update('table_sessions', existing.id || existing.sessionId || sessionId, sessionToUpdate);
       return saved || sessionToUpdate;
