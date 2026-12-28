@@ -84,12 +84,9 @@ export class ConnectivityComponent {
   // Visual class of the banner region. DOM is touched only when this changes,
   // so repeated identical notifications are a true no-op (no reflow, no blink).
   _bannerKind(diag) {
-    if (diag.networkState === NetworkStates.OFFLINE) {
-      return this.isBannerDismissed
-        ? 'offline-dismissed'
-        : `offline:${diag.pendingSyncCount > 0 ? 'pending' : 'clear'}`;
-    }
-    if (diag.syncState === SyncStates.SYNCING) return 'syncing';
+    if (diag.networkState === NetworkStates.OFFLINE || ['DISCONNECTED', 'AUTH_ERROR'].includes(diag.supabaseApiState)) return 'supabase-offline';
+    if (diag.supabaseApiState !== 'CONNECTED') return 'supabase-checking';
+    if (diag.realtimeState !== 'CONNECTED') return 'realtime-degraded';
     if (diag.syncState === SyncStates.SYNC_ATTENTION) return 'attention';
     return 'none';
   }
@@ -112,12 +109,12 @@ export class ConnectivityComponent {
       if (kind === this._lastBannerKind) return; // nothing visually changed -> leave DOM untouched
       this._lastBannerKind = kind;
 
-      if (diag.networkState === NetworkStates.OFFLINE) {
-        if (!this.isBannerDismissed) {
-          bannerMount.style.display = 'block';
-          const subtitle = diag.pendingSyncCount > 0
-            ? 'RestaurantOS is offline. Your changes are saved locally and will synchronize when the connection is restored.'
-            : "RestaurantOS is offline. You're viewing the latest data available on this device.";
+      if (diag.networkState === NetworkStates.OFFLINE || ['DISCONNECTED', 'AUTH_ERROR'].includes(diag.supabaseApiState)) {
+        this.isBannerDismissed = false;
+        bannerMount.style.display = 'block';
+        const subtitle = diag.supabaseApiState === 'AUTH_ERROR'
+          ? 'Supabase rejected this device session. Business actions are blocked until authentication is restored.'
+          : 'Supabase is unreachable. Business actions are blocked; changes are NOT saved locally for later sync.';
 
           bannerMount.innerHTML = `
             <div class="connectivity-banner banner-offline" style="background:#7f1d1d; color:#fee2e2; padding:10px 20px; border-bottom:1px solid #991b1b; font-family:sans-serif; box-shadow:0 2px 8px rgba(0,0,0,0.3);">
@@ -154,6 +151,16 @@ export class ConnectivityComponent {
             });
           }
         }
+      } else if (diag.supabaseApiState !== 'CONNECTED') {
+        this.isBannerDismissed = false;
+        bannerMount.style.display = 'block';
+        bannerMount.innerHTML = `<div class="connectivity-banner banner-syncing" style="background:#78350f;color:#fef3c7;padding:10px 20px;border-bottom:1px solid #92400e;font-family:sans-serif;"><div style="max-width:1400px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"><div><strong>Checking Supabase connection…</strong><div style="font-size:.85rem;color:#fde68a;">Do not treat a business action as saved until the device reports Supabase connected.</div></div><button class="btn-inspect-connectivity">Connection details</button></div></div>`;
+        bannerMount.querySelector('.btn-inspect-connectivity')?.addEventListener('click', () => this.openStatusModal(diag));
+      } else if (diag.realtimeState !== 'CONNECTED') {
+        this.isBannerDismissed = false;
+        bannerMount.style.display = 'block';
+        bannerMount.innerHTML = `<div class="connectivity-banner banner-syncing" style="background:#78350f;color:#fef3c7;padding:10px 20px;border-bottom:1px solid #92400e;font-family:sans-serif;"><div style="max-width:1400px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"><div><strong>Supabase API connected · Live updates degraded</strong><div style="font-size:.85rem;color:#fde68a;">Writes can be acknowledged by Supabase, but live multi-device updates are degraded; automatic refresh is active.</div></div><button class="btn-inspect-connectivity">Connection details</button></div></div>`;
+        bannerMount.querySelector('.btn-inspect-connectivity')?.addEventListener('click', () => this.openStatusModal(diag));
       } else if (diag.syncState === SyncStates.SYNCING) {
         this.isBannerDismissed = false;
         bannerMount.style.display = 'block';
@@ -214,32 +221,23 @@ export class ConnectivityComponent {
   }
 
   renderBadgeHTML(diag) {
-    let badgeStyle = 'background:rgba(16, 185, 129, 0.15); color:#10b981; border:1px solid rgba(16, 185, 129, 0.3);';
-    let label = '🟢 Online';
-
-    if (diag.networkState === NetworkStates.OFFLINE) {
-      badgeStyle = 'background:rgba(239, 68, 68, 0.2); color:#f87171; border:1px solid rgba(239, 68, 68, 0.4);';
-      if (diag.pendingSyncCount > 0) {
-        label = `🔴 Offline · ${diag.pendingSyncCount} pending ${diag.pendingSyncCount === 1 ? 'change' : 'changes'}`;
-      } else {
-        label = '🔴 Offline · Local Data';
-      }
-    } else if (diag.syncState === SyncStates.SYNCING) {
-      badgeStyle = 'background:rgba(245, 158, 11, 0.2); color:#fbbf24; border:1px solid rgba(245, 158, 11, 0.4);';
-      label = '🟡 Syncing...';
-    } else if (diag.syncState === SyncStates.SYNC_ATTENTION) {
-      badgeStyle = 'background:rgba(239, 68, 68, 0.25); color:#fca5a5; border:1px solid #ef4444;';
-      label = `🔴 Sync Attention (${diag.pendingSyncCount})`;
-    } else if (diag.pendingSyncCount > 0) {
-      // Online, not mid-flush, but the retry queue is non-empty (fast-flush
-      // window or a backed-off ERROR job). Never render a silent green while
-      // writes are still waiting to land - show the count + "retrying".
-      badgeStyle = 'background:rgba(245, 158, 11, 0.2); color:#fbbf24; border:1px solid rgba(245, 158, 11, 0.4);';
-      label = `🟡 Retrying (${diag.pendingSyncCount} pending)`;
+    let style = 'background:rgba(16,185,129,.15);color:#10b981;border:1px solid rgba(16,185,129,.3);';
+    let label = '🟢 Supabase Connected · Live';
+    if (diag.networkState === NetworkStates.OFFLINE || diag.supabaseApiState === 'DISCONNECTED') {
+      style = 'background:rgba(239,68,68,.2);color:#f87171;border:1px solid rgba(239,68,68,.4);';
+      label = '🔴 Supabase Disconnected · Writes blocked';
+    } else if (diag.supabaseApiState === 'AUTH_ERROR') {
+      style = 'background:rgba(239,68,68,.2);color:#f87171;border:1px solid rgba(239,68,68,.4);';
+      label = '🔴 Supabase Auth Error';
+    } else if (diag.supabaseApiState !== 'CONNECTED') {
+      style = 'background:rgba(245,158,11,.2);color:#fbbf24;border:1px solid rgba(245,158,11,.4);';
+      label = '🟡 Checking Supabase…';
+    } else if (diag.realtimeState !== 'CONNECTED') {
+      style = 'background:rgba(245,158,11,.2);color:#fbbf24;border:1px solid rgba(245,158,11,.4);';
+      label = '🟡 Supabase API Connected · Live Updates Degraded';
     }
-
     return `
-      <button class="connectivity-badge-btn" style="${badgeStyle} padding:6px 12px; border-radius:20px; font-weight:600; font-size:0.8rem; cursor:pointer; display:flex; align-items:center; gap:6px; transition:all 0.2s;" title="Click to view Connection Status">
+      <button class="connectivity-badge-btn" style="${style}padding:6px 12px;border-radius:20px;font-weight:600;font-size:.8rem;cursor:pointer;display:flex;align-items:center;gap:6px;transition:all .2s;" title="Click to view live Supabase connection status">
         ${label}
       </button>
     `;
