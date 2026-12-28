@@ -308,7 +308,9 @@ class OrderModel {
     const order = await dg.getById('orders', orderId, tenantId);
     if (!order) return null;
     const updated = { ...order, orderStatus: status, status, updatedAt: new Date().toISOString() };
-    const saved = await dg.update('orders', order.id || order.orderId, updated);
+    const saved = dg.authoritativeMode
+      ? await dg.updateOrderAggregate(updated, tenantId || targetTenantId)
+      : await dg.update('orders', order.id || order.orderId, updated);
     this._broadcastChange('CLOUD_MUTATION', { table: 'orders', operation: 'UPDATE', record: saved || updated });
     return saved || updated;
   }
