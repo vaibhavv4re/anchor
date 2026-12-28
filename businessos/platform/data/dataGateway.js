@@ -721,12 +721,18 @@ export class DataGateway {
     if (this.authoritativeMode && collection !== 'offline_journal') {
       if (!this.isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)) throw new Error('SUPABASE_REQUIRED: internet connection is unavailable.');
       if (!this.cloudAdapter) throw new Error('SUPABASE_REQUIRED: cloud adapter is unavailable.');
-      const result = await this.cloudAdapter.getCollection(collection, tenantId);
-      const rows = Array.isArray(result) ? result : (result && result.success === true && Array.isArray(result.data) ? result.data : null);
-      if (!rows) throw new Error((result && result.error) || `SUPABASE_READ_FAILED:${collection}`);
-      if (this.localAdapter && typeof this.localAdapter.setCollection === 'function') this.localAdapter.setCollection(collection, rows);
-      this._lastCollectionReadErrors.delete(collection);
-      return rows;
+      try {
+        const result = await this.cloudAdapter.getCollection(collection, tenantId);
+        const rows = Array.isArray(result) ? result : (result && result.success === true && Array.isArray(result.data) ? result.data : null);
+        if (!rows) throw new Error((result && result.error) || `SUPABASE_READ_FAILED:${collection}`);
+        if (this.localAdapter && typeof this.localAdapter.setCollection === 'function') this.localAdapter.setCollection(collection, rows);
+        this._lastCollectionReadErrors.delete(collection);
+        connectivityManager?.notifySupabaseRequest?.(true);
+        return rows;
+      } catch (error) {
+        connectivityManager?.notifySupabaseRequest?.(false, error);
+        throw error;
+      }
     }
     // Device-local sync state must never be fetched from (and clobbered by) the
     // cloud. offline_journal is this device's durable retry queue; reading the
@@ -828,12 +834,18 @@ export class DataGateway {
     if (this.authoritativeMode && collection !== 'offline_journal') {
       if (!this.isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)) throw new Error('SUPABASE_REQUIRED: internet connection is unavailable.');
       if (!this.cloudAdapter) throw new Error('SUPABASE_REQUIRED: cloud adapter is unavailable.');
-      const record = await this.cloudAdapter.getById(collection, id, tenantId);
-      if (this.localAdapter) {
-        if (record) { const existing = this.localAdapter.getById(collection, id, tenantId); if (existing) this.localAdapter.update(collection, id, record); else this.localAdapter.create(collection, record); }
-        else this.localAdapter.delete(collection, id);
+      try {
+        const record = await this.cloudAdapter.getById(collection, id, tenantId);
+        if (this.localAdapter) {
+          if (record) { const existing = this.localAdapter.getById(collection, id, tenantId); if (existing) this.localAdapter.update(collection, id, record); else this.localAdapter.create(collection, record); }
+          else this.localAdapter.delete(collection, id);
+        }
+        connectivityManager?.notifySupabaseRequest?.(true);
+        return record;
+      } catch (error) {
+        connectivityManager?.notifySupabaseRequest?.(false, error);
+        throw error;
       }
-      return record;
     }
     if (this.isOnline && this.cloudAdapter) {
       try {
@@ -864,11 +876,17 @@ export class DataGateway {
     if (this.authoritativeMode && collection !== 'offline_journal') {
       if (!this.isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)) throw new Error('SUPABASE_REQUIRED: order was not saved because the internet is unavailable.');
       if (!this.cloudAdapter) throw new Error('SUPABASE_REQUIRED: cloud adapter is unavailable.');
-      const cloudRecord = await this.cloudAdapter.create(collection, record);
-      const saved = cloudRecord || record;
-      if (this.localAdapter) { const id = saved.id || record.id; const existing = id ? this.localAdapter.getById(collection, id, record.tenantId || record.tenant_id || null) : null; if (existing) this.localAdapter.update(collection, id, saved); else this.localAdapter.create(collection, saved); }
-      this.notifySubscribers(collection, 'INSERT', saved);
-      return { status: 'synced', record: saved };
+      try {
+        const cloudRecord = await this.cloudAdapter.create(collection, record);
+        const saved = cloudRecord || record;
+        if (this.localAdapter) { const id = saved.id || record.id; const existing = id ? this.localAdapter.getById(collection, id, record.tenantId || record.tenant_id || null) : null; if (existing) this.localAdapter.update(collection, id, saved); else this.localAdapter.create(collection, saved); }
+        connectivityManager?.notifySupabaseRequest?.(true);
+        this.notifySubscribers(collection, 'INSERT', saved);
+        return { status: 'synced', record: saved };
+      } catch (error) {
+        connectivityManager?.notifySupabaseRequest?.(false, error);
+        throw error;
+      }
     }
     if (collection === 'offline_journal') {
       if (this.localAdapter) this.localAdapter.create(collection, record);
@@ -926,11 +944,17 @@ export class DataGateway {
     if (this.authoritativeMode && collection !== 'offline_journal') {
       if (!this.isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)) throw new Error('SUPABASE_REQUIRED: change was not saved because the internet is unavailable.');
       if (!this.cloudAdapter) throw new Error('SUPABASE_REQUIRED: cloud adapter is unavailable.');
-      const cloudRecord = await this.cloudAdapter.update(collection, id, patch);
-      const saved = cloudRecord || patch;
-      if (this.localAdapter) this.localAdapter.update(collection, id, saved);
-      this.notifySubscribers(collection, 'UPDATE', saved);
-      return { status: 'synced', record: saved };
+      try {
+        const cloudRecord = await this.cloudAdapter.update(collection, id, patch);
+        const saved = cloudRecord || patch;
+        if (this.localAdapter) this.localAdapter.update(collection, id, saved);
+        connectivityManager?.notifySupabaseRequest?.(true);
+        this.notifySubscribers(collection, 'UPDATE', saved);
+        return { status: 'synced', record: saved };
+      } catch (error) {
+        connectivityManager?.notifySupabaseRequest?.(false, error);
+        throw error;
+      }
     }
     if (collection === 'offline_journal') {
       if (this.localAdapter) this.localAdapter.update(collection, id, patch);
@@ -960,10 +984,16 @@ export class DataGateway {
     if (this.authoritativeMode && collection !== 'offline_journal') {
       if (!this.isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)) throw new Error('SUPABASE_REQUIRED: deletion was not saved because the internet is unavailable.');
       if (!this.cloudAdapter) throw new Error('SUPABASE_REQUIRED: cloud adapter is unavailable.');
-      await this.cloudAdapter.delete(collection, id);
-      if (this.localAdapter) this.localAdapter.delete(collection, id);
-      this.notifySubscribers(collection, 'DELETE', { id });
-      return true;
+      try {
+        await this.cloudAdapter.delete(collection, id);
+        if (this.localAdapter) this.localAdapter.delete(collection, id);
+        connectivityManager?.notifySupabaseRequest?.(true);
+        this.notifySubscribers(collection, 'DELETE', { id });
+        return true;
+      } catch (error) {
+        connectivityManager?.notifySupabaseRequest?.(false, error);
+        throw error;
+      }
     }
     if (collection === 'offline_journal') {
       if (this.localAdapter) this.localAdapter.delete(collection, id);
