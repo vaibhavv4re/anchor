@@ -2452,7 +2452,7 @@ export class BarWorkspaceView {
         const itemName = this.container.querySelector('#bar-new-item-name')?.value.trim();
         const category = this.container.querySelector('#bar-new-item-category')?.value.trim().toUpperCase();
         if (!itemName || !category) return;
-        const categoryTemplate = this.getBarDrinkMenuItems().find(item => String(item.category || '').toUpperCase() === category) || {};
+        const categoryTemplate = [...this.getBarDrinkMenuItems(), ...this.getArchivedBarDrinkMenuItems()].find(item => String(item.category || '').toUpperCase() === category) || {};
         const variants = [];
         this.container.querySelectorAll('.bar-new-variant-row').forEach((row, index) => {
           const name = row.querySelector('.bar-new-variant-name')?.value.trim();
