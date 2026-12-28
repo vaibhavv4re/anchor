@@ -32,10 +32,9 @@ jobs:
           cp tools/install-pr55-lan-authority-update.ps1 "$ROOT/tools/"
           cp tools/PR55-LAN-UPDATE-README.md "$ROOT/README.md"
           (cd "$ROOT" && find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
-          zip -qr AnchorLAN-PR55-LAN-Authority.zip "$ROOT"
       - uses: actions/upload-artifact@v4
         with:
           name: AnchorLAN-PR55-LAN-Authority
-          path: AnchorLAN-PR55-LAN-Authority.zip
+          path: AnchorLAN-PR55-LAN-Authority/
           if-no-files-found: error
           retention-days: 14
