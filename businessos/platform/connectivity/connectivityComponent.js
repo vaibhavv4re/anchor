@@ -97,127 +97,54 @@ export class ConnectivityComponent {
       if (badgeHtml !== this._lastBadgeHtml) {
         headerMount.innerHTML = badgeHtml;
         this._lastBadgeHtml = badgeHtml;
-        const badgeBtn = headerMount.querySelector('.connectivity-badge-btn');
-        if (badgeBtn) {
-          badgeBtn.addEventListener('click', () => this.openStatusModal(diag));
-        }
+        headerMount.querySelector('.connectivity-badge-btn')?.addEventListener('click', () => this.openStatusModal());
       }
     }
-
-    if (bannerMount) {
-      const kind = this._bannerKind(diag);
-      if (kind === this._lastBannerKind) return; // nothing visually changed -> leave DOM untouched
-      this._lastBannerKind = kind;
-
-      if (diag.networkState === NetworkStates.OFFLINE || ['DISCONNECTED', 'AUTH_ERROR'].includes(diag.supabaseApiState)) {
-        this.isBannerDismissed = false;
-        bannerMount.style.display = 'block';
-        const subtitle = diag.supabaseApiState === 'AUTH_ERROR'
-          ? 'Supabase rejected this device session. Business actions are blocked until authentication is restored.'
-          : 'Supabase is unreachable. Business actions are blocked; changes are NOT saved locally for later sync.';
-
-          bannerMount.innerHTML = `
-            <div class="connectivity-banner banner-offline" style="background:#7f1d1d; color:#fee2e2; padding:10px 20px; border-bottom:1px solid #991b1b; font-family:sans-serif; box-shadow:0 2px 8px rgba(0,0,0,0.3);">
-              <div style="display:flex; align-items:center; justify-content:space-between; max-width:1400px; margin:0 auto; flex-wrap:wrap; gap:10px;">
-                <div style="display:flex; align-items:center; gap:12px;">
-                  <span style="font-size:1.25rem;">🔴</span>
-                  <div>
-                    <strong style="font-size:0.95rem; color:#ffffff;">You're offline</strong>
-                    <div style="font-size:0.85rem; color:#fca5a5; margin-top:2px;">
-                      ${subtitle}
-                    </div>
-                  </div>
-                </div>
-                <div style="display:flex; align-items:center; gap:10px;">
-                  <button class="btn-inspect-connectivity" style="background:rgba(255,255,255,0.15); border:1px solid rgba(255,255,255,0.3); color:#ffffff; padding:5px 12px; border-radius:6px; cursor:pointer; font-size:0.8rem; font-weight:600; transition:all 0.2s;">
-                    🔍 Inspect Details
-                  </button>
-                  <button class="btn-dismiss-banner" style="background:none; border:none; color:#fca5a5; font-size:1.25rem; cursor:pointer; padding:0 6px;" title="Dismiss banner">✕</button>
-                </div>
-              </div>
-            </div>
-          `;
-
-          const inspectBtn = bannerMount.querySelector('.btn-inspect-connectivity');
-          if (inspectBtn) {
-            inspectBtn.addEventListener('click', () => this.openStatusModal(diag));
-          }
-
-          const dismissBtn = bannerMount.querySelector('.btn-dismiss-banner');
-          if (dismissBtn) {
-            dismissBtn.addEventListener('click', () => {
-              this.isBannerDismissed = true;
-              bannerMount.style.display = 'none';
-            });
-          }
-        }
-      } else if (diag.supabaseApiState !== 'CONNECTED') {
-        this.isBannerDismissed = false;
-        bannerMount.style.display = 'block';
-        bannerMount.innerHTML = `<div class="connectivity-banner banner-syncing" style="background:#78350f;color:#fef3c7;padding:10px 20px;border-bottom:1px solid #92400e;font-family:sans-serif;"><div style="max-width:1400px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"><div><strong>Checking Supabase connection…</strong><div style="font-size:.85rem;color:#fde68a;">Do not treat a business action as saved until the device reports Supabase connected.</div></div><button class="btn-inspect-connectivity">Connection details</button></div></div>`;
-        bannerMount.querySelector('.btn-inspect-connectivity')?.addEventListener('click', () => this.openStatusModal(diag));
-      } else if (diag.realtimeState !== 'CONNECTED') {
-        this.isBannerDismissed = false;
-        bannerMount.style.display = 'block';
-        bannerMount.innerHTML = `<div class="connectivity-banner banner-syncing" style="background:#78350f;color:#fef3c7;padding:10px 20px;border-bottom:1px solid #92400e;font-family:sans-serif;"><div style="max-width:1400px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"><div><strong>Supabase API connected · Live updates degraded</strong><div style="font-size:.85rem;color:#fde68a;">Writes can be acknowledged by Supabase, but live multi-device updates are degraded; automatic refresh is active.</div></div><button class="btn-inspect-connectivity">Connection details</button></div></div>`;
-        bannerMount.querySelector('.btn-inspect-connectivity')?.addEventListener('click', () => this.openStatusModal(diag));
-      } else if (diag.syncState === SyncStates.SYNCING) {
-        this.isBannerDismissed = false;
-        bannerMount.style.display = 'block';
-        bannerMount.innerHTML = `
-          <div class="connectivity-banner banner-syncing" style="background:#78350f; color:#fef3c7; padding:10px 20px; border-bottom:1px solid #92400e; font-family:sans-serif;">
-            <div style="display:flex; align-items:center; justify-content:space-between; max-width:1400px; margin:0 auto; flex-wrap:wrap; gap:10px;">
-              <div style="display:flex; align-items:center; gap:12px;">
-                <span style="font-size:1.25rem; display:inline-block; animation:spin 1s linear infinite;">🟡</span>
-                <div>
-                  <strong style="font-size:0.95rem; color:#ffffff;">Reconnecting & Synchronizing...</strong>
-                  <div style="font-size:0.85rem; color:#fde68a; margin-top:2px;">
-                    Connection restored. Synchronizing pending changes with RestaurantOS...
-                  </div>
-                </div>
-              </div>
-              <button class="btn-inspect-connectivity" style="background:rgba(255,255,255,0.15); border:1px solid rgba(255,255,255,0.3); color:#ffffff; padding:5px 12px; border-radius:6px; cursor:pointer; font-size:0.8rem; font-weight:600;">
-                🔍 Inspect Details
-              </button>
-            </div>
-          </div>
-        `;
-        const inspectBtn = bannerMount.querySelector('.btn-inspect-connectivity');
-        if (inspectBtn) {
-          inspectBtn.addEventListener('click', () => this.openStatusModal(diag));
-        }
-      } else if (diag.syncState === SyncStates.SYNC_ATTENTION) {
-        this.isBannerDismissed = false;
-        bannerMount.style.display = 'block';
-        bannerMount.innerHTML = `
-          <div class="connectivity-banner banner-attention" style="background:#991b1b; color:#fee2e2; padding:10px 20px; border-bottom:1px solid #b91c1c; font-family:sans-serif;">
-            <div style="display:flex; align-items:center; justify-content:space-between; max-width:1400px; margin:0 auto; flex-wrap:wrap; gap:10px;">
-              <div style="display:flex; align-items:center; gap:12px;">
-                <span style="font-size:1.25rem;">🔴</span>
-                <div>
-                  <strong style="font-size:0.95rem; color:#ffffff;">Sync attention required</strong>
-                  <div style="font-size:0.85rem; color:#fca5a5; margin-top:2px;">
-                    Some offline changes could not be synchronized with RestaurantOS.
-                  </div>
-                </div>
-              </div>
-              <button class="btn-inspect-connectivity" style="background:rgba(255,255,255,0.15); border:1px solid rgba(255,255,255,0.3); color:#ffffff; padding:5px 12px; border-radius:6px; cursor:pointer; font-size:0.8rem; font-weight:600;">
-                🔍 Inspect Details
-              </button>
-            </div>
-          </div>
-        `;
-        const inspectBtn = bannerMount.querySelector('.btn-inspect-connectivity');
-        if (inspectBtn) {
-          inspectBtn.addEventListener('click', () => this.openStatusModal(diag));
-        }
-      } else {
-        // ONLINE & IDLE
-        this.isBannerDismissed = false;
-        bannerMount.style.display = 'none';
-        bannerMount.innerHTML = '';
-      }
+    if (!bannerMount) return;
+    const kind = this._bannerKind(diag);
+    if (kind === this._lastBannerKind) return;
+    this._lastBannerKind = kind;
+    if (kind === 'none') {
+      bannerMount.style.display = 'none';
+      bannerMount.innerHTML = '';
+      return;
     }
+    const config = {
+      'supabase-offline': {
+        background: '#7f1d1d', color: '#fee2e2', icon: '🔴',
+        title: diag.supabaseApiState === 'AUTH_ERROR' ? 'Supabase authentication failed' : 'Supabase disconnected · Business actions blocked',
+        detail: diag.supabaseApiState === 'AUTH_ERROR'
+          ? 'This device session was rejected. Re-authenticate before taking orders, changing ticket status or settling bills.'
+          : 'This device cannot reach Supabase. Actions are not saved locally and will not sync later.'
+      },
+      'supabase-checking': {
+        background: '#78350f', color: '#fef3c7', icon: '🟡',
+        title: 'Checking Supabase connection…',
+        detail: 'Wait for a confirmed Supabase connection before treating any business action as saved.'
+      },
+      'realtime-degraded': {
+        background: '#78350f', color: '#fef3c7', icon: '🟡',
+        title: 'Supabase API connected · Live updates degraded',
+        detail: 'Server writes can still be acknowledged. Automatic refresh is active while live multi-device notifications recover.'
+      },
+      attention: {
+        background: '#991b1b', color: '#fee2e2', icon: '🔴',
+        title: 'Supabase operation needs attention',
+        detail: diag.lastOperationError || 'The latest server operation failed. Check the action result before retrying.'
+      }
+    }[kind];
+    bannerMount.style.display = 'block';
+    bannerMount.innerHTML = `
+      <div class="connectivity-banner" style="background:${config.background};color:${config.color};padding:9px 18px;border-bottom:1px solid rgba(255,255,255,.18);font-family:sans-serif;">
+        <div style="max-width:1400px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="font-size:1.15rem;">${config.icon}</span>
+            <div><strong style="font-size:.9rem;color:#fff;">${config.title}</strong><div style="font-size:.8rem;margin-top:2px;">${config.detail}</div></div>
+          </div>
+          <button class="btn-inspect-connectivity" style="background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:#fff;padding:5px 11px;border-radius:6px;cursor:pointer;font-size:.8rem;font-weight:600;">Connection details</button>
+        </div>
+      </div>`;
+    bannerMount.querySelector('.btn-inspect-connectivity')?.addEventListener('click', () => this.openStatusModal());
   }
 
   renderBadgeHTML(diag) {
@@ -243,167 +170,65 @@ export class ConnectivityComponent {
     `;
   }
 
-  openStatusModal(diag = null) {
-    const currentDiag = diag || this.connectivityManager.getDiagnostics();
-    if (this.modalEl && this.modalEl.parentNode) {
-      this.modalEl.parentNode.removeChild(this.modalEl);
-    }
-
-    const formattedTime = currentDiag.lastCloudSyncTimestamp
-      ? new Date(currentDiag.lastCloudSyncTimestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-      : 'Not yet synchronized in this session';
-
-    let statusBadge = '<span style="background:#064e3b; color:#34d399; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">🟢 ONLINE</span>';
-    let dataSrcLabel = 'SUPABASE';
-    let dataSrcSub = 'Cloud Authoritative';
-    let syncStatusText = currentDiag.pendingSyncCount > 0
-      ? `${currentDiag.pendingSyncCount} ${currentDiag.pendingSyncCount === 1 ? 'change' : 'changes'} queued for sync`
-      : 'All changes synchronized';
-    let whatNextText = currentDiag.pendingSyncCount > 0
-      ? 'You are online, but some local writes have not landed in Supabase yet. Press "Sync Now" to push them immediately.'
-      : 'All operational reads and writes are interacting live with Supabase cloud. Changes are instantly persisted across devices.';
-
-    if (currentDiag.networkState === NetworkStates.OFFLINE) {
-      statusBadge = '<span style="background:#7f1d1d; color:#fca5a5; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">🔴 OFFLINE</span>';
-      dataSrcLabel = 'LOCAL_CACHE';
-      dataSrcSub = 'Offline Snapshot';
-      syncStatusText = currentDiag.pendingSyncCount > 0 ? `${currentDiag.pendingSyncCount} changes queued for sync` : 'No pending offline changes';
-      whatNextText = currentDiag.pendingSyncCount > 0
-        ? 'Changes saved offline will be synchronized when the connection is restored.'
-        : 'You are viewing locally cached data on this device. Create operations will be queued locally until reconnected.';
-    } else if (currentDiag.syncState === SyncStates.SYNCING) {
-      statusBadge = '<span style="background:#78350f; color:#fde68a; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">🟡 RECONNECTING</span>';
-      dataSrcLabel = 'SUPABASE / Transition';
-      dataSrcSub = 'Synchronizing Domain Collections';
-      syncStatusText = 'Synchronizing in progress...';
-      whatNextText = 'Network connection has been restored. DataGateway is refreshing domain collections and flushing legitimate offline sync queues to Supabase.';
-    } else if (currentDiag.syncState === SyncStates.SYNC_ATTENTION) {
-      statusBadge = '<span style="background:#7f1d1d; color:#fca5a5; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">🔴 ATTENTION</span>';
-      dataSrcLabel = 'SUPABASE';
-      dataSrcSub = 'Sync Discrepancy Detected';
-      syncStatusText = `${currentDiag.pendingSyncCount} sync items require attention`;
-      whatNextText = 'One or more offline journal operations could not be applied automatically. Inspect offline journal for details.';
-    }
-
-    const isSyncDisabled = currentDiag.networkState === NetworkStates.OFFLINE;
-
+  openStatusModal() {
+    const diag = this.connectivityManager.getDiagnostics();
+    if (this.modalEl?.parentNode) this.modalEl.parentNode.removeChild(this.modalEl);
+    const time = value => value ? new Date(value).toLocaleString() : 'No successful request recorded yet';
+    const api = diag.supabaseApiState || 'UNKNOWN';
+    const realtime = diag.realtimeState || 'UNKNOWN';
+    const apiColor = api === 'CONNECTED' ? '#34d399' : (api === 'AUTH_ERROR' || api === 'DISCONNECTED' ? '#f87171' : '#fbbf24');
+    const rtColor = realtime === 'CONNECTED' ? '#34d399' : '#fbbf24';
     this.modalEl = document.createElement('div');
-    this.modalEl.style.cssText = 'position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.75); backdrop-filter:blur(4px); z-index:99999; display:flex; align-items:center; justify-content:center; padding:20px;';
+    this.modalEl.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.75);backdrop-filter:blur(4px);z-index:99999;display:flex;align-items:center;justify-content:center;padding:18px;';
     this.modalEl.innerHTML = `
-      <div style="background:#1e293b; color:#f8fafc; border:1px solid #334155; border-radius:12px; width:100%; max-width:520px; padding:24px; box-shadow:0 20px 25px -5px rgba(0,0,0,0.5); font-family:sans-serif;">
-        <!-- Header -->
-        <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #334155; padding-bottom:14px; margin-bottom:18px;">
-          <div style="display:flex; align-items:center; gap:10px;">
-            <span style="font-size:1.5rem;">📡</span>
-            <div>
-              <h3 style="margin:0; font-size:1.15rem; font-weight:700; color:#f8fafc;">Connection Status</h3>
-              <div style="font-size:0.8rem; color:#94a3b8; margin-top:2px;">BusinessOS Platform Data Gateway & Realtime Sync</div>
-            </div>
-          </div>
-          <button class="btn-close-modal" style="background:none; border:none; color:#94a3b8; font-size:1.4rem; cursor:pointer; padding:4px 8px;">✕</button>
+      <div style="background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:12px;width:100%;max-width:540px;padding:22px;font-family:sans-serif;box-shadow:0 20px 25px -5px rgba(0,0,0,.5);">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #334155;padding-bottom:12px;margin-bottom:16px;">
+          <div><h3 style="margin:0;font-size:1.1rem;">Supabase connection</h3><div style="font-size:.78rem;color:#94a3b8;margin-top:3px;">Live server health for this device</div></div>
+          <button class="btn-close-modal" style="background:none;border:0;color:#94a3b8;font-size:1.35rem;cursor:pointer;">✕</button>
         </div>
-
-        <!-- Details Grid -->
-        <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:20px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; background:#0f172a; padding:12px 16px; border-radius:8px; border:1px solid #1e293b;">
-            <span style="font-size:0.875rem; color:#94a3b8;">Connection Status</span>
-            ${statusBadge}
-          </div>
-
-          <div style="display:flex; justify-content:space-between; align-items:center; background:#0f172a; padding:12px 16px; border-radius:8px; border:1px solid #1e293b;">
-            <span style="font-size:0.875rem; color:#94a3b8;">Data Source</span>
-            <div style="text-align:right;">
-              <div style="font-size:0.875rem; font-weight:700; color:#f1f5f9;">${dataSrcLabel}</div>
-              <div style="font-size:0.75rem; color:#94a3b8;">${dataSrcSub}</div>
-            </div>
-          </div>
-
-          <div style="display:flex; justify-content:space-between; align-items:center; background:#0f172a; padding:12px 16px; border-radius:8px; border:1px solid #1e293b;">
-            <span style="font-size:0.875rem; color:#94a3b8;">Last Cloud Sync</span>
-            <span style="font-size:0.875rem; font-weight:600; color:#f1f5f9;">${formattedTime}</span>
-          </div>
-
-          <div style="display:flex; justify-content:space-between; align-items:center; background:#0f172a; padding:12px 16px; border-radius:8px; border:1px solid #1e293b;">
-            <span style="font-size:0.875rem; color:#94a3b8;">Pending Offline Changes</span>
-            <span style="font-size:0.875rem; font-weight:700; color:${currentDiag.pendingSyncCount > 0 ? '#fbbf24' : '#34d399'};">
-              ${currentDiag.pendingSyncCount}
-            </span>
-          </div>
-
-          <div style="display:flex; justify-content:space-between; align-items:center; background:#0f172a; padding:12px 16px; border-radius:8px; border:1px solid #1e293b;">
-            <span style="font-size:0.875rem; color:#94a3b8;">Sync Status</span>
-            <span style="font-size:0.875rem; font-weight:600; color:#38bdf8;">${syncStatusText}</span>
-          </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">
+          <div style="background:#0f172a;padding:13px;border-radius:8px;"><div style="font-size:.75rem;color:#94a3b8;">Supabase API</div><strong class="api-status" style="color:${apiColor};font-size:.95rem;">${api}</strong></div>
+          <div style="background:#0f172a;padding:13px;border-radius:8px;"><div style="font-size:.75rem;color:#94a3b8;">Realtime channel</div><strong class="realtime-status" style="color:${rtColor};font-size:.95rem;">${realtime}</strong></div>
+          <div style="background:#0f172a;padding:13px;border-radius:8px;"><div style="font-size:.75rem;color:#94a3b8;">Business data source</div><strong style="font-size:.9rem;">Supabase only</strong></div>
+          <div style="background:#0f172a;padding:13px;border-radius:8px;"><div style="font-size:.75rem;color:#94a3b8;">Offline write queue</div><strong style="font-size:.9rem;color:#34d399;">Disabled · 0 pending</strong></div>
         </div>
-
-        <!-- Operational Info Box -->
-        <div style="background:rgba(59, 130, 246, 0.1); border:1px solid rgba(59, 130, 246, 0.3); border-radius:8px; padding:14px; margin-bottom:20px;">
-          <div style="font-size:0.8rem; font-weight:700; color:#60a5fa; text-transform:uppercase; margin-bottom:4px;">WHAT HAPPENS NEXT</div>
-          <div style="font-size:0.85rem; color:#dbeafe; line-height:1.4;">
-            ${whatNextText}
-          </div>
+        <div style="background:#0f172a;padding:12px;border-radius:8px;margin-bottom:10px;"><div style="font-size:.75rem;color:#94a3b8;">Last successful Supabase request</div><div class="last-request" style="font-size:.85rem;margin-top:4px;">${time(diag.lastSuccessfulRequestAt)}</div></div>
+        <div style="background:#0f172a;padding:12px;border-radius:8px;margin-bottom:16px;"><div style="font-size:.75rem;color:#94a3b8;">Last failed operation</div><div class="last-error" style="font-size:.85rem;margin-top:4px;color:${diag.lastOperationError ? '#fca5a5' : '#34d399'};">${diag.lastOperationError || 'None recorded'}</div></div>
+        <div style="font-size:.82rem;color:#cbd5e1;line-height:1.45;margin-bottom:16px;">When Supabase is disconnected, business writes fail visibly. They are not queued locally. A green API state confirms the REST API; a green Realtime state confirms live multi-device notifications.</div>
+        <div style="display:flex;justify-content:space-between;gap:10px;">
+          <button class="btn-refresh-status" style="background:#2563eb;color:#fff;border:0;padding:9px 14px;border-radius:6px;font-weight:600;cursor:pointer;">Refresh Supabase status</button>
+          <button class="btn-close-modal-footer" style="background:#334155;color:#f8fafc;border:0;padding:9px 14px;border-radius:6px;cursor:pointer;">Close</button>
         </div>
-
-        <!-- Footer Actions -->
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
-          <button class="btn-force-sync" ${isSyncDisabled ? 'disabled title="Sync Now is unavailable while offline"' : ''} style="background:${isSyncDisabled ? '#475569' : '#2563eb'}; color:${isSyncDisabled ? '#94a3b8' : '#ffffff'}; border:none; padding:10px 18px; border-radius:6px; font-weight:600; font-size:0.875rem; cursor:${isSyncDisabled ? 'not-allowed' : 'pointer'}; display:flex; align-items:center; gap:8px;">
-            ↻ Sync Now
-          </button>
-          <button class="btn-close-modal-footer" style="background:#334155; color:#f8fafc; border:none; padding:10px 18px; border-radius:6px; font-weight:600; font-size:0.875rem; cursor:pointer;">
-            Close
-          </button>
-        </div>
-      </div>
-    `;
-
+      </div>`;
     document.body.appendChild(this.modalEl);
-
-    const closeBtns = this.modalEl.querySelectorAll('.btn-close-modal, .btn-close-modal-footer');
-    closeBtns.forEach(b => b.addEventListener('click', () => {
-      if (this.modalEl && this.modalEl.parentNode) {
-        this.modalEl.parentNode.removeChild(this.modalEl);
-      }
+    this.modalEl.querySelectorAll('.btn-close-modal,.btn-close-modal-footer').forEach(button => button.addEventListener('click', () => {
+      this.modalEl?.parentNode?.removeChild(this.modalEl);
     }));
-
-    const forceSyncBtn = this.modalEl.querySelector('.btn-force-sync');
-    if (forceSyncBtn && !isSyncDisabled) {
-      forceSyncBtn.addEventListener('click', async () => {
-        forceSyncBtn.disabled = true;
-        forceSyncBtn.innerHTML = '↻ Syncing...';
-        this.connectivityManager.notifySyncStart();
-
-        if (typeof window !== 'undefined' && window.__APP__ && window.__APP__.platform && window.__APP__.platform.dataGateway) {
-          const dg = window.__APP__.platform.dataGateway;
-          try {
-            // PUSH first: retry queued/failed offline writes (the "Pending
-            // Offline Changes" count). Previously Sync Now only re-downloaded
-            // cloud rows, so the pending journal never drained and the button
-            // appeared to do nothing.
-            if (typeof dg.flushOfflineQueue === 'function') {
-              await dg.flushOfflineQueue();
-            }
-            // Then PULL: refresh the local cache from the cloud.
-            await dg.hydrateCollections([
-              'inventory', 'suppliers', 'purchase_orders', 'goods_receipt_notes',
-              'inventory_categories', 'inventory_uoms', 'orders', 'table_sessions',
-              'bill_revisions', 'invoices', 'payments', 'cash_registers', 'register_transactions'
-            ], currentDiag.tenantId);
-            this.connectivityManager.notifySyncComplete({ success: true, timestamp: new Date().toISOString() });
-          } catch (err) {
-            this.connectivityManager.notifySyncComplete({ success: false });
-          }
-        } else {
-          setTimeout(() => {
-            this.connectivityManager.notifySyncComplete({ success: true, timestamp: new Date().toISOString() });
-          }, 800);
+    this.modalEl.querySelector('.btn-refresh-status')?.addEventListener('click', async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = 'Checking…';
+      try {
+        const platform = window.__APP__?.platform;
+        const dg = platform?.dataGateway;
+        const tenantId = diag.tenantId || null;
+        if (dg?.authoritativeMode) {
+          await dg.hydrateCollections(['orders','table_sessions','bill_revisions','invoices','payments','cancellation_requests','prepared_item_holds','stock_balances'], tenantId);
         }
-
-        setTimeout(() => {
-          if (this.modalEl && this.modalEl.parentNode) {
-            this.openStatusModal();
-          }
-        }, 500);
-      });
-    }
+        await this.connectivityManager._runProbe();
+        await platform?.realtime?._initSupabaseRealtime?.();
+      } catch (error) {
+        this.connectivityManager.notifySupabaseRequest(false, error);
+      } finally {
+        const latest = this.connectivityManager.getDiagnostics();
+        this.modalEl?.querySelector('.api-status')?.replaceChildren(document.createTextNode(latest.supabaseApiState || 'UNKNOWN'));
+        this.modalEl?.querySelector('.realtime-status')?.replaceChildren(document.createTextNode(latest.realtimeState || 'UNKNOWN'));
+        this.modalEl?.querySelector('.last-request')?.replaceChildren(document.createTextNode(time(latest.lastSuccessfulRequestAt)));
+        this.modalEl?.querySelector('.last-error')?.replaceChildren(document.createTextNode(latest.lastOperationError || 'None recorded'));
+        button.disabled = false;
+        button.textContent = 'Refresh Supabase status';
+      }
+    });
   }
+
 }
