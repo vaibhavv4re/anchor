@@ -2483,7 +2483,7 @@ export class BarWorkspaceView {
         const item = kitchenMenuModel.saveItem({
           ...categoryTemplate,
           id: undefined,
-          itemCode: undefined,
+          itemCode: `BAR-${itemName.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36)}-${Date.now().toString(36).toUpperCase()}`,
           itemName,
           category,
           tenantId: this.currentTenantId,
