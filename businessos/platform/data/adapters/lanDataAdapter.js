@@ -136,6 +136,20 @@ export class LanDataAdapter {
     return json;
   }
 
+  async _listAllPages(path, key, hasMoreKey = key) {
+    const pageSize = 200;
+    const rows = [];
+    for (let page = 1; page <= 10000; page++) {
+      const separator = path.includes('?') ? '&' : '?';
+      const data = await this._request('GET', `${path}${separator}page=${page}&pageSize=${pageSize}`);
+      const batch = Array.isArray(data[key]) ? data[key] : [];
+      rows.push(...batch);
+      if (!data.hasMore?.[hasMoreKey] && data.hasMore !== true) break;
+      if (batch.length === 0) break;
+    }
+    return rows;
+  }
+
   async getCollection(collection, tenantId = null) {
     try {
       const rows = await this.list(collection, tenantId);
@@ -202,27 +216,12 @@ export class LanDataAdapter {
         const data = await this._request('GET', '/api/inventory');
         return data.stockBalances || [];
       }
-      case 'orders': {
-        const data = await this._request('GET', '/api/orders');
-        return data.orders || [];
-      }
+      case 'orders': return this._listAllPages('/api/orders', 'orders', 'orders');
       case 'tickets':
-      case 'production_tickets': {
-        const data = await this._request('GET', '/api/orders');
-        return data.tickets || [];
-      }
-      case 'bill_revisions': {
-        const data = await this._request('GET', '/api/orders');
-        return data.billRevisions || [];
-      }
-      case 'payments': {
-        const data = await this._request('GET', '/api/orders');
-        return data.payments || [];
-      }
-      case 'invoices': {
-        const data = await this._request('GET', '/api/invoices');
-        return data.invoices || [];
-      }
+      case 'production_tickets': return this._listAllPages('/api/orders', 'tickets', 'tickets');
+      case 'bill_revisions': return this._listAllPages('/api/orders', 'billRevisions', 'billRevisions');
+      case 'payments': return this._listAllPages('/api/orders', 'payments', 'payments');
+      case 'invoices': return this._listAllPages('/api/invoices', 'invoices', 'invoices');
       case 'cash_registers': {
         const data = await this._request('GET', '/api/registers');
         return data.cashRegisters || [];
@@ -238,10 +237,7 @@ export class LanDataAdapter {
       case 'sessions':
       case 'menu_catalog':
         return [];
-      default: {
-        const data = await this._request('GET', `/api/collections/${encodeURIComponent(entityName)}`);
-        return data.items || [];
-      }
+      default: return this._listAllPages(`/api/collections/${encodeURIComponent(entityName)}`, 'items', 'items');
     }
   }
 
