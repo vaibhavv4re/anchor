@@ -192,10 +192,7 @@ export class LanDataAdapter {
         const data = await this._request('GET', '/api/floor');
         return data.tables || [];
       }
-      case 'table_sessions': {
-        const data = await this._request('GET', '/api/floor');
-        return data.allSessions || data.sessions || [];
-      }
+      case 'table_sessions': return this._listAllPages('/api/floor', 'allSessions', 'allSessions');
       case 'kitchen_menu_items': return this._listAllPages('/api/menu', 'items', 'items');
       case 'inventory': {
         const data = await this._request('GET', '/api/inventory');
