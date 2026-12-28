@@ -533,11 +533,26 @@ class CashRegisterModel {
    * Throws PENDING_BILLS while bills remain open; throws VARIANCE_REASON_REQUIRED
    * on a drawer mismatch when the caller enforces an explanation.
    */
-  closeRegister(opts = {}, session = null) {
+  async closeRegister(opts = {}, session = null) {
     const tenantId = this._getTenantId(opts.tenantId || (session && session.tenantId));
     const { businessUnit, registerId } = this._ctx(opts, session);
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await Promise.all(['cash_registers','register_transactions'].map(collection => dg.getCollection(collection, tenantId)));
+    const operationKey = 'CLOSE-' + tenantId + '-' + businessUnit + '-' + registerId;
+    const operationId = opts.operationId || this._operationId(operationKey, 'CLOSE');
     const open = this.getCurrentRegister(tenantId, registerId, businessUnit);
-    if (!open) { const e = new Error('NO_OPEN_REGISTER'); e.code = 'NO_OPEN_REGISTER'; throw e; }
+    if (!open) {
+      if (dg?.authoritativeMode) {
+        const alreadyClosed = this.getRegisters(tenantId, registerId, businessUnit).find(row =>
+          String(row.data?.closeOperationId || row.closeOperationId || '') === operationId
+          && String(row.status || '').toUpperCase() === 'CLOSED');
+        if (alreadyClosed) {
+          this._clearOperationId(operationKey);
+          return { register: alreadyClosed, summary: alreadyClosed.data?.summary || {}, physicalClosing: alreadyClosed.data?.physicalClosing, variance: alreadyClosed.data?.variance, balanced: Number(alreadyClosed.data?.variance || 0) === 0, idempotentReplay: true };
+        }
+      }
+      const e = new Error('NO_OPEN_REGISTER'); e.code = 'NO_OPEN_REGISTER'; throw e;
+    }
 
     // Gate: refuse to close while bills are still unsettled for this window.
     const unsettled = parseInt(opts.unsettledCount, 10) || 0;
@@ -561,6 +576,29 @@ class CashRegisterModel {
       e.variance = variance;
       e.expectedCash = summary.expectedCash;
       throw e;
+    }
+
+    if (dg?.authoritativeMode) {
+      const response = await dg.rpc('rpc_anchor_close_register', {
+        p_tenant_id: tenantId, p_register_id: registerId, p_business_unit: businessUnit,
+        p_physical_closing: physicalClosing, p_operator_name: operatorName,
+        p_variance_reason: opts.varianceReason || '', p_enforce_variance_reason: !!opts.enforceVarianceReason,
+        p_unsettled_count: unsettled, p_operation_id: operationId
+      });
+      const payload = response.data || {};
+      if (payload.success !== true || !payload.register) throw new Error(payload.error || 'REGISTER_CLOSE_NOT_CONFIRMED');
+      await dg.getCollection('cash_registers', tenantId);
+      const savedRegister = await dg.getById('cash_registers', payload.register.id, tenantId);
+      if (!savedRegister) throw new Error('REGISTER_CLOSE_COMMITTED_BUT_NOT_READABLE');
+      this._clearOperationId(operationKey);
+      const savedSummary = payload.summary || summary;
+      const savedVariance = Number(payload.variance ?? variance);
+      const savedPhysical = Number(payload.physicalClosing ?? physicalClosing);
+      this._audit(savedRegister, 'SHIFT_CLOSE', registerId + ' closed. Expected ₹' + savedSummary.expectedCash + ' · counted ₹' + savedPhysical, operatorName, tenantId, { expectedCash: savedSummary.expectedCash, physicalClosing: savedPhysical, variance: savedVariance });
+      if (savedVariance !== 0) this._audit(savedRegister, 'CLOSING_VARIANCE', 'Closing variance ₹' + savedVariance + ': ' + (opts.varianceReason || '(no reason)'), operatorName, tenantId, { variance: savedVariance, reason: opts.varianceReason || '' });
+      platformEventBus.publish('register:closed', { businessUnit, registerId, expectedCash: savedSummary.expectedCash, physicalClosing: savedPhysical, variance: savedVariance, balanced: savedVariance === 0, operatorName, timestamp: closedAt, serverPersisted: true });
+      if (businessUnit === 'RETAIL') platformEventBus.publish('retail:register:closed', { registerId, expectedCash: savedSummary.expectedCash, physicalClosing: savedPhysical, variance: savedVariance, balanced: savedVariance === 0, operatorName, timestamp: closedAt });
+      return { register: savedRegister, summary: savedSummary, physicalClosing: savedPhysical, variance: savedVariance, balanced: savedVariance === 0 };
     }
 
     const updated = {
