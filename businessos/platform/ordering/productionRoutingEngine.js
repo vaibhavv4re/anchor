@@ -57,11 +57,6 @@ class ProductionRoutingEngine {
       : (Array.isArray(order.data?.tickets) ? order.data.tickets : []);
     if (existingEmbedded.length > 0) return existingEmbedded;
 
-    const orderIdKey = order.orderId || order.id;
-    const standaloneRouted = (offlineStore.getCollection('tickets', targetTenantId) || [])
-      .filter(t => (t.orderId || t.id) === orderIdKey);
-    if (standaloneRouted.length > 0) return standaloneRouted;
-
     const kitchenItems = [];
     const barItems = [];
 
