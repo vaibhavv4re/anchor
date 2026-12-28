@@ -20,6 +20,7 @@ import { connectivityManager } from '../connectivity/connectivityManager.js';
 const REALTIME_TABLES = ['orders', 'table_sessions', 'bill_revisions', 'invoices', 'payments', 'cash_registers', 'register_transactions', 'commercial_waivers', 'stock_balances', 'cancellation_requests', 'prepared_item_holds', 'attendance'];
 const CHANNEL_JOIN_TIMEOUT_MS = 5000;
 const POLL_INTERVAL_MS = 10000; // 10s fallback; realtime primary is <1s
+const AUTHORITATIVE_RECONCILE_INTERVAL_MS = 30000;
 
 export class SupabaseRealtime {
   constructor(config = {}) {
@@ -29,6 +30,8 @@ export class SupabaseRealtime {
     this.isConnected = false;
     this.pollTimer = null;
     this.reconnectTimer = null;
+    this.reconcileTimer = null;
+    this.reconcileBusy = false;
     this.broadcastChannel = null;
     this.lastOrdersHash = '';
     this.lastStockBalancesHash = '';
@@ -187,6 +190,8 @@ export class SupabaseRealtime {
       return;
     }
 
+    this._startAuthoritativeReconcile();
+
     let anyJoined = false;
     const joinTimeout = setTimeout(() => {
       if (!anyJoined) {
@@ -242,6 +247,29 @@ export class SupabaseRealtime {
     if (this.isConnected) {
       console.log('⚡ [SupabaseRealtime] supabase-js channels subscribed (primary realtime).');
     }
+  }
+
+  _startAuthoritativeReconcile() {
+    if (this.reconcileTimer || typeof window === 'undefined') return;
+    this.reconcileTimer = setInterval(async () => {
+      if (this.reconcileBusy || (typeof navigator !== 'undefined' && !navigator.onLine) || this.pollTimer) return;
+      const dg = window.__APP__?.platform?.dataGateway;
+      if (!dg?.authoritativeMode) return;
+      const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
+      const tenantId = session.tenantId || null;
+      if (!tenantId) return;
+      this.reconcileBusy = true;
+      try {
+        const results = await Promise.allSettled(REALTIME_TABLES.map(collection => this._refreshAuthoritativeCollection(collection, tenantId)));
+        const failed = results.filter(result => result.status === 'rejected');
+        if (failed.length) {
+          connectivityManager?.notifyRealtimeStatus?.('DEGRADED');
+          console.warn('[SupabaseRealtime] Periodic authoritative reconciliation had failures:', failed.map(result => result.reason?.message || String(result.reason)));
+        }
+      } finally {
+        this.reconcileBusy = false;
+      }
+    }, AUTHORITATIVE_RECONCILE_INTERVAL_MS);
   }
 
   /**
