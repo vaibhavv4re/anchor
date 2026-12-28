@@ -42,10 +42,10 @@ class OrderModel {
    * @param {Object} data { sessionId, tableNumber, waiterId, items, subtotal, tenantId, orderNumber, notes }
    * @returns {Object} Confirmed order record
    */
-  async createOrder({ sessionId, tableNumber, tableCode: inputTableCode = null, waiterId, items, subtotal, tenantId = null, orderNumber = null, notes = '' }) {
+  async createOrder({ sessionId, tableNumber, tableCode: inputTableCode = null, waiterId, items, subtotal, tenantId = null, orderNumber = null, notes = '', operationId = null }) {
     const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
     const targetTenantId = tenantId || session.tenantId || 'tenant_h0qc7wf';
-    const correlationId = 'CID-' + Math.floor(10000 + Math.random() * 90000);
+    const correlationId = operationId || ('ORDER-' + (sessionId || 'WALKIN') + '-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)));
     const randomId = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') ? crypto.randomUUID().replace(/-/g, '') : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
     const orderId = `ord_${randomId}`;
     const now = new Date();
@@ -147,13 +147,27 @@ class OrderModel {
       },
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
-      correlationId
+      correlationId,
+      operationId: correlationId,
+      version: 1
     };
 
     // Supabase acknowledgement is the commit point. Never stage locally or
     // publish a confirmation event before the server accepts the order.
     const dg = this._getDataGateway();
     if (!dg) throw new Error('SUPABASE_REQUIRED: data gateway is unavailable.');
+    if (dg.authoritativeMode) {
+      const rpcResult = await dg.rpc('rpc_anchor_create_order', {
+        p_tenant_id: targetTenantId,
+        p_order: orderRecord,
+        p_operation_id: correlationId
+      });
+      const payload = rpcResult.data || {};
+      if (payload.success !== true || !payload.order) throw new Error(payload.error || 'ORDER_CREATE_NOT_CONFIRMED');
+      const savedOrder = await dg.getById('orders', orderId, targetTenantId);
+      if (!savedOrder) throw new Error('ORDER_CREATE_COMMITTED_BUT_NOT_READABLE');
+      return savedOrder;
+    }
     const savedOrder = await dg.create('orders', orderRecord);
     return savedOrder || orderRecord;
   }
