@@ -25,6 +25,23 @@ class ProductionRoutingEngine {
     return null;
   }
 
+  async _getInventoryOperationId(item, tenantId, orderId, lineItemId) {
+    const dg = this._getDataGateway();
+    const current = item?.inventoryOperationId || item?.inventory_operation_id || null;
+    if (current) {
+      const operations = await dg.getCollection('stock_operations', tenantId);
+      const reversalId = `rev_${current}`;
+      const reversed = (operations || []).some(row =>
+        (row.operationId || row.operation_id) === reversalId
+        && (row.tenantId || row.tenant_id) === tenantId);
+      if (!reversed) return current;
+    }
+    const nonce = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID().replace(/-/g, '')
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    return `cons_${tenantId}_${orderId}_${lineItemId}_${nonce}`;
+  }
+
   async _commitOrderAggregate(proposedOrder, tenantId = null, baseOrder = null) {
     const dg = this._getDataGateway();
     if (!dg) throw new Error('SUPABASE_REQUIRED: data gateway is unavailable.');
@@ -415,6 +432,9 @@ class ProductionRoutingEngine {
     if (this._isRemovedItem(item)) return { ticket: null, item: null, rejected: 'LINE_REMOVED' };
     const now = new Date().toISOString();
     const prevStatus = item.itemStatus || item.status || 'QUEUED';
+    if (newStatus === 'READY' || newStatus === 'SERVED') {
+      item.inventoryOperationId = await this._getInventoryOperationId(item, targetTenantId, ticket.orderId || order.id, item.lineItemId || item.itemId);
+    }
     item.itemStatus = newStatus; item.status = newStatus;
     if (newStatus === 'READY') item.readyAt = now;
     if (newStatus === 'SERVED') item.servedAt = now;
@@ -442,11 +462,11 @@ class ProductionRoutingEngine {
           const result = await preparedHoldModel.confirmReuseOnReady(item.fulfilledByHoldId, { orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, ticketId, actor: { id: actor } }, targetTenantId);
           if (result?.success === false) throw new Error(result.error || 'PREPARED_HOLD_REUSE_FAILED');
         } else {
-          const result = await inventoryConsumptionService.consumeForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, item: updatedItem, occurredAt: now, performedBy: actor });
+          const result = await inventoryConsumptionService.consumeForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, item: updatedItem, occurredAt: now, performedBy: actor, operationId: item.inventoryOperationId });
           if (result?.success === false) throw new Error(result.error || 'INVENTORY_CONSUMPTION_FAILED');
         }
       } else if (newStatus === 'PREPARING') {
-        const result = await inventoryConsumptionService.reverseConsumptionForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, reason: isBar ? 'BDS_UNDO_READY' : 'KDS_UNDO_READY', occurredAt: now, performedBy: actor });
+        const result = await inventoryConsumptionService.reverseConsumptionForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, reason: isBar ? 'BDS_UNDO_READY' : 'KDS_UNDO_READY', occurredAt: now, performedBy: actor, originalOperationId: item.inventoryOperationId });
         if (result?.success === false) throw new Error(result.error || 'INVENTORY_REVERSAL_FAILED');
       }
     } catch (error) {
@@ -476,14 +496,17 @@ class ProductionRoutingEngine {
     const ticket = tickets.find(t => (t.ticketId || t.id) === ticketId);
     const now = new Date().toISOString();
     const toDeduct = [], toReverse = [], toReuse = [];
-    (ticket.items || []).forEach(item => {
-      if (this._isRemovedItem(item)) return;
+    for (const item of (ticket.items || [])) {
+      if (this._isRemovedItem(item)) continue;
+      if (newStatus === 'READY' || newStatus === 'SERVED') {
+        item.inventoryOperationId = await this._getInventoryOperationId(item, targetTenantId, ticket.orderId || order.id, item.lineItemId || item.itemId);
+      }
       item.itemStatus = newStatus; item.status = newStatus;
       if (newStatus === 'READY') item.readyAt = now;
       if (newStatus === 'SERVED') item.servedAt = now;
       if (newStatus === 'READY' || newStatus === 'SERVED') (item.fulfilledByHoldId ? toReuse : toDeduct).push({ ...item });
       if (newStatus === 'PREPARING') toReverse.push({ ...item });
-    });
+    }
     ticket.status = this._computeTicketStatus(ticket); ticket.updatedAt = now;
     (order.items || []).forEach(line => {
       const ticketLine = (ticket.items || []).find(item => item.lineItemId && item.lineItemId === line.lineItemId);
@@ -502,7 +525,7 @@ class ProductionRoutingEngine {
     const inventoryErrors = [];
     for (const item of toDeduct) {
       try {
-        const result = await inventoryConsumptionService.consumeForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, item, occurredAt: now, performedBy: actor });
+        const result = await inventoryConsumptionService.consumeForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, item, occurredAt: now, performedBy: actor, operationId: item.inventoryOperationId });
         if (result?.success === false) throw new Error(result.error || 'INVENTORY_CONSUMPTION_FAILED');
       } catch (error) { inventoryErrors.push(error.message || String(error)); }
     }
@@ -514,7 +537,7 @@ class ProductionRoutingEngine {
     }
     for (const item of toReverse) {
       try {
-        const result = await inventoryConsumptionService.reverseConsumptionForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, reason: isBar ? 'BDS_UNDO_READY' : 'KDS_UNDO_READY', occurredAt: now, performedBy: actor });
+        const result = await inventoryConsumptionService.reverseConsumptionForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, reason: isBar ? 'BDS_UNDO_READY' : 'KDS_UNDO_READY', occurredAt: now, performedBy: actor, originalOperationId: item.inventoryOperationId });
         if (result?.success === false) throw new Error(result.error || 'INVENTORY_REVERSAL_FAILED');
       } catch (error) { inventoryErrors.push(error.message || String(error)); }
     }
