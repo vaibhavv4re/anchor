@@ -158,9 +158,11 @@ class CashRegisterModel {
    *         expectedOpening, openingCounted, openingVarianceReason,
    *         enforceOpeningReason }
    */
-  openRegister(opts = {}, session = null) {
+  async openRegister(opts = {}, session = null) {
     const tenantId = this._getTenantId(opts.tenantId || (session && session.tenantId));
     const { businessUnit, registerId } = this._ctx(opts, session);
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await Promise.all(['cash_registers','register_transactions'].map(collection => dg.getCollection(collection, tenantId)));
     const existing = this.getCurrentRegister(tenantId, registerId, businessUnit);
     if (existing) return { ...existing, idempotentReplay: true };
 
@@ -199,19 +201,33 @@ class CashRegisterModel {
       openedAt: now, opened_at: now, closedAt: null, closed_at: null,
       createdAt: now
     };
-    offlineStore.appendItem('cash_registers', rec);
-    this._cloudCreate('cash_registers', rec);
+    let persisted = rec;
+    if (dg?.authoritativeMode) {
+      const operationKey = 'OPEN-' + tenantId + '-' + businessUnit + '-' + registerId;
+      const operationId = opts.operationId || this._operationId(operationKey, 'OPEN');
+      rec.operationId = operationId;
+      const response = await dg.rpc('rpc_anchor_open_register', { p_tenant_id: tenantId, p_operation_id: operationId, p_payload: rec });
+      const payload = response.data || {};
+      if (payload.success !== true || !payload.register) throw new Error(payload.error || 'REGISTER_OPEN_NOT_CONFIRMED');
+      await dg.getCollection('cash_registers', tenantId);
+      persisted = await dg.getById('cash_registers', payload.register.id, tenantId);
+      if (!persisted) throw new Error('REGISTER_OPEN_COMMITTED_BUT_NOT_READABLE');
+      this._clearOperationId(operationKey);
+    } else {
+      offlineStore.appendItem('cash_registers', rec);
+      this._cloudCreate('cash_registers', rec);
+    }
 
-    this._audit(rec, 'SHIFT_OPEN', `${registerId} opened with float ₹${rec.openingBalance} (expected ₹${rec.expectedOpening})`, operatorName, tenantId, { openingBalance: rec.openingBalance, expectedOpening: rec.expectedOpening });
+    this._audit(persisted, 'SHIFT_OPEN', registerId + ' opened with float ₹' + (persisted.openingBalance || persisted.opening_balance) + ' (expected ₹' + persisted.expectedOpening + ')', operatorName, tenantId, { openingBalance: persisted.openingBalance || persisted.opening_balance, expectedOpening: persisted.expectedOpening });
     if (openingVariance !== 0) {
-      this._audit(rec, 'OPENING_VARIANCE', `Opening count off by ₹${openingVariance}: ${opts.openingVarianceReason || '(no reason)'}`, operatorName, tenantId, { openingVariance, reason: opts.openingVarianceReason || '' });
+      this._audit(persisted, 'OPENING_VARIANCE', 'Opening count off by ₹' + openingVariance + ': ' + (opts.openingVarianceReason || '(no reason)'), operatorName, tenantId, { openingVariance, reason: opts.openingVarianceReason || '' });
     }
 
-    platformEventBus.publish('register:opened', { businessUnit, registerId, openingBalance: rec.openingBalance, expectedOpening: rec.expectedOpening, operatorName, timestamp: now });
+    platformEventBus.publish('register:opened', { businessUnit, registerId, openingBalance: persisted.openingBalance || persisted.opening_balance, expectedOpening: persisted.expectedOpening, operatorName, timestamp: now, serverPersisted: !!dg?.authoritativeMode });
     if (businessUnit === 'RETAIL') {
-      platformEventBus.publish('retail:register:opened', { registerId, openingBalance: rec.openingBalance, operatorName, timestamp: now });
+      platformEventBus.publish('retail:register:opened', { registerId, openingBalance: persisted.openingBalance || persisted.opening_balance, operatorName, timestamp: now });
     }
-    return rec;
+    return persisted;
   }
 
   /** Book a drawer movement. `direction` = 'IN' (float top-up) or 'OUT' (pay-out). */
