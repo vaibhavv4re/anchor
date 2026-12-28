@@ -180,7 +180,12 @@ export class SupabaseRealtime {
     this._rtClient = client;
 
     const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
-    const tenantId = session.tenantId || 'tenant_h0qc7wf';
+    const tenantId = session.tenantId || null;
+    if (!tenantId) {
+      console.warn('[SupabaseRealtime] No authenticated tenant context; realtime subscription withheld.');
+      connectivityManager?.notifyRealtimeStatus?.('DISCONNECTED');
+      return;
+    }
 
     let anyJoined = false;
     const joinTimeout = setTimeout(() => {
@@ -206,8 +211,14 @@ export class SupabaseRealtime {
           if (status === 'SUBSCRIBED') {
             anyJoined = true;
             this._joinedTables.add(table);
+            const becameFullyConnected = !this.isConnected && this._joinedTables.size === REALTIME_TABLES.length;
             this.isConnected = this._joinedTables.size === REALTIME_TABLES.length;
             connectivityManager?.notifyRealtimeStatus?.(this.isConnected ? 'CONNECTED' : 'DEGRADED');
+            if (becameFullyConnected) {
+              for (const collection of REALTIME_TABLES) {
+                this._refreshAuthoritativeCollection(collection, tenantId).catch(error => console.warn(`[SupabaseRealtime] Initial ${collection} reconcile failed:`, error.message));
+              }
+            }
             clearTimeout(joinTimeout);
             if (this.pollTimer) {
               // Realtime is live; stop the fallback poller.
@@ -778,6 +789,7 @@ export class SupabaseRealtime {
     if (!dg?.authoritativeMode || !collection || collection === 'tickets') return null;
     const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
     const targetTenantId = tenantId || session.tenantId || null;
+    if (!targetTenantId) throw new Error('AUTHENTICATED_TENANT_REQUIRED_FOR_REALTIME_REFRESH');
     const rows = await dg.getCollection(collection, targetTenantId);
     this.eventBus?.publish?.('data:changed', { collection, source: 'supabase_realtime_reconcile', tenantId: targetTenantId });
     return rows;
@@ -787,10 +799,15 @@ export class SupabaseRealtime {
     const normalized = this.normalizeEvent(table, eventType, newRecord, oldRecord);
     const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
     if (dg?.authoritativeMode) {
-      this.dispatchEvent(normalized);
       this._refreshAuthoritativeCollection(table, newRecord?.tenant_id || newRecord?.tenantId || oldRecord?.tenant_id || oldRecord?.tenantId)
-        .catch(error => console.warn(`[SupabaseRealtime] Authoritative ${table} reconciliation failed:`, error.message));
-      if (!isFromBroadcast) this.broadcastLocalMutation(table, eventType, null);
+        .then(() => {
+          this.dispatchEvent(normalized);
+          if (!isFromBroadcast) this.broadcastLocalMutation(table, eventType, null);
+        })
+        .catch(error => {
+          connectivityManager?.notifySupabaseRequest?.(false, error);
+          console.warn(`[SupabaseRealtime] Authoritative ${table} reconciliation failed:`, error.message);
+        });
       return normalized;
     }
     this.dispatchEvent(normalized);
