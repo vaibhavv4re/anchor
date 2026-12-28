@@ -193,7 +193,7 @@ export class LanDataAdapter {
         return data.tables || [];
       }
       case 'table_sessions': return this._listAllPages('/api/floor', 'allSessions', 'allSessions');
-      case 'kitchen_menu_items': return this._listAllPages('/api/menu', 'items', 'items');
+      case 'kitchen_menu_items': return this._listAllPages('/api/menu/catalog', 'items', 'items');
       case 'inventory': {
         const data = await this._request('GET', '/api/inventory');
         return data.inventory || [];
