@@ -659,29 +659,13 @@ export class InventoryConsumptionService {
           await dg.getCollection('stock_operations', tId);
           console.log(`[InventoryConsumptionService] PostgreSQL RPC rpc_reverse_sale_consumption success:`, resData);
 
-          // Update local cache and offline store from reversed transactions
-          if (Array.isArray(resData.reversedTransactions)) {
-            const localBals = offlineStore.getCollection('stock_balances', tId) || [];
-            resData.reversedTransactions.forEach(rt => {
-              const itemCode = rt.itemCode || rt.item_code;
-              const locCode = rt.locationCode || rt.location_code;
-              const newBal = rt.newBalance !== undefined ? parseFloat(rt.newBalance) : null;
-              if (itemCode && locCode && newBal !== null) {
-                const bIdx = localBals.findIndex(b => (b.itemCode || b.item_code) === itemCode && (b.locationCode || b.location_code) === locCode);
-                if (bIdx >= 0) {
-                  const unitCost = parseFloat(localBals[bIdx].unitCost || localBals[bIdx].unit_cost || 0);
-                  localBals[bIdx].quantity = newBal;
-                  localBals[bIdx].currentStock = newBal;
-                  localBals[bIdx].valuation = parseFloat((newBal * unitCost).toFixed(2));
-                  if (localBals[bIdx].data) {
-                    localBals[bIdx].data.quantity = newBal;
-                    localBals[bIdx].data.valuation = localBals[bIdx].valuation;
-                  }
-                }
-              }
-            });
-            offlineStore.setCollection('stock_balances', localBals);
-          }
+          // The database RPC is authoritative. Refresh both projections instead
+          // of mutating local storage, and make the reversal marker available for
+          // the next READY cycle's idempotency-key selection.
+          await Promise.all([
+            dg.getCollection('stock_balances', tId),
+            dg.getCollection('stock_operations', tId)
+          ]);
 
           platformEventBus.publish('stock:balance:updated', { tenantId: tId, operationId });
           platformEventBus.publish('inventory:reversed', { tenantId: tId, operationId, origOperationId });
