@@ -1210,14 +1210,20 @@ begin
 
   select r.* into v_register from public.cash_registers r
   where r.tenant_id = v_tenant and r.register_id = p_register_id
-    and r.business_unit = p_business_unit
+    and r.business_unit = p_business_unit and r.status = 'OPEN'
   for update;
-  if not found then raise exception 'NO_OPEN_REGISTER'; end if;
-  v_existing_operation := v_register.data ->> 'closeOperationId';
-  if v_register.status = 'CLOSED' then
-    if v_existing_operation = p_operation_id then return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',true,'register',pg_catalog.to_jsonb(v_register),'summary',v_register.data -> 'summary'); end if;
-    raise exception 'REGISTER_ALREADY_CLOSED';
+  if not found then
+    select r.* into v_register from public.cash_registers r
+    where r.tenant_id = v_tenant and r.register_id = p_register_id
+      and r.business_unit = p_business_unit
+    order by r.opened_at desc limit 1;
+    if found and v_register.status = 'CLOSED' and v_register.data ->> 'closeOperationId' = p_operation_id then
+      return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',true,'register',pg_catalog.to_jsonb(v_register),'summary',v_register.data -> 'summary');
+    end if;
+    if found and v_register.status = 'CLOSED' then raise exception 'REGISTER_ALREADY_CLOSED'; end if;
+    raise exception 'NO_OPEN_REGISTER';
   end if;
+  v_existing_operation := v_register.data ->> 'closeOperationId';
 
   select
     coalesce(sum(amount) filter (where transaction_type='SALE' and payment_method='CASH'),0),
