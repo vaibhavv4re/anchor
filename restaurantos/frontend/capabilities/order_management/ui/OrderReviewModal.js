@@ -123,17 +123,16 @@ export class OrderReviewModal {
             waiterId,
             actorId,
             items: this.draftItems,
-            subtotal
+            subtotal,
+            operationId: this.orderOperationId
           });
         }
 
         const syncResult = await orderModel.syncConfirmedOrder(this.pendingOrder);
-        sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.ORDERS_STARTED);
+        const milestone = await sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.ORDERS_STARTED);
+        if (!milestone?.success) throw new Error(milestone?.error || 'Order saved, but session status was not confirmed by Supabase. Retry after refreshing the session.');
 
-        if (status && syncResult.offline) {
-          status.textContent = 'Order saved on this device. Cloud sync is pending until connectivity returns.';
-          status.style.background = 'rgba(217,119,6,.16)';
-        }
+        if (status) status.textContent = 'Order and production tickets confirmed by Supabase.';
         this.modalEl.remove();
         if (this.onOrderConfirmed) this.onOrderConfirmed(this.pendingOrder);
       } catch (error) {
