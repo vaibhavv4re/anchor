@@ -378,6 +378,8 @@ class BillRevisionModel {
    * STRICT GUARD: Cannot recall if tax invoice is already ISSUED.
    */
   async markRevisionRecalled(sessionId, reason = 'Waiter Item Modification', actorId = 'CASHIER', tenantId = null) {
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await dg.getCollection('bill_revisions', tenantId);
     const latest = this.getLatestRevisionForSession(sessionId, tenantId);
     if (!latest) return { success: false, error: 'No bill revision found for session' };
 
@@ -393,7 +395,6 @@ class BillRevisionModel {
       recallReason: reason,
       updatedAt: new Date().toISOString()
     };
-    const dg = this._getDataGateway();
     if (dg?.authoritativeMode) {
       const saved = await dg.update('bill_revisions', latest.id || latest.revisionId, updated);
       return { success: true, revision: saved || updated };
