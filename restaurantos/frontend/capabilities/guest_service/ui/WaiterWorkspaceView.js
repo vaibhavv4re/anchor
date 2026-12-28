@@ -43,6 +43,19 @@ export class WaiterWorkspaceView {
     this.posMenuSessionId = null;
     this.posMenuDraftItems = [];
     this.posMenuState = { domain: 'FOOD', activeCategoryId: 'ALL', searchQuery: '' };
+    this._sessionCreateOperations = new Map();
+  }
+
+  _sessionCreateOperationId(key) {
+    if (!this._sessionCreateOperations.has(key)) {
+      const token = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+      this._sessionCreateOperations.set(key, 'SESSION-' + key + '-' + token);
+    }
+    return this._sessionCreateOperations.get(key);
+  }
+
+  _clearSessionCreateOperation(key) {
+    this._sessionCreateOperations.delete(key);
   }
 
   async render(mount, session) {
@@ -651,8 +664,10 @@ export class WaiterWorkspaceView {
           }
           const guestCount = Math.max(1, Math.min(50, parseInt(guestInput, 10) || 2));
           let created;
-          try { created = await sessionModel.createSession({ tableNumber: table.tableNumber, guestCount, assignedWaiterId: waiterId, tenantId }); }
+          const operationKey = 'POS-SELECT-' + table.id;
+          try { created = await sessionModel.createSession({ tableNumber: table.tableNumber, guestCount, assignedWaiterId: waiterId, tenantId, operationId: this._sessionCreateOperationId(operationKey) }); }
           catch (error) { this.toastManager.showToast({ type: 'error', title: 'Session not saved', message: error?.message || String(error) }); return; }
+          this._clearSessionCreateOperation(operationKey);
           this.posMenuSessionId = created.id || created.sessionId;
           this.posMenuDraftItems = [];
         }
@@ -702,8 +717,10 @@ export class WaiterWorkspaceView {
             return;
           }
           let created;
-          try { created = await sessionModel.createSession({ tableNumber: table.tableNumber, guestCount: guests, assignedWaiterId: waiterId, tenantId }); }
+          const operationKey = 'POS-DIALOG-' + table.id;
+          try { created = await sessionModel.createSession({ tableNumber: table.tableNumber, guestCount: guests, assignedWaiterId: waiterId, tenantId, operationId: this._sessionCreateOperationId(operationKey) }); }
           catch (error) { this.toastManager.showToast({ type: 'error', title: 'Session not saved', message: error?.message || String(error) }); return; }
+          this._clearSessionCreateOperation(operationKey);
           this.posMenuSessionId = created.id || created.sessionId;
           this.posMenuDraftItems = [];
           close();
