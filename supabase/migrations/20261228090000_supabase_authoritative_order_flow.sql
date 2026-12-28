@@ -182,3 +182,128 @@ revoke all on function public.rpc_anchor_create_order(text, jsonb, text) from pu
 revoke all on function public.rpc_anchor_update_order(text, text, integer, jsonb) from public, anon;
 grant execute on function public.rpc_anchor_create_order(text, jsonb, text) to authenticated;
 grant execute on function public.rpc_anchor_update_order(text, text, integer, jsonb) to authenticated;
+
+
+-- Bill revision creation is serialized per tenant/session and idempotent by
+-- operation_id. This prevents two devices from creating the same next revision.
+alter table public.bill_revisions
+  add column if not exists operation_id text;
+
+create unique index if not exists bill_revisions_tenant_operation_id_uq
+  on public.bill_revisions (tenant_id, operation_id)
+  where operation_id is not null;
+
+create or replace function public.rpc_anchor_create_bill_revision(
+  p_tenant_id text,
+  p_session_id text,
+  p_operation_id text,
+  p_payload jsonb
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_existing public.bill_revisions%rowtype;
+  v_row public.bill_revisions%rowtype;
+  v_revision_number integer;
+  v_bill_number text;
+  v_id text;
+  v_fingerprint text;
+  v_data jsonb;
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then
+    raise exception 'TENANT_SCOPE_MISMATCH';
+  end if;
+  if p_session_id is null or p_session_id = ''
+     or p_operation_id is null or pg_catalog.length(pg_catalog.btrim(p_operation_id)) = 0
+     or p_payload is null or pg_catalog.jsonb_typeof(p_payload) <> 'object' then
+    raise exception 'INVALID_BILL_REVISION_REQUEST';
+  end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(v_tenant || ':' || p_session_id || ':BILL_REVISION', 0)
+  );
+
+  select r.* into v_existing
+  from public.bill_revisions r
+  where r.tenant_id = v_tenant and r.operation_id = p_operation_id
+  limit 1;
+  v_fingerprint := pg_catalog.md5(p_payload::text);
+
+  if found then
+    if v_existing.data ->> '_operationFingerprint' is distinct from v_fingerprint then
+      raise exception 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REVISION';
+    end if;
+    return pg_catalog.jsonb_build_object('success', true, 'idempotentReplay', true, 'revision', pg_catalog.to_jsonb(v_existing));
+  end if;
+
+  select coalesce(max(r.revision_number), 0) + 1
+    into v_revision_number
+  from public.bill_revisions r
+  where r.tenant_id = v_tenant and r.session_id = p_session_id;
+
+  select r.bill_number into v_bill_number
+  from public.bill_revisions r
+  where r.tenant_id = v_tenant and r.session_id = p_session_id
+  order by r.revision_number asc
+  limit 1;
+
+  if v_bill_number is null then
+    v_bill_number := 'BILL-' || pg_catalog.to_char(pg_catalog.now() at time zone 'Asia/Kolkata', 'YYYY')
+      || '-' || pg_catalog.upper(pg_catalog.substr(pg_catalog.replace(pg_catalog.gen_random_uuid()::text, '-', ''), 1, 8));
+  end if;
+
+  v_id := coalesce(nullif(p_payload ->> 'id', ''), 'rev_' || pg_catalog.replace(pg_catalog.gen_random_uuid()::text, '-', ''));
+  v_data := p_payload || pg_catalog.jsonb_build_object(
+    'id', v_id,
+    'revisionId', v_id,
+    'tenantId', v_tenant,
+    'tenant_id', v_tenant,
+    'sessionId', p_session_id,
+    'session_id', p_session_id,
+    'billNumber', v_bill_number,
+    'bill_number', v_bill_number,
+    'revisionNumber', v_revision_number,
+    'revision_number', v_revision_number,
+    'revisionStatus', 'GENERATED',
+    'revision_status', 'GENERATED',
+    'invoiceStatus', 'NOT_ISSUED',
+    'paymentStatus', 'UNPAID',
+    'status', 'GENERATED',
+    'operationId', p_operation_id,
+    '_operationFingerprint', v_fingerprint
+  );
+
+  update public.bill_revisions r
+  set revision_status = 'SUPERSEDED',
+      data = coalesce(r.data, '{}'::jsonb) || pg_catalog.jsonb_build_object(
+        'revisionStatus', 'SUPERSEDED', 'revision_status', 'SUPERSEDED', 'status', 'SUPERSEDED'
+      ),
+      updated_at = pg_catalog.now()
+  where r.tenant_id = v_tenant
+    and r.session_id = p_session_id
+    and r.revision_status in ('GENERATED', 'RECALLED');
+
+  insert into public.bill_revisions (
+    id, tenant_id, session_id, bill_number, revision_number,
+    grand_total, revision_status, invoice_status, payment_status,
+    data, operation_id, created_at, updated_at
+  ) values (
+    v_id, v_tenant, p_session_id, v_bill_number, v_revision_number,
+    coalesce(nullif(p_payload ->> 'grandTotal', '')::numeric, 0),
+    'GENERATED', 'NOT_ISSUED', 'UNPAID',
+    v_data, p_operation_id,
+    coalesce(nullif(p_payload ->> 'createdAt', '')::timestamptz, pg_catalog.now()),
+    pg_catalog.now()
+  )
+  returning * into v_row;
+
+  return pg_catalog.jsonb_build_object('success', true, 'idempotentReplay', false, 'revision', pg_catalog.to_jsonb(v_row));
+end;
+$function$;
+
+revoke all on function public.rpc_anchor_create_bill_revision(text, text, text, jsonb) from public, anon;
+grant execute on function public.rpc_anchor_create_bill_revision(text, text, text, jsonb) to authenticated;
