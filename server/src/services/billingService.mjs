@@ -129,7 +129,7 @@ async function loadSessionBillableItems(client, tenantId, sessionId) {
   return rawItems.map(it => {
     const m = menuByCode.get(String(it.itemCode || ""));
     const rawQuantity = it.quantity;
-    const qty = Number(rawQuantity);
+    const qty = rawQuantity === undefined || rawQuantity === null || rawQuantity === "" ? 1 : Number(rawQuantity);
     const rawPrice = it.unitPrice ?? it.price;
     const price = Number(rawPrice);
     const lineRef = it.lineItemId || it.lineId || it.id || it.itemCode || "UNKNOWN";
