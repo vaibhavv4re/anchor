@@ -25,6 +25,79 @@ class ProductionRoutingEngine {
     return null;
   }
 
+  async _commitOrderAggregate(proposedOrder, tenantId = null, baseOrder = null) {
+    const dg = this._getDataGateway();
+    if (!dg) throw new Error('SUPABASE_REQUIRED: data gateway is unavailable.');
+    if (!dg.authoritativeMode || typeof dg.updateOrderAggregate !== 'function') {
+      return dg.update('orders', proposedOrder.id || proposedOrder.orderId, proposedOrder);
+    }
+
+    const id = proposedOrder.id || proposedOrder.orderId;
+    let base = baseOrder || proposedOrder;
+    let candidate = proposedOrder;
+    const mergeObject = (baseValue, proposedValue, latestValue) => {
+      const merged = { ...(latestValue || {}) };
+      Object.keys(proposedValue || {}).forEach(key => {
+        if (JSON.stringify(proposedValue[key]) !== JSON.stringify((baseValue || {})[key])) merged[key] = proposedValue[key];
+      });
+      return merged;
+    };
+    const mergeLines = (baseLines, proposedLines, latestLines, keyName) => {
+      const output = Array.isArray(latestLines) ? latestLines.map(row => ({ ...row })) : [];
+      (proposedLines || []).forEach(proposed => {
+        const key = proposed && (proposed[keyName] || proposed.id);
+        if (!key) return;
+        const baseRow = (baseLines || []).find(row => (row[keyName] || row.id) === key);
+        const index = output.findIndex(row => (row[keyName] || row.id) === key);
+        if (index < 0) { output.push(proposed); return; }
+        if (!baseRow) return;
+        output[index] = mergeObject(baseRow, proposed, output[index]);
+      });
+      return output;
+    };
+    const mergeTickets = (baseTickets, proposedTickets, latestTickets) => {
+      const output = Array.isArray(latestTickets) ? latestTickets.map(ticket => ({ ...ticket, items: (ticket.items || []).map(item => ({ ...item })) })) : [];
+      (proposedTickets || []).forEach(proposed => {
+        const idKey = proposed.ticketId || proposed.id;
+        const baseTicket = (baseTickets || []).find(ticket => (ticket.ticketId || ticket.id) === idKey);
+        const index = output.findIndex(ticket => (ticket.ticketId || ticket.id) === idKey);
+        if (index < 0) { output.push(proposed); return; }
+        if (!baseTicket) return;
+        const latest = output[index];
+        const merged = mergeObject(baseTicket, proposed, latest);
+        merged.items = mergeLines(baseTicket.items || [], proposed.items || [], latest.items || [], 'lineItemId');
+        output[index] = merged;
+      });
+      return output;
+    };
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await dg.updateOrderAggregate(candidate, tenantId);
+      } catch (error) {
+        if (!/ORDER_VERSION_CONFLICT/.test(String(error?.message || error)) || attempt === 2) throw error;
+        const latest = await dg.getById('orders', id, tenantId);
+        if (!latest) throw new Error('ORDER_NOT_FOUND_DURING_CONFLICT_RETRY');
+        const baseTickets = Array.isArray(base.tickets) ? base.tickets : (base.data?.tickets || []);
+        const proposedTickets = Array.isArray(candidate.tickets) ? candidate.tickets : (candidate.data?.tickets || []);
+        const latestTickets = Array.isArray(latest.tickets) ? latest.tickets : (latest.data?.tickets || []);
+        const tickets = mergeTickets(baseTickets, proposedTickets, latestTickets);
+        const items = mergeLines(base.items || [], candidate.items || [], latest.items || [], 'lineItemId');
+        const data = mergeObject(base.data || {}, candidate.data || {}, latest.data || {});
+        candidate = {
+          ...latest,
+          ...mergeObject(base, candidate, latest),
+          items,
+          tickets,
+          data: { ...data, items, tickets },
+          version: latest.version || latest.data?.version || 1
+        };
+        base = latest;
+      }
+    }
+    throw new Error('ORDER_AGGREGATE_UPDATE_RETRY_EXHAUSTED');
+  }
+
   _initSubscriber() {
     // Intercept confirmed orders for automatic ticket splitting & routing
     platformEventBus.subscribe('order:confirmed', (envelope) => {
@@ -49,13 +122,10 @@ class ProductionRoutingEngine {
     const order = await dg.getById('orders', orderId, targetTenantId);
     if (!order) throw new Error(`ORDER_NOT_FOUND:${orderId}`);
 
-    // Idempotency guard: 'order:confirmed' can be re-fired (retries, cross-screen sync,
-    // or an explicit re-route). Never dispatch a second KOT/BOT for an order that has
-    // already been routed, otherwise waiter/manager projections double-count items.
-    const existingEmbedded = (Array.isArray(order.tickets) && order.tickets.length > 0)
-      ? order.tickets
-      : (Array.isArray(order.data?.tickets) ? order.data.tickets : []);
-    if (existingEmbedded.length > 0) return existingEmbedded;
+    const baseOrder = JSON.parse(JSON.stringify(order));
+    const existingEmbedded = Array.isArray(order.tickets) ? order.tickets : (order.data?.tickets || []);
+    const hasKot = existingEmbedded.some(ticket => ticket.ticketType === 'KOT');
+    const hasBot = existingEmbedded.some(ticket => ticket.ticketType === 'BOT');
 
     const kitchenItems = [];
     const barItems = [];
@@ -97,7 +167,7 @@ class ProductionRoutingEngine {
     const orderNum = order.orderNumber || order.order_number || order.orderId || order.id;
 
     // 1. Dispatch KOT (Kitchen Order Ticket) if kitchen items exist
-    if (kitchenItems.length > 0) {
+    if (kitchenItems.length > 0 && !hasKot) {
       const kotId = `KOT-${order.id || order.orderId}`;
       const kotTicket = {
         id: kotId,
@@ -122,7 +192,7 @@ class ProductionRoutingEngine {
     }
 
     // 2. Dispatch BOT (Bar Order Ticket) if bar items exist
-    if (barItems.length > 0) {
+    if (barItems.length > 0 && !hasBot) {
       const botId = `BOT-${order.id || order.orderId}`;
       const botTicket = {
         id: botId,
@@ -153,19 +223,17 @@ class ProductionRoutingEngine {
       order.data = { ...(order.data || {}), tickets: order.tickets };
       order.updatedAt = now.toISOString();
 
-      // Commit the complete ticket aggregate before exposing it to production screens.
-      await dg.update('orders', order.id || order.orderId, order);
-      const localTickets = offlineStore.getCollection('tickets', targetTenantId) || [];
-      const knownTicketIds = new Set(localTickets.map(ticket => ticket.ticketId || ticket.id));
-      createdTickets.forEach(ticket => { if (!knownTicketIds.has(ticket.ticketId || ticket.id)) localTickets.push(ticket); });
-      offlineStore.setCollection('tickets', localTickets);
+      // Commit the aggregate with optimistic concurrency before any station event.
+      const committedOrder = await this._commitOrderAggregate(order, targetTenantId, baseOrder);
+      const committedTickets = Array.isArray(committedOrder.tickets) ? committedOrder.tickets : (committedOrder.data?.tickets || []);
       createdTickets.forEach(ticket => platformEventBus.publish(ticket.ticketType === 'BOT' ? 'bot:dispatched' : 'kot:dispatched', ticket));
 
-      // 4. Model B Architecture: Stock deduction does NOT occur on order:confirmed.
-      // Items remain QUEUED. Consumption is triggered when Chef marks KOT items READY in KDS.
+      // Model B Architecture: stock deduction does NOT occur on order confirmation.
+      // Items remain QUEUED; consumption is triggered only after a server-acknowledged READY transition.
     }
 
-    return createdTickets;
+    const latestOrder = await dg.getById('orders', orderId, targetTenantId);
+    return Array.isArray(latestOrder?.tickets) ? latestOrder.tickets : (latestOrder?.data?.tickets || createdTickets);
   }
 
   /**
@@ -356,7 +424,7 @@ class ProductionRoutingEngine {
     order.tickets = tickets; order.status = this._computeOrderStatus(order); order.orderStatus = order.status;
     order.data = { ...(order.data || {}), tickets, items: order.items, status: order.status, orderStatus: order.status };
     order.updatedAt = now;
-    await dg.update('orders', order.id || order.orderId, order);
+    await this._commitOrderAggregate(order, targetTenantId, parent);
 
     const updatedItem = { ...item, prevStatus };
     const isBar = ticket.ticketType === 'BOT' || ticket.destination === 'BAR';
