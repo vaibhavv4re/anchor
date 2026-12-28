@@ -235,8 +235,12 @@ class CancellationModel {
     }
 
     const now = new Date().toISOString();
+    const requestId = operationId ? `cxl_${String(operationId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80)}` : `cxl_${Math.random().toString(36).substring(2, 9)}`;
+    const existingRequest = this.getRequest(requestId, targetTenantId);
+    if (existingRequest) return { success: true, request: existingRequest, idempotent: true };
     const request = {
-      id: `cxl_${Math.random().toString(36).substring(2, 9)}`,
+      id: requestId,
+      operationId: operationId || requestId,
       tenantId: targetTenantId,
       tenant_id: targetTenantId,
       sessionId: sessionId || ctx.sessionId,
@@ -394,6 +398,9 @@ class CancellationModel {
     const now = new Date().toISOString();
 
     // For the manager-disposition leg the line was already cancelled; only close the hold.
+    if (!flags.managerQueue && (ctx.line.lastCancellationRequestId === request.id || (ctx.line.cancellationRequestIds || []).includes(request.id) || ctx.line.cancelledByRequestId === request.id)) {
+      return { success: true, idempotent: true, hold: null, policy: null, pendingManager: false };
+    }
     if (!flags.managerQueue) {
       const cancelledQty = Math.min(parseFloat(request.quantity) || 0, parseFloat(ctx.line.quantity) || 0);
       if (cancelledQty <= 0) return { success: false, error: 'NO_ACTIVE_QUANTITY_LEFT' };
@@ -434,7 +441,7 @@ class CancellationModel {
     const lineQty = parseFloat(ctx.line.quantity) || 0;
     const isPartial = cancelledQty < lineQty;
 
-    const childLineId = `${ctx.line.lineItemId}__cxl_${Math.random().toString(36).substring(2, 7)}`;
+    const childLineId = `${ctx.line.lineItemId}__cxl_${request.id}`;
     const child = {
       ...ctx.line,
       lineItemId: childLineId,
@@ -449,6 +456,8 @@ class CancellationModel {
     delete child.servedAt;
 
     if (isPartial) {
+      ctx.line.lastCancellationRequestId = request.id;
+      ctx.line.cancellationRequestIds = [...new Set([...(ctx.line.cancellationRequestIds || []), request.id])];
       ctx.line.quantity = parseFloat((lineQty - cancelledQty).toFixed(4));
       if (ctx.line.lineTotal !== undefined) {
         ctx.line.lineTotal = parseFloat((ctx.line.price || 0) * ctx.line.quantity);
@@ -550,14 +559,18 @@ class CancellationModel {
    * The original request record stays immutable; a new REVERSED record references it.
    * Blocked once the prepared hold has been REUSED (physical item already served on another bill).
    */
-  reverseCancellation(requestId, actor = null, tenantId = null) {
+  async reverseCancellation(requestId, actor = null, tenantId = null) {
     const targetTenantId = this._getTenantId(tenantId);
     const finalActor = actor || this._actorFromSession();
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await Promise.all(['orders','cancellation_requests','prepared_item_holds'].map(collection => dg.getCollection(collection, targetTenantId)));
     if (!this._canActor(finalActor, 'CANCEL_REVERSE')) {
       return { success: false, error: 'MANAGER_AUTHORITY_REQUIRED' };
     }
     const request = this.getRequest(requestId, targetTenantId);
     if (!request) return { success: false, error: 'REQUEST_NOT_FOUND' };
+    const existingReversal = this.getRequests(targetTenantId).find(row => row.reversesRequestId === request.id || row.originalRequestId === request.id);
+    if (existingReversal) return { success: true, reversal: existingReversal, idempotent: true };
     if (!['APPROVED', 'AUTO_APPROVED'].includes(request.status)) {
       return { success: false, error: `REQUEST_NOT_REVERSIBLE (${request.status})` };
     }
@@ -590,16 +603,10 @@ class CancellationModel {
     };
     stripList(ctx.order.items || []);
     (ctx.order.tickets || []).forEach(t => { stripList(t.items || []); t.status = productionRoutingEngine._computeTicketStatus(t); });
-    if (ctx.order.data && Array.isArray(ctx.order.data.tickets)) {
-      ctx.order.data.tickets.forEach(t => { stripList(t.items || []); t.status = productionRoutingEngine._computeTicketStatus(t); });
-    }
-    const tickets = offlineStore.getCollection('tickets') || [];
-    tickets.forEach(t => {
-      const before = (t.items || []).length;
-      stripList(t.items || []);
-      if ((t.items || []).length !== before) { t.status = productionRoutingEngine._computeTicketStatus(t); t.updatedAt = now; }
-    });
-    offlineStore.setCollection('tickets', tickets);
+    const tickets = Array.isArray(ctx.order.tickets) ? ctx.order.tickets : (ctx.order.data?.tickets || []);
+    tickets.forEach(t => { stripList(t.items || []); t.status = productionRoutingEngine._computeTicketStatus(t); });
+    ctx.order.tickets = tickets;
+    ctx.order.data = { ...(ctx.order.data || {}), tickets };
 
     // A partial cancel left the parent quantity reduced; restore it. A full cancel
     // marked the parent itself CANCELLED with no child: restore its status.
@@ -614,13 +621,16 @@ class CancellationModel {
     delete ctx.line.cancelledAt;
     delete ctx.line.cancelReason;
     delete ctx.line.cancelledByRequestId;
+    delete ctx.line.lastCancellationRequestId;
+    ctx.line.cancellationRequestIds = (ctx.line.cancellationRequestIds || []).filter(id => id !== request.id);
 
-    this._persistOrderContext(ctx);
+    await this._persistOrderContext(ctx);
 
     // New immutable audit record; the original request is left untouched.
     const reversal = {
       ...request,
-      id: `cxl_${Math.random().toString(36).substring(2, 9)}`,
+      id: `cxl_reverse_${request.id}`,
+      operationId: `reverse_${request.id}`,
       status: 'REVERSED',
       reversesRequestId: request.id,
       decidedBy: finalActor.employeeId || finalActor.id || finalActor.name || 'Manager',
