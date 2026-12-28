@@ -712,7 +712,7 @@ export class ActiveSessionView {
 
     const finaliseBillBtn = this.container.querySelector('#btn-finalise-bill-cashier');
     if (finaliseBillBtn) {
-      finaliseBillBtn.addEventListener('click', () => {
+      finaliseBillBtn.addEventListener('click', async () => {
         if (!projection.itemizedList || projection.itemizedList.length === 0) {
           alert('⚠️ Cannot generate bill: There are no billable items recorded for this table session.');
           return;
@@ -720,7 +720,7 @@ export class ActiveSessionView {
 
         let rev;
         try {
-          rev = billRevisionModel.createRevision({
+          rev = await billRevisionModel.createRevision({
             sessionId: this.sessionId,
             tableNumber: projection.tableNumber,
             tableCode: projection.tableCode,
@@ -734,7 +734,8 @@ export class ActiveSessionView {
           return;
         }
 
-        sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.BILL_GENERATED);
+        const milestone = await sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.BILL_GENERATED);
+        if (!milestone?.success) { alert(milestone?.error || 'Session status was not saved to Supabase. Refresh and verify before continuing.'); return; }
         tableStateMachine.transitionTableState(projection.tableNumber, PhysicalTableStates.PAYMENT_PENDING);
 
         platformEventBus.publish('bill:finalized', {
@@ -767,10 +768,10 @@ export class ActiveSessionView {
 
     const closeEmptySessionBtn = this.container.querySelector('#btn-close-empty-session');
     if (closeEmptySessionBtn) {
-      closeEmptySessionBtn.addEventListener('click', () => {
+      closeEmptySessionBtn.addEventListener('click', async () => {
         const confirmed = window.confirm('Close this session and make the table available again? This is allowed only when no active billable items, production work, draft items or financial records remain.');
         if (!confirmed) return;
-        const result = sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.CLOSED, 'WAITER');
+        const result = await sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.CLOSED, 'WAITER');
         if (!result || !result.success) {
           alert((result && result.error) || 'This session can no longer be closed as empty. Refresh and review its activity.');
           this.updateContent();
@@ -791,8 +792,9 @@ export class ActiveSessionView {
 
     const closeSettledBannerBtn = this.container.querySelector('#btn-close-session-settled-banner');
     if (closeSettledBannerBtn) {
-      closeSettledBannerBtn.addEventListener('click', () => {
-        sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.CLOSED);
+      closeSettledBannerBtn.addEventListener('click', async () => {
+        const result = await sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.CLOSED);
+        if (!result?.success) { alert(result?.error || 'Session closure was not saved to Supabase.'); return; }
         tableStateMachine.transitionTableState(projection.tableNumber, PhysicalTableStates.CLEANING);
         platformEventBus.publish('table:state:changed', {
           tableNumber: projection.tableNumber,
