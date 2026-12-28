@@ -733,16 +733,18 @@ export class ActiveSessionView {
             items: projection.itemizedList,
             subtotal: projection.subtotal,
             waiterId: projection.waiter ? projection.waiter.id : 'emp-waiter',
-            waiterName: projection.waiter ? projection.waiter.name : 'Staff'
+            waiterName: projection.waiter ? projection.waiter.name : 'Staff',
+            operationId: billOperationId,
+            correlationId: billOperationId
           });
         } catch (err) {
           alert(`⚠️ Bill generation blocked: ${err.message}`);
           return;
         }
 
-        if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(billOperationKey);
         const milestone = await sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.BILL_GENERATED);
         if (!milestone?.success) { alert(milestone?.error || 'Session status was not saved to Supabase. Refresh and verify before continuing.'); return; }
+        if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(billOperationKey);
         tableStateMachine.transitionTableState(projection.tableNumber, PhysicalTableStates.PAYMENT_PENDING);
 
         platformEventBus.publish('bill:finalized', {
