@@ -102,8 +102,9 @@ class CancellationModel {
 
   /** Resolve the live line context (order item + ticket mirror + station + status). */
   _resolveLine(orderId, orderLineId, tenantId) {
-    const order = orderModel.getOrder(orderId, tenantId);
-    if (!order) return null;
+    const sourceOrder = orderModel.getOrder(orderId, tenantId);
+    if (!sourceOrder) return null;
+    const order = JSON.parse(JSON.stringify(sourceOrder));
     const line = (order.items || []).find(i => i.lineItemId === orderLineId || i.itemId === orderLineId);
     if (!line) return null;
 
@@ -157,7 +158,8 @@ class CancellationModel {
       : [];
     const offList = offlineStore.getCollection('cancellation_requests') || [];
     const byId = new Map();
-    [...offList, ...dgList].forEach(r => { if (r && r.id) byId.set(r.id, r); });
+    if (dg?.authoritativeMode) dgList.forEach(r => { if (r && r.id) byId.set(r.id, r); });
+    else [...offList, ...dgList].forEach(r => { if (r && r.id) byId.set(r.id, r); });
     return Array.from(byId.values()).filter(r =>
       !targetTenantId || r.tenantId === targetTenantId || r.tenant_id === targetTenantId);
   }
@@ -179,19 +181,18 @@ class CancellationModel {
     return this.getRequests(tenantId).filter(r => r.status === 'PENDING_MANAGER_DISPOSITION');
   }
 
-  _persistRequest(request, isNew = false) {
-    const list = offlineStore.getCollection('cancellation_requests') || [];
-    const idx = list.findIndex(r => r.id === request.id);
-    if (idx >= 0) list[idx] = request;
-    else list.push(request);
-    offlineStore.setCollection('cancellation_requests', list);
-
+  async _persistRequest(request, isNew = false) {
     const dg = this._getDataGateway();
-    if (dg) {
-      const op = isNew ? dg.create('cancellation_requests', request) : dg.update('cancellation_requests', request.id, { ...request, data: request });
-      Promise.resolve(op).catch(e =>
-        console.warn('[cancellationModel] Cloud request sync error:', e.message));
+    if (dg?.authoritativeMode) {
+      if (isNew) return await dg.create('cancellation_requests', request);
+      return await dg.update('cancellation_requests', request.id, { ...request, data: request });
     }
+    const list = (offlineStore.getCollection('cancellation_requests') || []).map(row => ({ ...row }));
+    const idx = list.findIndex(row => row.id === request.id);
+    if (idx >= 0) list[idx] = request; else list.push(request);
+    offlineStore.setCollection('cancellation_requests', list);
+    if (dg) await (isNew ? dg.create('cancellation_requests', request) : dg.update('cancellation_requests', request.id, { ...request, data: request }));
+    return request;
   }
 
   /**
@@ -199,9 +200,11 @@ class CancellationModel {
    * QUEUED-stage lines auto-approve instantly (entry-error window);
    * PREPARING/READY lines create a REQUESTED record for the owning station.
    */
-  requestCancellation({ sessionId = null, orderId, orderLineId, ticketId = null, quantity = 1, reasonCode = 'OTHER', reasonText = '', actor = null, tenantId = null, autoApprove = false }) {
+  async requestCancellation({ sessionId = null, orderId, orderLineId, ticketId = null, quantity = 1, reasonCode = 'OTHER', reasonText = '', actor = null, tenantId = null, autoApprove = false }) {
     const targetTenantId = this._getTenantId(tenantId);
     const finalActor = actor || this._actorFromSession();
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await Promise.all(['orders','cancellation_requests','kitchen_menu_items','prepared_item_holds'].map(collection => dg.getCollection(collection, targetTenantId)));
     const ctx = this._resolveLine(orderId, orderLineId, targetTenantId);
     if (!ctx) return { success: false, error: 'ORDER_LINE_NOT_FOUND' };
 
@@ -263,17 +266,17 @@ class CancellationModel {
       updatedAt: now
     };
 
-    this._persistRequest(request, true);
+    await this._persistRequest(request, true);
 
     // Entry-error window: nothing has physically started, no consumption exists.
     if (request.stageAtRequest === 'QUEUED' || autoApprove) {
-      const applyRes = this._applyCancellation(request, { id: 'System', name: 'Auto-Approved' }, null, { force: true });
+      const applyRes = await this._applyCancellation(request, { id: 'System', name: 'Auto-Approved' }, null, { force: true });
       if (!applyRes.success) return applyRes;
       request.status = request.status === 'PENDING_MANAGER_DISPOSITION' ? 'PENDING_MANAGER_DISPOSITION' : 'AUTO_APPROVED';
       request.decidedBy = request.stageAtRequest === 'QUEUED' ? 'System (QUEUED window)' : 'Manager override';
       request.decidedAt = new Date().toISOString();
       request.updatedAt = request.decidedAt;
-      this._persistRequest(request);
+      await this._persistRequest(request);
       platformEventBus.publish('cancellation:decided', { request, auto: true, hold: applyRes.hold || null });
       this._syncSessionProjection(request);
       return { success: true, request, autoApproved: true, hold: applyRes.hold || null, pendingManager: !!applyRes.pendingManager, policy: applyRes.policy || null };
@@ -295,9 +298,11 @@ class CancellationModel {
    * @param {'APPROVE'|'REJECT'} decision
    * @param {Object} opts { disposition: 'HOLD'|'DISCARD' | undefined } - disposition modal result.
    */
-  decideCancellation(requestId, decision, actor = null, opts = {}, tenantId = null) {
+  async decideCancellation(requestId, decision, actor = null, opts = {}, tenantId = null) {
     const targetTenantId = this._getTenantId(tenantId);
     const finalActor = actor || this._actorFromSession();
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await Promise.all(['orders','cancellation_requests','prepared_item_holds'].map(collection => dg.getCollection(collection, targetTenantId)));
     const request = this.getRequest(requestId, targetTenantId);
     if (!request) return { success: false, error: 'REQUEST_NOT_FOUND' };
 
@@ -323,7 +328,7 @@ class CancellationModel {
       request.decidedAt = now;
       request.decisionNote = opts.note || '';
       request.updatedAt = now;
-      this._persistRequest(request);
+      await this._persistRequest(request);
       platformEventBus.publish('cancellation:decided', { request, decision: 'REJECT', hold: null });
       this._syncSessionProjection(request);
       return { success: true, request };
@@ -347,7 +352,7 @@ class CancellationModel {
       return { success: false, error: 'MANAGER_AUTHORITY_REQUIRED' };
     }
 
-    const applyRes = this._applyCancellation(request, finalActor, disposition, { managerQueue: isManagerQueue });
+    const applyRes = await this._applyCancellation(request, finalActor, disposition, { managerQueue: isManagerQueue });
     if (!applyRes.success) return applyRes;
 
     request.decidedBy = finalActor.employeeId || finalActor.id || finalActor.name || 'Station';
@@ -360,7 +365,7 @@ class CancellationModel {
     // sub-state (the manager's later pass must not re-cancel the already-cancelled line).
     request.status = applyRes.pendingManager ? 'PENDING_MANAGER_DISPOSITION' : 'APPROVED';
 
-    this._persistRequest(request);
+    await this._persistRequest(request);
     platformEventBus.publish('cancellation:decided', {
       request, decision: 'APPROVE', hold: applyRes.hold || null,
       pendingManager: !!applyRes.pendingManager, policy: applyRes.policy || null
@@ -373,7 +378,7 @@ class CancellationModel {
    * Apply the line cancellation on the order + ticket mirrors, then run the
    * MANDATORY disposition-policy gate for READY-stage (prepared) lines.
    */
-  _applyCancellation(request, actor, disposition = null, flags = {}) {
+  async _applyCancellation(request, actor, disposition = null, flags = {}) {
     const targetTenantId = this._getTenantId(request.tenantId);
     const ctx = this._resolveLine(request.orderId, request.orderLineId, targetTenantId);
     if (!ctx) return { success: false, error: 'ORDER_LINE_NOT_FOUND' };
@@ -410,7 +415,7 @@ class CancellationModel {
         let effective = String(disposition || policy.defaultDisposition || 'HOLD').toUpperCase();
         if (!policy.allowHold) effective = 'DISCARD'; // DISCARD_ONLY policy: no hold offer, ever.
         const consumedCost = this._computeConsumedCost(targetTenantId, request.orderId, request.orderLineId);
-        hold = preparedHoldModel.createHold({
+        hold = await preparedHoldModel.createHold({
           request: { ...request, decidedAt: now, preparedAt: request.readyAtObserved },
           consumedCost,
           policy,
@@ -421,7 +426,7 @@ class CancellationModel {
     }
 
     // Persist order + ticket mutations and recompute aggregate statuses.
-    this._persistOrderContext(ctx);
+    await this._persistOrderContext(ctx);
     return { success: true, hold, policy, pendingManager };
   }
 
@@ -495,31 +500,26 @@ class CancellationModel {
     offlineStore.setCollection('tickets', tickets);
   }
 
-  _persistOrderContext(ctx) {
+  async _persistOrderContext(ctx) {
     const now = new Date().toISOString();
     ctx.order.status = productionRoutingEngine._computeOrderStatus(ctx.order);
     ctx.order.orderStatus = ctx.order.status;
     ctx.order.updatedAt = now;
-    ctx.order.data = {
-      ...(ctx.order.data || {}),
-      items: ctx.order.items,
-      tickets: ctx.order.tickets,
-      status: ctx.order.status,
-      orderStatus: ctx.order.status
-    };
-
-    const orders = offlineStore.getCollection('orders') || [];
-    const idx = orders.findIndex(o => o.id === ctx.order.id || o.orderId === ctx.order.orderId);
-    if (idx >= 0) orders[idx] = ctx.order;
-    else orders.push(ctx.order);
-    offlineStore.setCollection('orders', orders);
-
+    const tickets = Array.isArray(ctx.order.tickets) ? ctx.order.tickets : (ctx.order.data?.tickets || []);
+    ctx.order.tickets = tickets;
+    ctx.order.data = { ...(ctx.order.data || {}), items: ctx.order.items, tickets, status: ctx.order.status, orderStatus: ctx.order.orderStatus };
     const dg = this._getDataGateway();
-    if (dg) {
-      dg.update('orders', ctx.order.id || ctx.order.orderId, ctx.order)
-        .catch(e => console.warn('[cancellationModel] Cloud order sync error:', e.message));
+    if (dg?.authoritativeMode) {
+      await dg.updateOrderAggregate(ctx.order, ctx.order.tenantId || ctx.order.tenant_id || null);
+    } else {
+      const orders = (offlineStore.getCollection('orders') || []).map(row => ({ ...row }));
+      const idx = orders.findIndex(row => row.id === ctx.order.id || row.orderId === ctx.order.orderId);
+      if (idx >= 0) orders[idx] = ctx.order; else orders.push(ctx.order);
+      offlineStore.setCollection('orders', orders);
+      if (dg?.update) await dg.update('orders', ctx.order.id || ctx.order.orderId, ctx.order);
     }
     this._broadcastChange('CLOUD_MUTATION', { table: 'orders', operation: 'UPDATE', record: ctx.order });
+    return ctx.order;
   }
 
   /**
