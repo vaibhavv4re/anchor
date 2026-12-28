@@ -5,12 +5,12 @@ import { billRevisionModel } from '../businessos/platform/billing/billRevisionMo
 import { sessionModel } from '../businessos/platform/session/sessionModel.js';
 import { sessionStateMachine } from '../businessos/platform/session/sessionStateMachine.js';
 
-test('waiter resubmits an edited recalled bill as a new immutable revision', () => {
+test('waiter resubmits an edited recalled bill as a new immutable revision', async () => {
   const sessionId = 'test-recalled-bill-' + Date.now();
   const tenantId = 'tenant_h0qc7wf';
   offlineStore.setCollection('bill_revisions', []);
 
-  const first = billRevisionModel.createRevision({
+  const first = await billRevisionModel.createRevision({
     sessionId, tenantId, tableNumber: 8, tableCode: 'T-08',
     items: [
       { itemId: 'food-1', itemCode: 'food-1', name: 'Pasta', category: 'FOOD', price: 250, quantity: 2, lineTotal: 500 },
@@ -19,9 +19,9 @@ test('waiter resubmits an edited recalled bill as a new immutable revision', () 
     subtotal: 800, waiterId: 'waiter-1', waiterName: 'Test Waiter'
   });
   assert.equal(first.revisionNumber, 1);
-  assert.equal(billRevisionModel.markRevisionRecalled(sessionId).success, true);
+  assert.equal((await billRevisionModel.markRevisionRecalled(sessionId)).success, true);
 
-  const result = billRevisionModel.resubmitRecalledRevision({
+  const result = await billRevisionModel.resubmitRecalledRevision({
     sessionId, tenantId, waiterId: 'waiter-1', waiterName: 'Test Waiter',
     items: [
       { itemId: 'food-1', itemCode: 'food-1', name: 'Pasta', category: 'FOOD', price: 250, quantity: 1 },
@@ -39,11 +39,11 @@ test('waiter resubmits an edited recalled bill as a new immutable revision', () 
   assert.equal(revisions[0].items[0].quantity, 2, 'original revision snapshot must remain unchanged');
 });
 
-test('recalled bill resubmission rejects an empty bill and a non-recalled revision', () => {
+test('recalled bill resubmission rejects an empty bill and a non-recalled revision', async () => {
   const sessionId = 'test-recalled-guard-' + Date.now();
   const tenantId = 'tenant_h0qc7wf';
   offlineStore.setCollection('bill_revisions', []);
-  billRevisionModel.createRevision({
+  await billRevisionModel.createRevision({
     sessionId, tenantId, tableNumber: 9, tableCode: 'T-09',
     items: [{ itemId: 'food-2', itemCode: 'food-2', name: 'Soup', category: 'FOOD', price: 100, quantity: 1 }],
     subtotal: 100
@@ -53,7 +53,7 @@ test('recalled bill resubmission rejects an empty bill and a non-recalled revisi
     billRevisionModel.resubmitRecalledRevision({ sessionId, tenantId, items: [{ name: 'Soup', price: 100, quantity: 1 }] }).error,
     'NO_RECALLED_BILL_TO_EDIT'
   );
-  billRevisionModel.markRevisionRecalled(sessionId);
+  await billRevisionModel.markRevisionRecalled(sessionId);
   assert.equal(
     billRevisionModel.resubmitRecalledRevision({ sessionId, tenantId, items: [] }).error,
     'BILL_MUST_HAVE_AT_LEAST_ONE_ITEM'
@@ -70,13 +70,13 @@ test('cashier recall marks the revision using the session tenant and refuses par
     tableNumber: 11, tenantId, assignedWaiterId: 'waiter-tenant-test'
   });
   // Use the generated session ID so the bill and session are guaranteed to match.
-  const revision = billRevisionModel.createRevision({
+  const revision = await billRevisionModel.createRevision({
     sessionId: session.id, tenantId, tableNumber: 11, tableCode: 'T-11',
     items: [{ itemId: 'tenant-food', itemCode: 'tenant-food', name: 'Rice', price: 120, quantity: 1 }],
     subtotal: 120
   });
 
-  const recalled = sessionStateMachine.recallBill(session.id, 'Tenant-aware test recall', 'CASHIER');
+  const recalled = await sessionStateMachine.recallBill(session.id, 'Tenant-aware test recall', 'CASHIER');
   assert.equal(recalled.success, true);
   assert.equal(billRevisionModel.getLatestRevisionForSession(session.id, tenantId).revisionStatus, 'RECALLED');
   assert.equal(recalled.session.status, 'WAITER_REVISION_REQUIRED');
@@ -85,7 +85,7 @@ test('cashier recall marks the revision using the session tenant and refuses par
   const noBillSession = await sessionModel.createSession({
     tableNumber: 12, tenantId, assignedWaiterId: 'waiter-tenant-test'
   });
-  const failedRecall = sessionStateMachine.recallBill(noBillSession.id, 'No bill exists', 'CASHIER');
+  const failedRecall = await sessionStateMachine.recallBill(noBillSession.id, 'No bill exists', 'CASHIER');
   assert.equal(failedRecall.success, false);
   assert.equal(sessionModel.getSession(noBillSession.id, tenantId).status, 'GUESTS_SEATED');
 });
