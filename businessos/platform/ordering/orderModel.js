@@ -42,13 +42,15 @@ class OrderModel {
    * @param {Object} data { sessionId, tableNumber, waiterId, items, subtotal, tenantId, orderNumber, notes }
    * @returns {Object} Confirmed order record
    */
-  createOrder({ sessionId, tableNumber, tableCode: inputTableCode = null, waiterId, items, subtotal, tenantId = null, orderNumber = null, notes = '' }) {
+  async createOrder({ sessionId, tableNumber, tableCode: inputTableCode = null, waiterId, items, subtotal, tenantId = null, orderNumber = null, notes = '' }) {
     const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
     const targetTenantId = tenantId || session.tenantId || 'tenant_h0qc7wf';
     const correlationId = 'CID-' + Math.floor(10000 + Math.random() * 90000);
-    const orderId = 'ord_' + Math.random().toString(36).substring(2, 9);
+    const randomId = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') ? crypto.randomUUID().replace(/-/g, '') : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+    const orderId = `ord_${randomId}`;
     const now = new Date();
-    const formattedOrderNo = orderNumber || `ORD-${now.getFullYear()}-${String(Math.floor(1000 + Math.random() * 9000))}`;
+    // Display reference is derived from the high-entropy primary ID; relations use IDs only.
+    const formattedOrderNo = orderNumber || `ORD-${now.getFullYear()}-${randomId.slice(-8).toUpperCase()}`;
 
     // Resolve table details & waiter identity: If sessionId is present, the table session is authoritative
     let resolvedTableCode = null;
@@ -148,46 +150,12 @@ class OrderModel {
       correlationId
     };
 
-    // 1. Write to local offline cache
-    offlineStore.appendItem('orders', orderRecord);
-
-    // 2. Persist to Supabase through DataGateway
+    // Supabase acknowledgement is the commit point. Never stage locally or
+    // publish a confirmation event before the server accepts the order.
     const dg = this._getDataGateway();
-    if (dg) {
-      // Keep the initial write promise off the serialized record so the UI can
-      // wait for persistence without leaking Promise fields into Supabase payloads.
-      Object.defineProperty(orderRecord, '_cloudCreatePromise', {
-        configurable: true,
-        enumerable: false,
-        value: Promise.resolve().then(() => dg.create('orders', orderRecord))
-      });
-      orderRecord._cloudCreatePromise.catch(e => console.warn('[orderModel] Cloud order sync error:', e.message));
-    } else {
-      Object.defineProperty(orderRecord, '_cloudCreatePromise', {
-        configurable: true,
-        enumerable: false,
-        value: Promise.resolve(null)
-      });
-    }
-
-    // 3. Dispatch confirmation event for Production Routing
-    platformEventBus.publish('order:confirmed', {
-      orderId: orderRecord.orderId,
-      orderNumber: orderRecord.orderNumber,
-      sessionId: orderRecord.sessionId,
-      tableNumber: orderRecord.tableNumber,
-      tableCode: orderRecord.tableCode,
-      waiterId: orderRecord.waiterId,
-      tenantId: orderRecord.tenantId,
-      subtotal: orderRecord.subtotal,
-      correlationId: orderRecord.correlationId,
-      timestamp: orderRecord.createdAt,
-      order: orderRecord
-    });
-
-    this._broadcastChange('CLOUD_MUTATION', { table: 'orders', operation: 'INSERT', record: orderRecord });
-
-    return orderRecord;
+    if (!dg) throw new Error('SUPABASE_REQUIRED: data gateway is unavailable.');
+    const savedOrder = await dg.create('orders', orderRecord);
+    return savedOrder || orderRecord;
   }
 
   /**
@@ -197,32 +165,21 @@ class OrderModel {
    */
   async syncConfirmedOrder(orderRecord) {
     if (!orderRecord || !orderRecord.id) throw new Error('Order could not be created.');
-
     const dg = this._getDataGateway();
-    if (!dg) return { synced: false, offline: true, tickets: orderRecord.tickets || [] };
-
-    try {
-      if (orderRecord._cloudCreatePromise) {
-        try {
-          await orderRecord._cloudCreatePromise;
-        } catch (firstError) {
-          await dg.create('orders', orderRecord);
-        }
-      } else {
-        await dg.create('orders', orderRecord);
-      }
-
-      // Routing is triggered by order:confirmed. Persist the final aggregate
-      // after that synchronous subscriber has embedded its KOT/BOT tickets.
-      const tickets = orderRecord.tickets || orderRecord.data?.tickets || [];
-      if (tickets.length > 0) {
-        await dg.update('orders', orderRecord.id, orderRecord);
-      }
-      return { synced: true, offline: false, tickets };
-    } catch (error) {
-      console.error('[orderModel] Confirmed order persistence failed:', error);
-      throw error;
-    }
+    if (!dg) throw new Error('SUPABASE_REQUIRED: data gateway is unavailable.');
+    const tickets = await productionRoutingEngine.routeOrderToProduction(orderRecord.id, orderRecord.tenantId || orderRecord.tenant_id || null);
+    const confirmed = await dg.getById('orders', orderRecord.id, orderRecord.tenantId || orderRecord.tenant_id || null);
+    if (!confirmed) throw new Error('ORDER_NOT_FOUND_AFTER_CONFIRMATION');
+    platformEventBus.publish('order:confirmed', {
+      orderId: confirmed.id || confirmed.orderId,
+      orderNumber: confirmed.orderNumber || confirmed.order_number,
+      sessionId: confirmed.sessionId || confirmed.session_id,
+      tenantId: confirmed.tenantId || confirmed.tenant_id,
+      timestamp: confirmed.createdAt || confirmed.created_at,
+      order: confirmed,
+      serverPersisted: true
+    });
+    return { synced: true, offline: false, tickets: tickets || [] };
   }
 
   /**
@@ -233,7 +190,7 @@ class OrderModel {
    */
   getOrder(orderId, tenantId = null) {
     const orders = this.getOrders(tenantId);
-    return orders.find(o => o.orderId === orderId || o.id === orderId || o.orderNumber === orderId || o.order_number === orderId) || null;
+    return orders.find(o => o.orderId === orderId || o.id === orderId) || null;
   }
 
   /**
@@ -254,10 +211,9 @@ class OrderModel {
     const targetTenantId = tenantId || (typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}').tenantId : null);
     const dg = this._getDataGateway();
     const dgList = dg ? dg.getCachedCollection('orders', targetTenantId) : [];
-    const offList = offlineStore.getCollection('orders', targetTenantId) || [];
 
     const orderMap = new Map();
-    [...offList, ...dgList].forEach(o => {
+    dgList.forEach(o => {
       if (o && (o.id || o.orderId)) {
         orderMap.set(o.id || o.orderId, o);
       }
