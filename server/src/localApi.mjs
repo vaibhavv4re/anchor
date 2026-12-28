@@ -1191,12 +1191,20 @@ export function createLocalApi(database, { realtime = null } = {}) {
 
     if(request.method==="GET"&&url.pathname==="/api/registers"){
       const role=normalizeRoleId(actor.role_id);
-      if(!["role-cashier","role-retail-manager","role-manager","role-admin","role-owner","role-ca","role-superadmin"].includes(role))return send(response,200,{cashRegisters:[],registerTransactions:[]});
+      if(!["role-cashier","role-retail-manager","role-manager","role-admin","role-owner","role-ca","role-superadmin"].includes(role))return send(response,200,{cashRegisters:[],registerTransactions:[],hasMore:{cashRegisters:false,registerTransactions:false}});
+      const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
+      const pageSize = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("pageSize") || "200", 10) || 200));
+      const offset = (page-1)*pageSize;
       const [regRes,txnRes]=await Promise.all([
-        database.query("SELECT * FROM anchor_local_cash_registers WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 100",[actor.tenant_id]),
-        database.query("SELECT * FROM anchor_local_register_transactions WHERE tenant_id=$1 ORDER BY occurred_at DESC LIMIT 300",[actor.tenant_id])
+        database.query("SELECT * FROM anchor_local_cash_registers WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3",[actor.tenant_id,pageSize+1,offset]),
+        database.query("SELECT * FROM anchor_local_register_transactions WHERE tenant_id=$1 ORDER BY occurred_at DESC,id DESC LIMIT $2 OFFSET $3",[actor.tenant_id,pageSize+1,offset])
       ]);
-      return send(response,200,{cashRegisters:regRes.rows,registerTransactions:txnRes.rows});
+      return send(response,200,{
+        cashRegisters:regRes.rows.slice(0,pageSize),
+        registerTransactions:txnRes.rows.slice(0,pageSize),
+        page,pageSize,
+        hasMore:{cashRegisters:regRes.rows.length>pageSize,registerTransactions:txnRes.rows.length>pageSize}
+      });
     }
 
     if(request.method==="POST"&&url.pathname==="/api/registers"){
@@ -1283,8 +1291,10 @@ export function createLocalApi(database, { realtime = null } = {}) {
     }
 
     if(request.method==="GET"&&url.pathname==="/api/session-audit-logs"){
-      const res=await database.query("SELECT * FROM anchor_local_session_audit_logs WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 300",[actor.tenant_id]);
-      return send(response,200,{logs:res.rows});
+      const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
+      const pageSize = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("pageSize") || "200", 10) || 200));
+      const res=await database.query("SELECT * FROM anchor_local_session_audit_logs WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3",[actor.tenant_id,pageSize+1,(page-1)*pageSize]);
+      return send(response,200,{logs:res.rows.slice(0,pageSize),page,pageSize,hasMore:res.rows.length>pageSize});
     }
 
     if(request.method==="POST"&&url.pathname==="/api/session-audit-logs"){
