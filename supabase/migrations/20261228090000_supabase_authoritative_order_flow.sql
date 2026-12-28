@@ -569,7 +569,7 @@ begin
       bill_status = coalesce(nullif(p_session ->> 'billStatus',''),nullif(p_session ->> 'bill_status',''),s.bill_status),
       table_number = coalesce(nullif(coalesce(p_session ->> 'tableNumber',p_session ->> 'table_number'),'')::integer,s.table_number),
       table_code = coalesce(nullif(p_session ->> 'tableCode',''),nullif(p_session ->> 'table_code',''),s.table_code),
-      data = coalesce(p_session -> 'data',s.data) || pg_catalog.jsonb_build_object('version',v_row.version + 1),
+      data = coalesce(s.data,'{}'::jsonb) || coalesce(p_session -> 'data','{}'::jsonb) || (p_session - 'data') || pg_catalog.jsonb_build_object('version',v_row.version + 1),
       version = v_row.version + 1,
       updated_at = pg_catalog.now()
   where s.id = p_session_id and s.tenant_id = v_tenant
