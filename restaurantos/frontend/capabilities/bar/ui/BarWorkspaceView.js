@@ -2528,10 +2528,15 @@ export class BarWorkspaceView {
     }
 
     this.container.querySelectorAll('.btn-restore-bar-item').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (confirm('Reactivate this bar item? Its existing variants, prices, tax and recipe links will be preserved.')) {
-          kitchenMenuModel.restoreItem(btn.dataset.itemId);
+      btn.addEventListener('click', async () => {
+        if (!confirm('Reactivate this bar item? Its existing variants, prices, tax and recipe links will be preserved.')) return;
+        btn.disabled = true;
+        try {
+          await kitchenMenuModel.restoreItemAndSync(btn.dataset.itemId);
           this.updateContent();
+        } catch (error) {
+          btn.disabled = false;
+          alert(`Unable to reactivate bar item in the LAN database: ${error.message || 'Unknown error'}`);
         }
       });
     });
