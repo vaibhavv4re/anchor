@@ -12,6 +12,7 @@ import { platformEventBus } from '../events/platformEvents.js';
 import { resolvedBomEngine } from './resolvedBomEngine.js';
 import { inventoryConsumptionService } from '../inventory/inventoryConsumptionService.js';
 import { preparedHoldModel } from './preparedHoldModel.js';
+import { runtimeConfig } from '../cloud/runtimeConfig.js';
 
 class ProductionRoutingEngine {
   constructor() {
@@ -29,6 +30,10 @@ class ProductionRoutingEngine {
     // Intercept confirmed orders for automatic ticket splitting & routing
     platformEventBus.subscribe('order:confirmed', (envelope) => {
       const payload = envelope.payload || envelope;
+      // The LAN API creates KOT/BOT tickets atomically with the order in
+      // PostgreSQL. Running this browser-side router as well creates a second
+      // set of tickets and can overwrite/duplicate the canonical ticket view.
+      if (runtimeConfig.isLanModeEnabled()) return;
       this.routeOrderToProduction(payload.orderId || payload.order?.id, payload.tenantId || payload.order?.tenantId);
     });
   }
