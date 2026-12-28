@@ -295,6 +295,21 @@ export function createLocalApi(database, { realtime = null } = {}) {
       ]);
       return send(response,200,{areas:areas.rows,tables:tables.rows,sessions:sessions.rows,allSessions:allSessions.rows.slice(0,pageSize),page,pageSize,hasMore:{allSessions:allSessions.rows.length>pageSize}});
     }
+    if(request.method==="GET"&&url.pathname==="/api/menu/catalog"){
+      const access=canAccessCollection(actor.role_id,"kitchen_menu_items","GET");
+      if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN"});
+      const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
+      const pageSize = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("pageSize") || "200", 10) || 200));
+      const result=await database.query(
+        `SELECT id,item_code,item_name,category,description,selling_price,selling_price_ac,selling_price_non_ac,
+                is_market_price,has_variants,variants,linked_inventory_sku,consumption_mode,recipe_id,
+                tax_profile,dietary_type,routing,availability_status,lifecycle_status,data
+         FROM anchor_local_menu_items
+         WHERE tenant_id=$1
+         ORDER BY category,item_name,id LIMIT $2 OFFSET $3`,[actor.tenant_id,pageSize+1,(page-1)*pageSize]);
+      return send(response,200,{items:result.rows.slice(0,pageSize),page,pageSize,hasMore:result.rows.length>pageSize});
+    }
+
     if(request.method==="GET"&&url.pathname==="/api/menu"){
       const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
       const pageSize = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("pageSize") || "200", 10) || 200));
