@@ -573,7 +573,11 @@ export class DataGateway {
     if (this.localAdapter && typeof this.localAdapter.setCollection === 'function') {
       this.localAdapter.setCollection('stock_balances', list);
     }
-    offlineStore.setCollection('stock_balances', list);
+    if (this.authoritativeMode && typeof offlineStore.applyServerSnapshot === 'function') {
+      offlineStore.applyServerSnapshot('stock_balances', list, tenantId);
+    } else {
+      offlineStore.setCollection('stock_balances', list);
+    }
 
     // Single notification from DataGateway projection boundary
     this.notifySubscribers('stock_balances', 'UPDATE', updatedRecord);
