@@ -386,6 +386,36 @@ class KitchenMenuModel {
   }
 
   /**
+   * Persist a menu item and await the authoritative adapter write.
+   * Rolls the local cache back if the server rejects the mutation.
+   */
+  async saveItemAndSync(itemData) {
+    const current = offlineStore.getCollection('kitchen_menu_items') || [];
+    const previous = [...current];
+    const existing = current.find(item =>
+      (itemData.id && item.id === itemData.id) ||
+      (itemData.itemCode && (item.itemCode || item.item_code) === itemData.itemCode)
+    );
+    const saved = this.saveItem(itemData, { sync: false });
+    const dg = this._getDataGateway();
+    if (!dg) {
+      offlineStore.setCollection('kitchen_menu_items', previous);
+      throw new Error('MENU_DATA_GATEWAY_UNAVAILABLE');
+    }
+    try {
+      if (existing) await dg.update('kitchen_menu_items', saved.itemCode || saved.id, saved);
+      else await dg.create('kitchen_menu_items', saved);
+      return saved;
+    } catch (error) {
+      offlineStore.setCollection('kitchen_menu_items', previous);
+      if (typeof platformEventBus !== 'undefined') {
+        platformEventBus.publish('data:changed', { collection: 'kitchen_menu_items', rollback: true });
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Update item availability status (e.g. AVAILABLE / UNAVAILABLE)
    */
   updateItemStatus(id, newStatus) {
