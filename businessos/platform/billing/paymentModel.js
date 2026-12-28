@@ -141,11 +141,11 @@ class PaymentModel {
 
     const cid = correlationId || operationId || 'PAY-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
     const opId = operationId || cid;
-    if (dg && typeof dg.isOperationProcessed === 'function' && dg.isOperationProcessed(opId)) {
+    if (!dg?.authoritativeMode && dg && typeof dg.isOperationProcessed === 'function' && dg.isOperationProcessed(opId)) {
       const existingPayment = this.getAllPayments(targetTenantId).find(p => p.correlationId === cid);
       if (existingPayment) return existingPayment;
     }
-    if (dg && typeof dg.markOperationProcessed === 'function') {
+    if (!dg?.authoritativeMode && dg && typeof dg.markOperationProcessed === 'function') {
       dg.markOperationProcessed(opId);
     }
     
