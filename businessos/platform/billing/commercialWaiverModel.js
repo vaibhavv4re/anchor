@@ -85,16 +85,24 @@ class CommercialWaiverModel {
     return { tenantId: tenant, amount: value, remainingAfterCollection: remaining, revision: latest };
   }
 
-  recordWaiver({
+  async recordWaiver({
     sessionId, amount, reason, invoiceNumbers = [], billNumber = null,
     cashierId, cashierName, tenantId = null, operationId = null
   } = {}) {
     const tenant = this._tenantId(tenantId);
     const value = money(amount);
     const cleanReason = String(reason || '').trim();
+    const dg = this._dataGateway();
+    if (dg?.authoritativeMode) {
+      await Promise.all([
+        dg.getCollection('commercial_waivers', tenant),
+        dg.getCollection('payments', tenant),
+        dg.getCollection('bill_revisions', tenant)
+      ]);
+    }
     const rows = this.getAll(tenant);
     if (operationId) {
-      const existing = rows.find(row => row.operationId === operationId);
+      const existing = rows.find(row => row.operationId === operationId || row.data?.operationId === operationId);
       if (existing) return existing;
     }
     this.validateWaiver({ sessionId, amount: value, reason: cleanReason, cashierId, cashierName, tenantId: tenant });
@@ -110,14 +118,24 @@ class CommercialWaiverModel {
       status: 'RECORDED', operationId: operationId || id,
       createdAt: now, created_at: now
     };
-    offlineStore.appendItem('commercial_waivers', record);
-    const dg = this._dataGateway();
-    if (dg && typeof dg.create === 'function') {
-      Promise.resolve(dg.create('commercial_waivers', record))
-        .catch(error => console.warn('[commercialWaiverModel] Cloud sync queued/failed:', error && error.message));
+    let saved = record;
+    if (dg?.authoritativeMode) {
+      try {
+        saved = await dg.create('commercial_waivers', record) || record;
+      } catch (error) {
+        // A lost response may follow a committed insert; the database operation
+        // index is the final idempotency barrier.
+        await dg.getCollection('commercial_waivers', tenant);
+        const committed = this.getAll(tenant).find(row => row.operationId === record.operationId || row.data?.operationId === record.operationId);
+        if (committed) saved = committed;
+        else throw error;
+      }
+    } else {
+      offlineStore.appendItem('commercial_waivers', record);
+      if (dg?.create) await dg.create('commercial_waivers', record);
     }
-    platformEventBus.publish('commercial_waiver:recorded', record);
-    return record;
+    platformEventBus.publish('commercial_waiver:recorded', { ...saved, serverPersisted: !!dg?.authoritativeMode });
+    return saved;
   }
 }
 
