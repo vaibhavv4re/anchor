@@ -48,6 +48,11 @@ export class ConnectivityManager {
 
     this.lastCloudSyncTimestamp = null;
     this.pendingSyncCount = 0;
+    this.supabaseApiState = initialOnline ? 'CHECKING' : 'DISCONNECTED';
+    this.realtimeState = initialOnline ? 'CONNECTING' : 'DISCONNECTED';
+    this.lastSuccessfulRequestAt = null;
+    this.lastOperationError = null;
+    this.lastOperationAt = null;
     this.subscribers = new Set();
 
     // Stage 2C: navigator.onLine is only a hint (true whenever the NIC is up,
@@ -204,8 +209,14 @@ export class ConnectivityManager {
       syncState: this.syncState,
       dataSource: this.dataSource,
       isOnline: this.isOnline,
-      lastCloudSyncTimestamp: this.lastCloudSyncTimestamp,
-      pendingSyncCount: pendingCount,
+      supabaseApiState: this.supabaseApiState,
+      realtimeState: this.realtimeState,
+      lastSuccessfulRequestAt: this.lastSuccessfulRequestAt,
+      lastOperationError: this.lastOperationError,
+      lastOperationAt: this.lastOperationAt,
+      authoritativeMode: true,
+      pendingSyncCount: 0,
+      lastCloudSyncTimestamp: this.lastSuccessfulRequestAt || this.lastCloudSyncTimestamp,
       tenantId,
       updatedAt: new Date().toISOString()
     };
@@ -213,14 +224,47 @@ export class ConnectivityManager {
 
   notifyOffline() {
     this.networkState = NetworkStates.OFFLINE;
+    this.supabaseApiState = 'DISCONNECTED';
+    this.realtimeState = 'DISCONNECTED';
     this.syncState = SyncStates.IDLE;
     this.dataSource = DataSources.LOCAL_CACHE;
+    this._notifyListeners();
+  }
+
+  notifySupabaseApiStatus(status, error = null) {
+    this.supabaseApiState = status || 'UNKNOWN';
+    if (error) {
+      this.lastOperationError = String(error.message || error).slice(0, 300);
+      this.lastOperationAt = new Date().toISOString();
+    }
+    this._notifyListeners();
+  }
+
+  notifyRealtimeStatus(status) {
+    this.realtimeState = status || 'UNKNOWN';
+    this._notifyListeners();
+  }
+
+  notifySupabaseRequest(success, error = null) {
+    this.lastOperationAt = new Date().toISOString();
+    if (success) {
+      this.supabaseApiState = 'CONNECTED';
+      this.lastSuccessfulRequestAt = this.lastOperationAt;
+      this.lastOperationError = null;
+      this.networkState = NetworkStates.ONLINE;
+      this.dataSource = DataSources.SUPABASE;
+    } else {
+      this.supabaseApiState = /401|403|JWT|AUTH|RLS/i.test(String(error?.message || error || '')) ? 'AUTH_ERROR' : 'DEGRADED';
+      this.lastOperationError = String(error?.message || error || 'Supabase request failed').slice(0, 300);
+    }
     this._notifyListeners();
   }
 
   notifyOnline() {
     const wasOffline = this.networkState === NetworkStates.OFFLINE;
     this.networkState = NetworkStates.ONLINE;
+    this.supabaseApiState = 'CHECKING';
+    this.realtimeState = 'CONNECTING';
     this.dataSource = DataSources.SUPABASE;
     if (wasOffline) {
       this.syncState = SyncStates.SYNCING;
@@ -300,6 +344,9 @@ export class ConnectivityManager {
       diagnostics.networkState,
       diagnostics.syncState,
       diagnostics.dataSource,
+      diagnostics.supabaseApiState,
+      diagnostics.realtimeState,
+      diagnostics.lastOperationError,
       diagnostics.pendingSyncCount
     ].join('|');
     if (specificEventType === null) {
