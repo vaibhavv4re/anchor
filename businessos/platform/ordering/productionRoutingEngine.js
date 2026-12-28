@@ -28,14 +28,18 @@ class ProductionRoutingEngine {
   async _getInventoryOperationId(item, tenantId, orderId, lineItemId) {
     const dg = this._getDataGateway();
     const current = item?.inventoryOperationId || item?.inventory_operation_id || null;
-    if (current) {
-      const operations = await dg.getCollection('stock_operations', tenantId);
-      const reversalId = `rev_${current}`;
-      const reversed = (operations || []).some(row =>
-        (row.operationId || row.operation_id) === reversalId
-        && (row.tenantId || row.tenant_id) === tenantId);
-      if (!reversed) return current;
-    }
+    const legacy = `cons_${tenantId}_${orderId}_${lineItemId}`;
+    const candidate = current || legacy;
+    const operations = await dg.getCollection('stock_operations', tenantId);
+    const hasConsumption = (operations || []).some(row =>
+      (row.operationId || row.operation_id) === candidate
+      && (row.tenantId || row.tenant_id) === tenantId);
+    const hasReversal = (operations || []).some(row =>
+      (row.operationId || row.operation_id) === `rev_${candidate}`
+      && (row.tenantId || row.tenant_id) === tenantId);
+    if (current && !hasReversal) return current;
+    if (!current && hasConsumption && !hasReversal) return legacy;
+
     const nonce = typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID().replace(/-/g, '')
       : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
