@@ -952,6 +952,7 @@ declare
   v_status text;
   v_now timestamptz := pg_catalog.now();
   v_id text;
+  v_fingerprint text := pg_catalog.md5(p_payload::text);
 begin
   if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then raise exception 'TENANT_SCOPE_MISMATCH'; end if;
   if p_session_id is null or p_operation_id is null or p_operation_id = '' or p_payload is null then raise exception 'INVALID_COMMERCIAL_WAIVER_REQUEST'; end if;
@@ -966,6 +967,7 @@ begin
   select w.* into v_existing from public.commercial_waivers w
   where w.tenant_id = v_tenant and w.data ->> 'operationId' = p_operation_id limit 1;
   if found then
+    if v_existing.data ->> '_operationFingerprint' is distinct from v_fingerprint then raise exception 'WAIVER_IDEMPOTENCY_KEY_REUSED'; end if;
     v_waiver := v_existing;
   else
     select coalesce(sum(p.amount),0)::numeric(14,2) into v_paid
@@ -979,10 +981,10 @@ begin
       id,tenant_id,session_id,bill_number,invoice_numbers,amount,reason,cashier_id,cashier_name,waiver_status,data,created_at
     ) values (
       v_id,v_tenant,p_session_id,nullif(p_payload ->> 'billNumber',''),
-      case when pg_catalog.jsonb_typeof(p_payload -> 'invoiceNumbers') = 'array' then array(select jsonb_array_elements_text(p_payload -> 'invoiceNumbers')) else '{}'::text[] end,
+      case when pg_catalog.jsonb_typeof(p_payload -> 'invoiceNumbers') = 'array' then array(select pg_catalog.jsonb_array_elements_text(p_payload -> 'invoiceNumbers')) else '{}'::text[] end,
       v_amount,coalesce(p_payload ->> 'reason',''),nullif(p_payload ->> 'cashierId',''),coalesce(nullif(p_payload ->> 'cashierName',''),'Cashier'),
       'RECORDED',
-      p_payload || pg_catalog.jsonb_build_object('id',v_id,'tenantId',v_tenant,'tenant_id',v_tenant,'sessionId',p_session_id,'operationId',p_operation_id,'status','RECORDED'),
+      p_payload || pg_catalog.jsonb_build_object('id',v_id,'tenantId',v_tenant,'tenant_id',v_tenant,'sessionId',p_session_id,'operationId',p_operation_id,'_operationFingerprint',v_fingerprint,'status','RECORDED'),
       v_now
     ) on conflict do nothing;
 
@@ -1016,6 +1018,7 @@ begin
       data = coalesce(s.data,'{}'::jsonb) || pg_catalog.jsonb_build_object('billStatus',case when v_status in ('PAID','SETTLED_WITH_WAIVER') then 'PAID' else 'PARTIALLY_PAID' end,'paymentStatus',v_status,'amountCollected',v_paid,'waivedAmount',v_waived,'outstandingAmount',greatest(0,round(v_total-v_paid-v_waived,2))),
       version = s.version + 1, updated_at = v_now
   where s.id = p_session_id and s.tenant_id = v_tenant returning * into v_session;
+  if not found then raise exception 'WAIVER_TABLE_SESSION_NOT_FOUND'; end if;
 
   return pg_catalog.jsonb_build_object('success',true,'waiver',pg_catalog.to_jsonb(v_waiver),'revision',pg_catalog.to_jsonb(v_revision),'session',pg_catalog.to_jsonb(v_session),'paymentStatus',v_status,'settledAmount',v_paid,'waivedAmount',v_waived,'outstandingAmount',greatest(0,round(v_total-v_paid-v_waived,2)));
 end;
