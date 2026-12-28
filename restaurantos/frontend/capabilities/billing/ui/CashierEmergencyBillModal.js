@@ -188,7 +188,7 @@ export class CashierEmergencyBillModal {
     q('#eb-generate').onclick = () => this.generate(tables, employees);
   }
 
-  generate(tables, employees) {
+  async generate(tables, employees) {
     try {
       if(!this.selectedTableId) throw new Error('Select a table.');
       if(!this.selectedEmployeeId) throw new Error('Select the serving employee.');
@@ -200,11 +200,11 @@ export class CashierEmergencyBillModal {
       if(existing) throw new Error(`Table ${table.tableCode} already has an active session (${existing.id}). Use Edit Bill or Recall Bill for that session; emergency billing will not overwrite it.`);
       const tenant=tenantModel.getPrimaryTenant()||{};
       const tenantId=tenant.tenantId||tenant.tenant_id||null;
-      const session=sessionModel.createSession({tableNumber:table.tableNumber,guestCount:1,assignedWaiterId:employee.id,tenantId,guestNotes:'Cashier emergency/manual bill; no waiter order or kitchen ticket.'});
-      sessionModel.updateSession(session.id,{assignedWaiterName:employee.name,createdByRole:'CASHIER',billingSource:'CASHIER_EMERGENCY',noKitchenProduction:true,noInventoryConsumption:true},tenantId);
+      const session=await sessionModel.createSession({tableNumber:table.tableNumber,guestCount:1,assignedWaiterId:employee.id,tenantId,guestNotes:'Cashier emergency/manual bill; no waiter order or kitchen ticket.'});
+      await sessionModel.updateSession(session.id,{assignedWaiterName:employee.name,createdByRole:'CASHIER',billingSource:'CASHIER_EMERGENCY',noKitchenProduction:true,noInventoryConsumption:true},tenantId);
       const items=this.items.map(i=>({...i,lineTotal:Math.round(i.price*i.quantity*100)/100,priceOverride:i.price!==i.originalPrice?{originalPrice:i.originalPrice,overriddenPrice:i.price,overriddenByRole:'CASHIER',overriddenAt:new Date().toISOString()}:null}));
-      const revision=billRevisionModel.createRevision({sessionId:session.id,tableNumber:table.tableNumber,tableCode:table.tableCode,items,subtotal:items.reduce((s,i)=>s+i.lineTotal,0),waiterId:employee.id,waiterName:employee.name,tenantId,correlationId:`CASHIER-MANUAL-${session.id}`,billingSource:'CASHIER_EMERGENCY',createdByRole:'CASHIER',createdById:this.selectedEmployeeId,createdByName:employee.name});
-      const transition=sessionStateMachine.transitionMilestone(session.id,SessionMilestones.BILL_GENERATED,'CASHIER');
+      const revision=await billRevisionModel.createRevision({sessionId:session.id,tableNumber:table.tableNumber,tableCode:table.tableCode,items,subtotal:items.reduce((s,i)=>s+i.lineTotal,0),waiterId:employee.id,waiterName:employee.name,tenantId,correlationId:`CASHIER-MANUAL-${session.id}`,billingSource:'CASHIER_EMERGENCY',createdByRole:'CASHIER',createdById:this.selectedEmployeeId,createdByName:employee.name});
+      const transition=await sessionStateMachine.transitionMilestone(session.id,SessionMilestones.BILL_GENERATED,'CASHIER');
       if(!transition.success) throw new Error(`Bill snapshot saved, but table lifecycle transition failed: ${transition.error}. Do not create another bill; refresh and inspect session ${session.id}.`);
       this.root.remove();
       this.onCreated(session,revision);
