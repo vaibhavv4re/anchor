@@ -56,7 +56,7 @@ begin
   end if;
 
   v_order_id := coalesce(nullif(p_order ->> 'id', ''), 'ord_' || pg_catalog.replace(pg_catalog.gen_random_uuid()::text, '-', ''));
-  v_fingerprint := pg_catalog.md5(p_order::text);
+  v_fingerprint := pg_catalog.md5((p_order - 'id' - 'orderId' - 'orderNumber' - 'order_number' - 'createdAt' - 'updatedAt' - 'operationId' - 'correlationId')::text);
 
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_tenant || ':' || v_year, 0));
 
@@ -231,7 +231,7 @@ begin
   from public.bill_revisions r
   where r.tenant_id = v_tenant and r.operation_id = p_operation_id
   limit 1;
-  v_fingerprint := pg_catalog.md5(p_payload::text);
+  v_fingerprint := pg_catalog.md5((p_payload - 'id' - 'revisionId' - 'createdAt' - 'updatedAt' - 'operationId' - 'correlationId')::text);
 
   if found then
     if v_existing.data ->> '_operationFingerprint' is distinct from v_fingerprint then
@@ -775,7 +775,7 @@ begin
   where o.tenant_id = v_tenant and coalesce(o.data ->> 'sessionId', o.data ->> 'session_id') = p_session_id;
 
   select coalesce(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(o)), '[]'::jsonb) into v_orders
-  from public.orders o where o.tenant_id = v_tenant and o.session_id = p_session_id;
+  from public.orders o where o.tenant_id = v_tenant and coalesce(o.data ->> 'sessionId', o.data ->> 'session_id') = p_session_id;
 
   insert into public.session_table_transfers(tenant_id,transfer_id,session_id,destination_table_number,data)
   values(v_tenant,p_transfer_id,p_session_id,p_destination_table_number,pg_catalog.jsonb_build_object('session',pg_catalog.to_jsonb(v_session),'orders',v_orders));
@@ -952,7 +952,7 @@ declare
   v_status text;
   v_now timestamptz := pg_catalog.now();
   v_id text;
-  v_fingerprint text := pg_catalog.md5(p_payload::text);
+  v_fingerprint text := pg_catalog.md5((p_payload - 'id' - 'createdAt' - 'updatedAt' - 'operationId' - 'correlationId')::text);
 begin
   if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then raise exception 'TENANT_SCOPE_MISMATCH'; end if;
   if p_session_id is null or p_operation_id is null or p_operation_id = '' or p_payload is null then raise exception 'INVALID_COMMERCIAL_WAIVER_REQUEST'; end if;
