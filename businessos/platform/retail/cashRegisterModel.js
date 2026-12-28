@@ -401,9 +401,11 @@ class CashRegisterModel {
    * This is not a cash REFUND: it corrects the recorded sale amount and never
    * implies that cash physically left the drawer.
    */
-  registerCorrectionAdjustment(opts = {}) {
+  async registerCorrectionAdjustment(opts = {}) {
     const tenantId = this._getTenantId(opts.tenantId);
     const { businessUnit, registerId } = this._ctx(opts, null);
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await Promise.all(['cash_registers','register_transactions'].map(collection => dg.getCollection(collection, tenantId)));
     const amount = Math.round((Number(opts.amount) || 0) * 100) / 100;
     if (!amount) return null;
     const correlationId = String(opts.correlationId || '').trim();
@@ -431,6 +433,21 @@ class CashRegisterModel {
       note: String(opts.reason || 'Post-issuance invoice correction'),
       occurredAt: now, occurred_at: now, createdAt: now
     };
+    if (dg?.authoritativeMode) {
+      const response = await dg.rpc('rpc_anchor_record_register_transaction', {
+        p_tenant_id: tenantId, p_register_id: registerId, p_business_unit: businessUnit,
+        p_transaction_type: 'CORRECTION_ADJUSTMENT', p_amount: amount,
+        p_payment_method: paymentMethod, p_reference_type: 'INVOICE_CORRECTION',
+        p_reference_id: opts.correctionId || '', p_correlation_id: correlationId,
+        p_performed_by: actor, p_note: txn.note, p_payload: txn
+      });
+      const payload = response.data || {};
+      if (payload.success !== true || !payload.transaction) throw new Error(payload.error || 'REGISTER_CORRECTION_NOT_CONFIRMED');
+      await dg.getCollection('register_transactions', tenantId);
+      const savedTxn = this._txns(tenantId, registerId, businessUnit).find(row => this._field(row, 'correlationId', 'correlation_id') === correlationId) || payload.transaction;
+      platformEventBus.publish('register:cash', { businessUnit, registerId, direction: 'CORRECTION_ADJUSTMENT', amount, paymentMethod, timestamp: now, serverPersisted: true });
+      return savedTxn;
+    }
     offlineStore.appendItem('register_transactions', txn);
     if (!opts.deferCloudSync) this._cloudCreate('register_transactions', txn);
     platformEventBus.publish('register:cash', { businessUnit, registerId, direction: 'CORRECTION_ADJUSTMENT', amount, paymentMethod, timestamp: now });
