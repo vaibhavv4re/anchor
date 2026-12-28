@@ -544,8 +544,8 @@ export class BarWorkspaceView {
                     <td><input class="bar-new-variant-name" required value="30 ml"></td>
                     <td><input class="bar-new-variant-ml" type="number" min="1" value="30"></td>
                     <td><input class="bar-new-variant-base" type="number" min="0.01" step="0.01" required value="1"></td>
-                    <td><input class="bar-new-variant-ac" type="number" min="0" step="0.01" placeholder="Base"></td>
-                    <td><input class="bar-new-variant-nonac" type="number" min="0" step="0.01" placeholder="Base"></td>
+                    <td><input class="bar-new-variant-ac" type="number" min="0.01" step="0.01" placeholder="Base"></td>
+                    <td><input class="bar-new-variant-nonac" type="number" min="0.01" step="0.01" placeholder="Base"></td>
                     <td><button type="button" class="btn-remove-bar-variant">Remove</button></td>
                   </tr>
                 </tbody>
@@ -2461,7 +2461,11 @@ export class BarWorkspaceView {
           const base = Number(baseRaw);
           const acRaw = row.querySelector('.bar-new-variant-ac')?.value ?? '';
           const nonAcRaw = row.querySelector('.bar-new-variant-nonac')?.value ?? '';
-          if (!name || !Number.isFinite(base) || base <= 0 || !Number.isFinite(servingSize) || servingSize <= 0) return;
+          const acPrice = acRaw.trim() === '' ? null : Number(acRaw);
+          const nonAcPrice = nonAcRaw.trim() === '' ? null : Number(nonAcRaw);
+          if (!name || !Number.isFinite(base) || base <= 0 || !Number.isFinite(servingSize) || servingSize <= 0
+            || (acPrice !== null && (!Number.isFinite(acPrice) || acPrice <= 0))
+            || (nonAcPrice !== null && (!Number.isFinite(nonAcPrice) || nonAcPrice <= 0))) return;
           variants.push({
             id: `bar-${Date.now()}-${index + 1}`,
             variantId: `bar-${Date.now()}-${index + 1}`,
@@ -2471,8 +2475,8 @@ export class BarWorkspaceView {
             servingUnit: 'ML',
             sellingPrice: base,
             price: base,
-            sellingPriceAC: acRaw.trim() === '' ? null : Number(acRaw),
-            sellingPriceNonAC: nonAcRaw.trim() === '' ? null : Number(nonAcRaw),
+            sellingPriceAC: acPrice,
+            sellingPriceNonAC: nonAcPrice,
             availabilityStatus: 'AVAILABLE',
             productionArea: 'BAR'
           });
