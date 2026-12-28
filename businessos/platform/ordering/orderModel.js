@@ -42,7 +42,7 @@ class OrderModel {
    * @param {Object} data { sessionId, tableNumber, waiterId, items, subtotal, tenantId, orderNumber, notes }
    * @returns {Object} Confirmed order record
    */
-  async createOrder({ sessionId, tableNumber, tableCode: inputTableCode = null, waiterId, items, subtotal, tenantId = null, orderNumber = null, notes = '', operationId = null }) {
+  async createOrder({ sessionId, tableNumber, tableCode: inputTableCode = null, waiterId, items, subtotal, tenantId = null, orderNumber = null, notes = '', operationId = null, deferPersistence = false }) {
     const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
     const targetTenantId = tenantId || session.tenantId || 'tenant_h0qc7wf';
     const correlationId = operationId || ('ORDER-' + (sessionId || 'WALKIN') + '-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)));
@@ -151,6 +151,10 @@ class OrderModel {
       operationId: correlationId,
       version: 1
     };
+
+    // Transfer workflows build the destination payload first and commit both
+    // sides together through their dedicated transactional RPC.
+    if (deferPersistence) return orderRecord;
 
     // Supabase acknowledgement is the commit point. Never stage locally or
     // publish a confirmation event before the server accepts the order.
