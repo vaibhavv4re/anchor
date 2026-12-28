@@ -60,13 +60,13 @@ test('recalled bill resubmission rejects an empty bill and a non-recalled revisi
   );
 });
 
-test('cashier recall marks the revision using the session tenant and refuses partial recall', () => {
+test('cashier recall marks the revision using the session tenant and refuses partial recall', async () => {
   const sessionId = 'test-tenant-aware-recall-' + Date.now();
   const tenantId = 'tenant-session-specific';
   offlineStore.setCollection('bill_revisions', []);
   offlineStore.setCollection('table_sessions', []);
 
-  const session = sessionModel.createSession({
+  const session = await sessionModel.createSession({
     tableNumber: 11, tenantId, assignedWaiterId: 'waiter-tenant-test'
   });
   // Use the generated session ID so the bill and session are guaranteed to match.
@@ -82,7 +82,7 @@ test('cashier recall marks the revision using the session tenant and refuses par
   assert.equal(recalled.session.status, 'WAITER_REVISION_REQUIRED');
 
   // A missing revision must not transition/unlock a session as if recall succeeded.
-  const noBillSession = sessionModel.createSession({
+  const noBillSession = await sessionModel.createSession({
     tableNumber: 12, tenantId, assignedWaiterId: 'waiter-tenant-test'
   });
   const failedRecall = sessionStateMachine.recallBill(noBillSession.id, 'No bill exists', 'CASHIER');
