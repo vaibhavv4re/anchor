@@ -56,7 +56,7 @@ begin
   end if;
 
   v_order_id := coalesce(nullif(p_order ->> 'id', ''), 'ord_' || pg_catalog.replace(pg_catalog.gen_random_uuid()::text, '-', ''));
-  v_fingerprint := pg_catalog.md5((p_order - 'id' - 'orderId' - 'orderNumber' - 'order_number' - 'createdAt' - 'updatedAt' - 'operationId' - 'correlationId')::text);
+  v_fingerprint := pg_catalog.md5((p_order - 'id' - 'orderId' - 'orderNumber' - 'order_number' - 'createdAt' - 'updatedAt' - 'operationId' - 'correlationId' - 'data')::text);
 
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_tenant || ':' || v_year, 0));
 
