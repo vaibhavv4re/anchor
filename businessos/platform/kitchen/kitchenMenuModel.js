@@ -349,6 +349,13 @@ class KitchenMenuModel {
       sellingPriceAC: itemData.sellingPriceAC !== undefined ? (itemData.sellingPriceAC === '' || itemData.sellingPriceAC === null ? null : Number(itemData.sellingPriceAC)) : (existing ? existing.sellingPriceAC ?? null : null),
       sellingPriceNonAC: itemData.sellingPriceNonAC !== undefined ? (itemData.sellingPriceNonAC === '' || itemData.sellingPriceNonAC === null ? null : Number(itemData.sellingPriceNonAC)) : (existing ? existing.sellingPriceNonAC ?? null : null),
       taxProfile: itemData.taxProfile || (existing ? existing.taxProfile : 'GST_5'),
+      taxCategoryCode: itemData.taxCategoryCode ?? (existing ? existing.taxCategoryCode ?? existing.tax_category_code ?? null : null),
+      fiscalClassification: itemData.fiscalClassification ?? (existing ? existing.fiscalClassification ?? existing.fiscal_classification ?? null : null),
+      isLiquor: itemData.isLiquor ?? (existing ? existing.isLiquor ?? existing.is_liquor ?? false : false),
+      taxTreatment: itemData.taxTreatment ?? (existing ? existing.taxTreatment ?? existing.tax_treatment ?? null : null),
+      isMarketPrice: itemData.isMarketPrice ?? (existing ? existing.isMarketPrice ?? existing.is_market_price ?? false : false),
+      linkedInventorySku: itemData.linkedInventorySku ?? (existing ? existing.linkedInventorySku ?? existing.linked_inventory_sku ?? null : null),
+      consumptionMode: itemData.consumptionMode ?? (existing ? existing.consumptionMode ?? existing.consumption_mode ?? null : null),
       dietaryType: itemData.dietaryType || (existing ? existing.dietaryType : 'VEG'),
       portionSize: itemData.portionSize || (existing ? existing.portionSize : '1 Portion'),
       availabilityStatus: itemData.availabilityStatus || (existing ? existing.availabilityStatus : 'AVAILABLE'),
@@ -379,6 +386,36 @@ class KitchenMenuModel {
       platformEventBus.publish('data:changed', { collection: 'kitchen_menu_items', item: cleanedItem });
     }
     return cleanedItem;
+  }
+
+  /**
+   * Persist a menu item and await the authoritative adapter write.
+   * Rolls the local cache back if the server rejects the mutation.
+   */
+  async saveItemAndSync(itemData) {
+    const current = offlineStore.getCollection('kitchen_menu_items') || [];
+    const previous = [...current];
+    const existing = current.find(item =>
+      (itemData.id && item.id === itemData.id) ||
+      (itemData.itemCode && (item.itemCode || item.item_code) === itemData.itemCode)
+    );
+    const saved = this.saveItem(itemData, { sync: false });
+    const dg = this._getDataGateway();
+    if (!dg) {
+      offlineStore.setCollection('kitchen_menu_items', previous);
+      throw new Error('MENU_DATA_GATEWAY_UNAVAILABLE');
+    }
+    try {
+      if (existing) await dg.update('kitchen_menu_items', saved.itemCode || saved.id, saved);
+      else await dg.create('kitchen_menu_items', saved);
+      return saved;
+    } catch (error) {
+      offlineStore.setCollection('kitchen_menu_items', previous);
+      if (typeof platformEventBus !== 'undefined') {
+        platformEventBus.publish('data:changed', { collection: 'kitchen_menu_items', rollback: true });
+      }
+      throw error;
+    }
   }
 
   /**
@@ -480,10 +517,70 @@ class KitchenMenuModel {
     if (!item) return null;
 
     item.lifecycleStatus = 'ARCHIVED';
+    item.lifecycle_status = 'ARCHIVED';
+    item.data = { ...(item.data || {}), lifecycleStatus: 'ARCHIVED', lifecycle_status: 'ARCHIVED' };
     item.updatedAt = new Date().toISOString();
     offlineStore.setCollection('kitchen_menu_items', list);
     this._syncToCloud('update', item);
     return item;
+  }
+
+  /**
+   * Reactivate an archived item without changing its code, variants, prices,
+   * recipe/inventory links, tax profile, routing or operational availability.
+   */
+  restoreItem(id) {
+    const list = offlineStore.getCollection('kitchen_menu_items') || [];
+    const item = list.find(i => i.id === id || i.itemCode === id || i.item_code === id);
+    if (!item) return null;
+    item.lifecycleStatus = 'ACTIVE';
+    item.lifecycle_status = 'ACTIVE';
+    item.data = { ...(item.data || {}), lifecycleStatus: 'ACTIVE', lifecycle_status: 'ACTIVE' };
+    item.updatedAt = new Date().toISOString();
+    offlineStore.setCollection('kitchen_menu_items', list);
+    this._syncToCloud('update', item);
+    if (typeof platformEventBus !== 'undefined') {
+      platformEventBus.publish('data:changed', { collection: 'kitchen_menu_items', item });
+    }
+    return item;
+  }
+
+  /**
+   * Reactivate an archived item and wait for the authoritative data gateway.
+   * Roll back the local projection if the LAN server rejects the update.
+   */
+  async restoreItemAndSync(id) {
+    const current = offlineStore.getCollection('kitchen_menu_items') || [];
+    const previous = current.map(entry => ({
+      ...entry,
+      ...(entry.data && typeof entry.data === 'object' ? { data: { ...entry.data } } : {}),
+      ...(Array.isArray(entry.variants) ? { variants: entry.variants.map(variant => ({ ...variant })) } : {})
+    }));
+    const item = current.find(i => i.id === id || i.itemCode === id || i.item_code === id);
+    if (!item) return null;
+    item.lifecycleStatus = 'ACTIVE';
+    item.lifecycle_status = 'ACTIVE';
+    item.data = { ...(item.data || {}), lifecycleStatus: 'ACTIVE', lifecycle_status: 'ACTIVE' };
+    item.updatedAt = new Date().toISOString();
+    offlineStore.setCollection('kitchen_menu_items', current);
+    const dg = this._getDataGateway();
+    if (!dg) {
+      offlineStore.setCollection('kitchen_menu_items', previous);
+      throw new Error('MENU_DATA_GATEWAY_UNAVAILABLE');
+    }
+    try {
+      await dg.update('kitchen_menu_items', item.itemCode || item.item_code || item.id, item);
+      if (typeof platformEventBus !== 'undefined') {
+        platformEventBus.publish('data:changed', { collection: 'kitchen_menu_items', item });
+      }
+      return item;
+    } catch (error) {
+      offlineStore.setCollection('kitchen_menu_items', previous);
+      if (typeof platformEventBus !== 'undefined') {
+        platformEventBus.publish('data:changed', { collection: 'kitchen_menu_items', rollback: true });
+      }
+      throw error;
+    }
   }
 
   /**

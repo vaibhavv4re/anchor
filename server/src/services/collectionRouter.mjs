@@ -21,12 +21,14 @@ export const SUPPORTED_COLLECTIONS = new Set([
   ...OPERATIONAL_COLLECTIONS
 ]);
 
-export async function listCollection(db, tenantId, name) {
+export async function listCollection(db, tenantId, name, options = {}) {
   if (!SUPPORTED_COLLECTIONS.has(name)) return null;
+  const limit = Math.min(501, Math.max(1, Number.parseInt(options.limit, 10) || 200));
+  const offset = Math.max(0, Number.parseInt(options.offset, 10) || 0);
   if (OPERATIONAL_COLLECTIONS.has(name)) {
     const r = await db.query(
-      "SELECT data FROM anchor_local_operational_records WHERE tenant_id=$1 AND collection=$2 ORDER BY created_at DESC LIMIT 500",
-      [tenantId, name]
+      "SELECT data FROM anchor_local_operational_records WHERE tenant_id=$1 AND collection=$2 ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4",
+      [tenantId, name, limit, offset]
     );
     return r.rows.map(x => x.data);
   }
@@ -61,7 +63,7 @@ export async function listCollection(db, tenantId, name) {
     : (["inventory_categories", "inventory_uoms", "storage_locations", "suppliers", "inventory", "recipes", "recipe_ingredients", "stock_balances", "devices", "system_config", "tax_configurations"].includes(name)
       ? (name === "inventory" ? "item_code" : "id")
       : "created_at DESC");
-  const r = await db.query(`SELECT * FROM ${tbl} WHERE tenant_id=$1 ORDER BY ${orderCol} LIMIT 500`, [tenantId]);
+  const r = await db.query(`SELECT * FROM ${tbl} WHERE tenant_id=$1 ORDER BY ${orderCol}, id LIMIT $2 OFFSET $3`, [tenantId, limit, offset]);
   return r.rows;
 }
 
@@ -271,9 +273,11 @@ export async function upsertCollectionRecord(db, tenantId, actorId, name, idArg,
          ON CONFLICT (tenant_id,item_code) DO UPDATE SET
            item_name=EXCLUDED.item_name,category=EXCLUDED.category,description=EXCLUDED.description,
            selling_price=EXCLUDED.selling_price,selling_price_ac=EXCLUDED.selling_price_ac,selling_price_non_ac=EXCLUDED.selling_price_non_ac,
-           is_market_price=EXCLUDED.is_market_price,variants=EXCLUDED.variants,tax_profile=EXCLUDED.tax_profile,
-           dietary_type=EXCLUDED.dietary_type,routing=EXCLUDED.routing,availability_status=EXCLUDED.availability_status,
-           lifecycle_status=EXCLUDED.lifecycle_status,data=EXCLUDED.data,updated_at=NOW()`,
+           is_market_price=EXCLUDED.is_market_price,has_variants=EXCLUDED.has_variants,variants=EXCLUDED.variants,
+           linked_inventory_sku=EXCLUDED.linked_inventory_sku,consumption_mode=EXCLUDED.consumption_mode,recipe_id=EXCLUDED.recipe_id,
+           tax_profile=EXCLUDED.tax_profile,dietary_type=EXCLUDED.dietary_type,routing=EXCLUDED.routing,
+           availability_status=EXCLUDED.availability_status,lifecycle_status=EXCLUDED.lifecycle_status,
+           data=EXCLUDED.data,updated_at=NOW()`,
         [body.id || id, tenantId, code, String(body.itemName || body.item_name || code), String(body.category || "GENERAL"),
           body.description || null, Number(body.sellingPrice ?? body.selling_price ?? 0) || 0,
           body.sellingPriceAC ?? body.selling_price_ac ?? null, body.sellingPriceNonAC ?? body.selling_price_non_ac ?? null,

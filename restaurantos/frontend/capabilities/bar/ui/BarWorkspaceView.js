@@ -46,6 +46,7 @@ export class BarWorkspaceView {
     this.importPreviewData = null;
     this.importerFilterTab = 'all'; // 'all' | 'ready' | 'attention'
     this.editingItemId = null;
+    this.showAddMenuItemForm = false;
     this.editingRecipeId = null;
     this.recipeEditingTarget = null; // { menuItemId, variantId, variantName, itemName }
     this.currentRecipeEditorState = null; // In-memory active recipe editor state
@@ -166,6 +167,10 @@ export class BarWorkspaceView {
     return kitchenMenuModel.getAll(null, { domain: 'BAR' }) || [];
   }
 
+  getArchivedBarDrinkMenuItems() {
+    return kitchenMenuModel.getAll(null, { domain: 'BAR', showArchived: true, lifecycleStatus: 'ARCHIVED' }) || [];
+  }
+
   getBarRecipes() {
     const allRecipes = recipeModel.getAllRecipes() || [];
     return allRecipes.filter(r => r.productionArea === 'BAR' || r.recipeType === 'BEVERAGE' || r.category === 'BAR' || r.category === 'BEVERAGES' || r.menuItemId);
@@ -214,6 +219,8 @@ export class BarWorkspaceView {
     const tickets = this.getBarTickets();
     const user = sessionUser || { name: 'Sibu', role: 'Bartender' };
     const drinkItems = this.getBarDrinkMenuItems();
+    this.currentTenantId = sessionUser?.tenantId || drinkItems.find(item => item.tenantId || item.tenant_id)?.tenantId || drinkItems.find(item => item.tenant_id)?.tenant_id || 'tenant_h0qc7wf';
+    const archivedDrinkItems = this.getArchivedBarDrinkMenuItems();
     const recipes = this.getBarRecipes();
     const inventoryItems = this.getBarInventoryItems();
     const batches = productionBatchModel.getAllBatches ? productionBatchModel.getAllBatches() : [];
@@ -256,7 +263,7 @@ export class BarWorkspaceView {
       <!-- BODY CONTENT MOUNT -->
       <main style="flex:1; padding:24px; overflow-y:auto; background:var(--bg-base);">
         <div style="max-width:1150px; margin:0 auto;">
-          ${this.renderActiveTabBody(tickets, drinkItems, barBatches, recipes, inventoryItems)}
+          ${this.renderActiveTabBody(tickets, drinkItems, barBatches, recipes, inventoryItems, archivedDrinkItems)}
         </div>
       </main>
 
@@ -267,8 +274,8 @@ export class BarWorkspaceView {
     this.bindEvents();
   }
 
-  renderActiveTabBody(tickets, drinkItems, barBatches, recipes, inventoryItems) {
-    if (this.activeTab === 'menu') return this.renderMenuAnd86Tab(drinkItems);
+  renderActiveTabBody(tickets, drinkItems, barBatches, recipes, inventoryItems, archivedDrinkItems = []) {
+    if (this.activeTab === 'menu') return this.renderMenuAnd86Tab(drinkItems, archivedDrinkItems);
     if (this.activeTab === 'recipes') return this.renderRecipeStudioTab(drinkItems, recipes);
     if (this.activeTab === 'production') return this.renderPrepAndProductionTab(barBatches);
     if (this.activeTab === 'bds') return this.renderBdsTab(tickets);
@@ -453,8 +460,9 @@ export class BarWorkspaceView {
   }
 
   // --- TAB 2: 🍹 MENU & 86 CONTROL ---
-  renderMenuAnd86Tab(drinkItems) {
+  renderMenuAnd86Tab(drinkItems, archivedDrinkItems = []) {
     // Process items & variants
+    const categories = [...new Set([...(drinkItems || []), ...(archivedDrinkItems || [])].map(item => String(item.category || '').trim().toUpperCase()).filter(Boolean))].sort();
     const items = drinkItems.map(item => {
       let variants = item.variants;
       if (!Array.isArray(variants) || variants.length === 0) {
@@ -504,8 +512,11 @@ export class BarWorkspaceView {
         <!-- SEARCH & CATEGORY FILTER STRIP -->
         <div class="card" style="padding:14px 20px; background:var(--bg-surface-1); border-radius:10px; display:flex; justify-content:space-between; align-items:center;">
           <div style="display:flex; gap:12px; align-items:center; flex:1;">
-            <button id="btn-open-bar-menu-importer" class="btn-primary" style="padding:8px 16px; font-weight:800; font-size:0.85rem; background:linear-gradient(90deg,#ec4899,#8b5cf6); color:#fff; border:none; border-radius:6px; cursor:pointer;">
-              📥 Open Bar Menu Importer (Full Page)
+            <button id="btn-open-bar-menu-importer" class="btn-secondary" style="padding:8px 16px; font-weight:800; font-size:0.85rem;">
+              📥 Import Menu
+            </button>
+            <button id="btn-open-bar-add-item" class="btn-primary" style="padding:8px 16px; font-weight:800; font-size:0.85rem;">
+              ➕ Add Menu Item
             </button>
             <input type="text" placeholder="Search beverage drinks or variants..." style="padding:8px 14px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-size:0.88rem; width:280px;">
           </div>
@@ -514,6 +525,38 @@ export class BarWorkspaceView {
           </div>
         </div>
 
+        ${this.showAddMenuItemForm ? `
+          <form id="form-add-bar-menu-item" class="card" style="padding:18px; background:var(--bg-surface-1); border:1px solid var(--accent-primary); border-radius:10px; display:flex; flex-direction:column; gap:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <h3 style="margin:0;">➕ Add Bar Menu Item</h3>
+              <button type="button" id="btn-cancel-bar-add-item" class="btn-secondary">Cancel</button>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+              <label>Item name<input id="bar-new-item-name" required maxlength="120" style="width:100%; margin-top:5px;"></label>
+              <label>Category<select id="bar-new-item-category" required style="width:100%; margin-top:5px;">${(categories.length ? categories : ['COCKTAILS']).map(category => `<option value="${category}">${category}</option>`).join('')}</select></label>
+            </div>
+            <div style="font-size:0.8rem; color:var(--text-muted);">Configure a base, AC and Non-AC price for every serving variant. Blank AC/Non-AC prices use the base price.</div>
+            <div style="overflow-x:auto;">
+              <table style="width:100%; border-collapse:collapse;">
+                <thead><tr><th>Variant</th><th>Serving ml</th><th>Base ₹</th><th>AC ₹</th><th>Non-AC ₹</th><th></th></tr></thead>
+                <tbody id="bar-new-variants">
+                  <tr class="bar-new-variant-row">
+                    <td><input class="bar-new-variant-name" required value="30 ml"></td>
+                    <td><input class="bar-new-variant-ml" type="number" min="1" value="30"></td>
+                    <td><input class="bar-new-variant-base" type="number" min="0.01" step="0.01" required value="1"></td>
+                    <td><input class="bar-new-variant-ac" type="number" min="0.01" step="0.01" placeholder="Base"></td>
+                    <td><input class="bar-new-variant-nonac" type="number" min="0.01" step="0.01" placeholder="Base"></td>
+                    <td><button type="button" class="btn-remove-bar-variant">Remove</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <button type="button" id="btn-add-bar-variant" class="btn-secondary">+ Add Variant</button>
+              <button type="submit" class="btn-primary">Save & Add to Bar Menu</button>
+            </div>
+          </form>
+        ` : ''}
         <!-- DRINK CATALOG WITH FIRST-CLASS VARIANTS -->
         <div style="display:flex; flex-direction:column; gap:16px;">
           ${items.length > 0 ? items.map(d => `
@@ -582,10 +625,23 @@ export class BarWorkspaceView {
             <div class="card" style="padding:40px; text-align:center; background:var(--bg-surface-1); border-radius:10px; border:1px dashed var(--border-subtle); color:var(--text-muted);">
               <div style="font-size:2.5rem; margin-bottom:8px;">🍹</div>
               <h3 style="margin:0; font-size:1.1rem; color:var(--text-primary);">No Bar Drinks Found in Menu</h3>
-              <p style="margin:4px 0 0; font-size:0.85rem;">Add bar drink menu items in SuperAdmin or Menu Management.</p>
+              <p style="margin:4px 0 0; font-size:0.85rem;">Use Add Menu Item above to create a drink directly in this category.</p>
             </div>
           `}
         </div>
+
+        <section class="card" style="padding:18px; background:var(--bg-surface-1); border:1px solid var(--border-subtle); border-radius:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <h3 style="margin:0;">🗄 Archived Bar Items (${archivedDrinkItems.length})</h3>
+            <span style="font-size:0.8rem; color:var(--text-muted);">Archived items are hidden from waiter ordering</span>
+          </div>
+          ${archivedDrinkItems.length ? archivedDrinkItems.map(item => `
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid var(--border-subtle);">
+              <div><strong>${item.itemName || item.name}</strong><div style="font-size:0.8rem; color:var(--text-muted);">${item.category || 'BAR'} · ${(item.variants || []).length} variants</div></div>
+              <button class="btn-secondary btn-restore-bar-item" data-item-id="${item.id}">Reactivate</button>
+            </div>
+          `).join('') : '<div style="color:var(--text-muted); font-size:0.85rem;">No archived bar items.</div>'}
+        </section>
 
       </div>
     `;
@@ -2343,6 +2399,150 @@ export class BarWorkspaceView {
         const price = btn.dataset.price;
         const status = btn.dataset.status;
         alert(`🍹 DRINK VARIANT INSPECTOR:\n\nDrink: ${itemName}\nVariant: ${variantName}\nPrice: ₹${price}\nStatus: ${status}\nProduction Area: BAR\n\nTo view or edit pour BOMs, navigate to "📖 Recipe Studio" (Tab 3).`);
+      });
+    });
+
+    const btnOpenBarAdd = this.container.querySelector('#btn-open-bar-add-item');
+    if (btnOpenBarAdd) {
+      btnOpenBarAdd.addEventListener('click', () => {
+        this.showAddMenuItemForm = !this.showAddMenuItemForm;
+        this.updateContent();
+      });
+    }
+
+    const btnCancelBarAdd = this.container.querySelector('#btn-cancel-bar-add-item');
+    if (btnCancelBarAdd) {
+      btnCancelBarAdd.addEventListener('click', () => {
+        this.showAddMenuItemForm = false;
+        this.updateContent();
+      });
+    }
+
+    const btnAddBarVariant = this.container.querySelector('#btn-add-bar-variant');
+    if (btnAddBarVariant) {
+      btnAddBarVariant.addEventListener('click', () => {
+        const tbody = this.container.querySelector('#bar-new-variants');
+        if (!tbody) return;
+        const index = tbody.querySelectorAll('.bar-new-variant-row').length + 1;
+        const row = document.createElement('tr');
+        row.className = 'bar-new-variant-row';
+        row.innerHTML = `
+          <td><input class="bar-new-variant-name" required value="Variant ${index}"></td>
+          <td><input class="bar-new-variant-ml" type="number" min="1" value="60"></td>
+          <td><input class="bar-new-variant-base" type="number" min="0.01" step="0.01" required value="1"></td>
+          <td><input class="bar-new-variant-ac" type="number" min="0.01" step="0.01" placeholder="Base"></td>
+          <td><input class="bar-new-variant-nonac" type="number" min="0.01" step="0.01" placeholder="Base"></td>
+          <td><button type="button" class="btn-remove-bar-variant">Remove</button></td>`;
+        tbody.appendChild(row);
+        row.querySelector('.btn-remove-bar-variant')?.addEventListener('click', () => {
+          const rows = this.container.querySelectorAll('.bar-new-variant-row');
+          if (rows.length > 1) row.remove();
+          else alert('At least one serving variant is required.');
+        });
+      });
+    }
+
+    this.container.querySelectorAll('.btn-remove-bar-variant').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const rows = this.container.querySelectorAll('.bar-new-variant-row');
+        if (rows.length > 1) btn.closest('tr')?.remove();
+        else alert('At least one serving variant is required.');
+      });
+    });
+
+    const addBarItemForm = this.container.querySelector('#form-add-bar-menu-item');
+    if (addBarItemForm) {
+      addBarItemForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const submitButton = addBarItemForm.querySelector('button[type="submit"]');
+        const originalSubmitLabel = submitButton?.textContent || 'Save & Add to Bar Menu';
+        const itemName = this.container.querySelector('#bar-new-item-name')?.value.trim();
+        const category = this.container.querySelector('#bar-new-item-category')?.value.trim().toUpperCase();
+        if (!itemName || !category) return;
+        const categoryTemplate = [...this.getBarDrinkMenuItems(), ...this.getArchivedBarDrinkMenuItems()].find(item => String(item.category || '').toUpperCase() === category) || {};
+        const variants = [];
+        this.container.querySelectorAll('.bar-new-variant-row').forEach((row, index) => {
+          const name = row.querySelector('.bar-new-variant-name')?.value.trim();
+          const baseRaw = row.querySelector('.bar-new-variant-base')?.value;
+          const servingSize = Number(row.querySelector('.bar-new-variant-ml')?.value);
+          const base = Number(baseRaw);
+          const acRaw = row.querySelector('.bar-new-variant-ac')?.value ?? '';
+          const nonAcRaw = row.querySelector('.bar-new-variant-nonac')?.value ?? '';
+          const acPrice = acRaw.trim() === '' ? null : Number(acRaw);
+          const nonAcPrice = nonAcRaw.trim() === '' ? null : Number(nonAcRaw);
+          if (!name || !Number.isFinite(base) || base <= 0 || !Number.isFinite(servingSize) || servingSize <= 0
+            || (acPrice !== null && (!Number.isFinite(acPrice) || acPrice <= 0))
+            || (nonAcPrice !== null && (!Number.isFinite(nonAcPrice) || nonAcPrice <= 0))) return;
+          variants.push({
+            id: `bar-${Date.now()}-${index + 1}`,
+            variantId: `bar-${Date.now()}-${index + 1}`,
+            name,
+            variantName: name,
+            servingSize,
+            servingUnit: 'ML',
+            sellingPrice: base,
+            price: base,
+            sellingPriceAC: acPrice,
+            sellingPriceNonAC: nonAcPrice,
+            availabilityStatus: 'AVAILABLE',
+            productionArea: 'BAR'
+          });
+        });
+        if (!variants.length || variants.length !== this.container.querySelectorAll('.bar-new-variant-row').length) {
+          alert('Enter a valid name, serving size and base price for every variant.');
+          return;
+        }
+        if (submitButton) {
+          submitButton.disabled = true;
+          submitButton.textContent = 'Saving to LAN...';
+        }
+        try {
+          const item = await kitchenMenuModel.saveItemAndSync({
+          id: undefined,
+          itemCode: `BAR-${itemName.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36)}-${Date.now().toString(36).toUpperCase()}`,
+          taxProfile: categoryTemplate.taxProfile || categoryTemplate.tax_profile || 'GST_5',
+          taxCategoryCode: categoryTemplate.taxCategoryCode || categoryTemplate.tax_category_code || null,
+          fiscalClassification: categoryTemplate.fiscalClassification || categoryTemplate.fiscal_classification || null,
+          isLiquor: categoryTemplate.isLiquor ?? categoryTemplate.is_liquor ?? false,
+          taxTreatment: categoryTemplate.taxTreatment || categoryTemplate.tax_treatment || null,
+          itemName,
+          category,
+          tenantId: this.currentTenantId,
+          routing: 'BAR',
+          productionArea: 'BAR',
+          availabilityStatus: 'AVAILABLE',
+          lifecycleStatus: 'ACTIVE',
+          variants,
+          hasVariants: true,
+          sellingPrice: variants[0].sellingPrice,
+          sellingPriceAC: variants[0].sellingPriceAC,
+          sellingPriceNonAC: variants[0].sellingPriceNonAC,
+          replaceVariants: true
+          });
+          this.showAddMenuItemForm = false;
+          this.updateContent();
+          alert(`Added ${item.itemName} to ${item.category} with ${variants.length} variants.`);
+        } catch (error) {
+          if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = originalSubmitLabel;
+          }
+          alert(`Unable to save bar menu item to the LAN database: ${error.message || 'Unknown error'}`);
+        }
+      });
+    }
+
+    this.container.querySelectorAll('.btn-restore-bar-item').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('Reactivate this bar item? Its existing variants, prices, tax and recipe links will be preserved.')) return;
+        btn.disabled = true;
+        try {
+          await kitchenMenuModel.restoreItemAndSync(btn.dataset.itemId);
+          this.updateContent();
+        } catch (error) {
+          btn.disabled = false;
+          alert(`Unable to reactivate bar item in the LAN database: ${error.message || 'Unknown error'}`);
+        }
       });
     });
 

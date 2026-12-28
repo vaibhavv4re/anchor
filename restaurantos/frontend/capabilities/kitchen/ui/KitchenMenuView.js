@@ -35,6 +35,7 @@ export class KitchenMenuView {
       dietaryType: 'ALL',
       availabilityStatus: 'ALL',
       showArchived: false,
+      lifecycleStatus: null,
       domain: 'KITCHEN'
     };
 
@@ -101,6 +102,9 @@ export class KitchenMenuView {
               </button>
               <button class="btn-secondary btn-tab-trigger ${this.activeTab === 'import' ? 'active' : ''}" data-tab="import">
                 📥 Import Menu
+              </button>
+              <button class="btn-secondary btn-toggle-archived-menu">
+                ${this.filters.lifecycleStatus === 'ARCHIVED' ? '↩ Show Active Menu' : '🗄 Archived Items'}
               </button>
               <button class="btn-primary btn-open-add-modal">
                 ➕ Add New Dish
@@ -258,8 +262,10 @@ export class KitchenMenuView {
           </td>
           <td>
             <div style="display:flex; gap:6px;">
-              <button class="btn-secondary btn-edit-dish" data-id="${item.id}" style="padding:4px 8px; font-size:0.75rem;">Edit</button>
-              <button class="btn-secondary btn-archive-dish" data-id="${item.id}" style="padding:4px 8px; font-size:0.75rem; color:var(--status-danger);">Archive</button>
+              ${item.lifecycleStatus === 'ARCHIVED'
+                ? `<button class="btn-secondary btn-restore-dish" data-id="${item.id}" style="padding:4px 8px; font-size:0.75rem; color:var(--status-success);">Reactivate</button>`
+                : `<button class="btn-secondary btn-edit-dish" data-id="${item.id}" style="padding:4px 8px; font-size:0.75rem;">Edit</button>
+                   <button class="btn-secondary btn-archive-dish" data-id="${item.id}" style="padding:4px 8px; font-size:0.75rem; color:var(--status-danger);">Archive</button>`}
             </div>
           </td>
         </tr>
@@ -1247,6 +1253,31 @@ export class KitchenMenuView {
           this.editingItem = item;
           this.activeTab = 'edit_dish';
           this.updateContent();
+        }
+      });
+    });
+
+    const archivedToggle = this.container.querySelector('.btn-toggle-archived-menu');
+    if (archivedToggle) {
+      archivedToggle.addEventListener('click', () => {
+        const showingArchived = this.filters.lifecycleStatus === 'ARCHIVED';
+        this.filters.lifecycleStatus = showingArchived ? null : 'ARCHIVED';
+        this.filters.showArchived = !showingArchived;
+        this.activeTab = 'catalog';
+        this.updateContent();
+      });
+    }
+
+    this.container.querySelectorAll('.btn-restore-dish').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (!confirm('Reactivate this dish? Its existing variants, prices and recipe links will be preserved.')) return;
+        btn.disabled = true;
+        try {
+          await kitchenMenuModel.restoreItemAndSync(btn.dataset.id);
+          this.updateContent();
+        } catch (error) {
+          btn.disabled = false;
+          alert(`Unable to reactivate dish in the LAN database: ${error.message || 'Unknown error'}`);
         }
       });
     });

@@ -27,7 +27,7 @@ const PRODUCTION_ROLES = Object.freeze([...MANAGER_ROLES, "role-chef", "role-bar
  */
 export const COLLECTION_PERMISSIONS = Object.freeze({
   // Reference & catalog collections (broad read, restricted write)
-  kitchen_menu_items: { read: ALL_ROLES, create: MANAGER_ROLES, update: Object.freeze([...MANAGER_ROLES, "role-chef"]), delete: ADMIN_ROLES, sensitive: true },
+  kitchen_menu_items: { read: ALL_ROLES, create: PRODUCTION_ROLES, update: PRODUCTION_ROLES, delete: ADMIN_ROLES, sensitive: true },
   dining_areas: { read: ALL_ROLES, create: ADMIN_ROLES, update: ADMIN_ROLES, delete: ADMIN_ROLES, sensitive: true },
   tables_master: { read: ALL_ROLES, create: ADMIN_ROLES, update: MANAGER_ROLES, delete: ADMIN_ROLES, sensitive: true },
   tax_configurations: { read: ALL_ROLES, create: ADMIN_ROLES, update: ADMIN_ROLES, delete: ADMIN_ROLES, sensitive: true },

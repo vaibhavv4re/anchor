@@ -128,8 +128,29 @@ async function loadSessionBillableItems(client, tenantId, sessionId) {
 
   return rawItems.map(it => {
     const m = menuByCode.get(String(it.itemCode || ""));
-    const qty = Number(it.quantity) || 1;
-    const price = Number(it.unitPrice ?? it.price) || 0;
+    const rawQuantity = it.quantity;
+    const qty = rawQuantity === undefined || rawQuantity === null || rawQuantity === "" ? 1 : Number(rawQuantity);
+    const rawPrice = it.unitPrice ?? it.price;
+    const price = Number(rawPrice);
+    const lineRef = it.lineItemId || it.lineId || it.id || it.itemCode || "UNKNOWN";
+    if (rawQuantity === undefined || rawQuantity === null || rawQuantity === "" || !Number.isFinite(qty) || qty <= 0) {
+      const error = new Error(`BILL_LINE_QUANTITY_INVALID:${lineRef}`);
+      error.status = 422;
+      error.code = "BILL_LINE_QUANTITY_INVALID";
+      throw error;
+    }
+    if (rawPrice === undefined || rawPrice === null || rawPrice === "" || !Number.isFinite(price) || price < 0) {
+      const error = new Error(`BILL_LINE_PRICE_INVALID:${lineRef}`);
+      error.status = 422;
+      error.code = "BILL_LINE_PRICE_INVALID";
+      throw error;
+    }
+    if (price === 0 && it.isComplimentary !== true && it.isZeroPriced !== true && !String(it.zeroPriceReason || "").trim()) {
+      const error = new Error(`BILL_LINE_ZERO_PRICE_UNCONFIRMED:${lineRef}`);
+      error.status = 422;
+      error.code = "BILL_LINE_ZERO_PRICE_UNCONFIRMED";
+      throw error;
+    }
     // Carry order-time offer pins through to the bill so discounts are derived
     // from the pinned snapshot, never from a live offer re-evaluation.
     const rawSnaps = it.offerSnapshots || it.offer_snapshots
