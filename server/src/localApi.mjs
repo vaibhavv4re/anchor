@@ -1054,8 +1054,11 @@ export function createLocalApi(database, { realtime = null } = {}) {
     if(request.method==="GET"&&url.pathname==="/api/invoices"){
       const role=normalizeRoleId(actor.role_id);
       if(!["role-cashier","role-retail-manager","role-waiter","role-manager","role-admin","role-owner","role-ca","role-superadmin"].includes(role))return send(response,200,{invoices:[]});
-      const res=await database.query("SELECT id,session_id,bill_revision_id,invoice_number,bill_number,bill_class,grand_total,status,data,created_at FROM anchor_local_invoices WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 200",[actor.tenant_id]);
-      return send(response,200,{invoices:res.rows});
+      const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
+      const pageSize = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("pageSize") || "200", 10) || 200));
+      const res=await database.query("SELECT id,session_id,bill_revision_id,invoice_number,bill_number,bill_class,grand_total,status,data,created_at FROM anchor_local_invoices WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3",[actor.tenant_id,pageSize+1,(page-1)*pageSize]);
+      const invoices=res.rows.slice(0,pageSize);
+      return send(response,200,{invoices,page,pageSize,hasMore:res.rows.length>pageSize});
     }
 
     if(request.method==="POST"&&url.pathname==="/api/invoices"){
@@ -1871,8 +1874,11 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const access=canAccessCollection(actor.role_id,colName,request.method);
       if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
       if(request.method==="GET"){
-        const items=await listCollection(database,actor.tenant_id,colName);
-        return send(response,200,{items:items||[]});
+        const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
+        const pageSize = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("pageSize") || "200", 10) || 200));
+        const rows=await listCollection(database,actor.tenant_id,colName,{limit:pageSize+1,offset:(page-1)*pageSize});
+        const items=(rows||[]).slice(0,pageSize);
+        return send(response,200,{items,page,pageSize,hasMore:(rows||[]).length>pageSize});
       }
       if(request.method==="POST"){
         const body=await readJson(request);
@@ -2197,12 +2203,25 @@ export function createLocalApi(database, { realtime = null } = {}) {
     }
 
     if(request.method==="GET"&&url.pathname==="/api/orders"){
+      const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
+      const pageSize = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("pageSize") || "200", 10) || 200));
+      const offset = (page-1)*pageSize;
       const [ordRes,tktRes,revRes,payRes]=await Promise.all([
-        database.query("SELECT * FROM anchor_local_orders WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 300",[actor.tenant_id]),
-        database.query("SELECT * FROM anchor_local_tickets WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 300",[actor.tenant_id]),
-        database.query("SELECT * FROM anchor_local_bill_revisions WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 300",[actor.tenant_id]),
-        database.query("SELECT * FROM anchor_local_payments WHERE tenant_id=$1 ORDER BY created_at DESC LIMIT 300",[actor.tenant_id])
+        database.query("SELECT * FROM anchor_local_orders WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3",[actor.tenant_id,pageSize+1,offset]),
+        database.query("SELECT * FROM anchor_local_tickets WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3",[actor.tenant_id,pageSize+1,offset]),
+        database.query("SELECT * FROM anchor_local_bill_revisions WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3",[actor.tenant_id,pageSize+1,offset]),
+        database.query("SELECT * FROM anchor_local_payments WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3",[actor.tenant_id,pageSize+1,offset])
       ]);
+      const hasMore = {
+        orders: ordRes.rows.length>pageSize,
+        tickets: tktRes.rows.length>pageSize,
+        billRevisions: revRes.rows.length>pageSize,
+        payments: payRes.rows.length>pageSize
+      };
+      ordRes.rows=ordRes.rows.slice(0,pageSize);
+      tktRes.rows=tktRes.rows.slice(0,pageSize);
+      revRes.rows=revRes.rows.slice(0,pageSize);
+      payRes.rows=payRes.rows.slice(0,pageSize);
       // Self-heal stale embedded tickets/ticket rows against the order lines the
       // waiter served or cancelled, so KDS/BDS/captain stop showing ghost tickets.
       const ticketRowById=new Map(tktRes.rows.map(r=>[String(r.id),{id:r.id,status:r.status,payload:r.payload}]));
@@ -2236,7 +2255,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
           errorLogService.record({level:"WARN",source:"ORDERS",code:"RECONCILE_PERSIST_ERROR",message:err.message,actorId:actor.staff_id,tenantId:actor.tenant_id,error:err});
         });
       }
-      return send(response,200,{orders:ordRes.rows,tickets:tktRes.rows,billRevisions:revRes.rows,payments:payRes.rows});
+      return send(response,200,{orders:ordRes.rows,tickets:tktRes.rows,billRevisions:revRes.rows,payments:payRes.rows,page,pageSize,hasMore});
     }
 
     return send(response,404,{error:"NOT_FOUND"});
