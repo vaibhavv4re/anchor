@@ -60,10 +60,7 @@ class OfflineStore {
     this.AUTHORITATIVE_COLLECTIONS = new Set([
       'orders','tickets','table_sessions','invoices','payments','bill_revisions','commercial_waivers',
       'cash_registers','register_transactions','cancellation_requests','prepared_item_holds',
-      'inventory','inventory_items','stock_balances','stock_movements','stock_operations','stock_counts',
-      'inventory_adjustments','purchase_orders','goods_receipts','supplier_invoices','supplier_payments',
-      'suppliers','supplier_catalog','kitchen_menu_items','menu_categories','menu_item_variants',
-      'tables_master','employees','roles','identities','configuration','devices','attendance'
+      'stock_balances','stock_operations'
     ]);
     // Collections that must NEVER be length-capped: financial + journal rows
     // are append-only evidence and losing them is the core offline data-loss bug.
