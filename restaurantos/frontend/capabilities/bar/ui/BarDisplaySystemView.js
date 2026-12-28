@@ -463,15 +463,12 @@ export class BarDisplaySystemView {
   // USER ACTIONS: ITEM-LEVEL & TICKET-LEVEL BUMP DUALITY
   // =========================================================================
 
-  handleItemAction(ticketId, lineItemId, targetStatus) {
+  async handleItemAction(ticketId, lineItemId, targetStatus) {
     const tenantId = this._getTenantId();
     
     // Authoritative update through orderModel -> productionRoutingEngine -> B-03 consumption on READY
-    orderModel.updateTicketItemStatus(ticketId, lineItemId, targetStatus, tenantId);
-    
-    this.broadcastTicketChange(ticketId, targetStatus, { lineItemId });
-    platformEventBus.publish('ticket:item_status_changed', { ticketId, lineItemId, status: targetStatus });
-    platformEventBus.publish('ticket:status_changed', { ticketId, status: targetStatus });
+    try { await orderModel.updateTicketItemStatus(ticketId, lineItemId, targetStatus, tenantId); this.broadcastTicketChange(ticketId, targetStatus, { lineItemId }); }
+    catch (error) { window.alert('BDS item update was not saved to Supabase: ' + (error?.message || error)); return; }
     
     if (targetStatus === 'READY') {
       this.playChime('READY');
@@ -480,7 +477,7 @@ export class BarDisplaySystemView {
     this.updateContent(false);
   }
 
-  handleTicketAction(ticketId, targetStatus) {
+  async handleTicketAction(ticketId, targetStatus) {
     const tenantId = this._getTenantId();
     const tickets = this.getBarTickets();
     const ticket = tickets.find(t => (t.ticketId === ticketId || t.id === ticketId));
@@ -493,11 +490,8 @@ export class BarDisplaySystemView {
     }
 
     // Authoritative ticket update through orderModel -> productionRoutingEngine
-    orderModel.updateTicketStatus(ticketId, targetStatus, tenantId);
-
-    this.broadcastTicketChange(ticketId, targetStatus);
-    platformEventBus.publish('bot:status_changed', { ticketId, status: targetStatus });
-    platformEventBus.publish('ticket:status_changed', { ticketId, status: targetStatus });
+    try { await orderModel.updateTicketStatus(ticketId, targetStatus, tenantId); this.broadcastTicketChange(ticketId, targetStatus); }
+    catch (error) { window.alert('BDS ticket update was not saved to Supabase: ' + (error?.message || error)); return; }
 
     if (targetStatus === 'READY') {
       this.playChime('READY');
