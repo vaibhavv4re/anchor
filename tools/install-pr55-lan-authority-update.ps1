@@ -9,9 +9,15 @@ $relativeFiles = @(
   "businessos\platform\connectivity\connectivityComponent.js",
   "businessos\platform\connectivity\connectivityManager.js",
   "businessos\platform\ordering\orderModel.js",
-  "businessos\platform\ordering\productionRoutingEngine.js"
+  "businessos\platform\ordering\productionRoutingEngine.js",
+  "server\src\localApi.mjs",
+  "restaurantos\frontend\capabilities\guest_service\ui\ActiveSessionView.js",
+  "restaurantos\frontend\capabilities\order_management\ui\ActiveOrdersWidget.js",
+  "restaurantos\frontend\capabilities\kitchen\ui\KitchenDisplaySystemView.js",
+  "restaurantos\frontend\capabilities\bar\ui\BarDisplaySystemView.js",
+  "restaurantos\frontend\shared\printing\standardPrint.js"
 )
-Write-Host "Anchor PR #55 LAN authority update" -ForegroundColor Cyan
+Write-Host "Anchor PR #55 + waiter table identity update" -ForegroundColor Cyan
 Write-Host "Source: $sourceRoot"
 Write-Host "Target: $InstallRoot"
 if (!(Test-Path -LiteralPath $InstallRoot -PathType Container)) {
@@ -24,7 +30,7 @@ foreach ($relative in $relativeFiles) {
   if (!(Test-Path -LiteralPath $dst -PathType Leaf)) { throw "Target file missing: $dst. No files were changed. Confirm this is the Anchor app source root." }
 }
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-$backup = Join-Path $BackupRoot "pr55-lan-authority-$stamp"
+$backup = Join-Path $BackupRoot "pr55-waiter-table-identity-$stamp"
 New-Item -ItemType Directory -Path $backup -Force | Out-Null
 foreach ($relative in $relativeFiles) {
   $saved = Join-Path $backup $relative
@@ -51,9 +57,9 @@ try {
   throw "Update failed; original files restored from $backup. $($_.Exception.Message)"
 }
 Write-Host ""
-Write-Host "PR #55 files installed and SHA256-verified." -ForegroundColor Green
+Write-Host "Waiter LAN session + canonical table identity update installed and SHA256-verified." -ForegroundColor Green
 Write-Host "Backup: $backup"
 Write-Host "Updated exactly $($relativeFiles.Count) shared application files."
-Write-Host "No database migrations, server code, printing code, or configuration files were changed."
-Write-Host "On each client device, close/reopen the Anchor app and hard-refresh (Ctrl+Shift+R)."
+Write-Host "No database migrations, print-agent code, printer configuration, or application configuration files were changed."
+Write-Host "Restart the Anchor LAN server process, then close/reopen and hard-refresh (Ctrl+Shift+R) on each client device."
 Write-Host "Keep this update unmerged until the real-LAN acceptance tests pass."
