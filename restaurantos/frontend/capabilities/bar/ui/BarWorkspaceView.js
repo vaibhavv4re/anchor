@@ -2434,6 +2434,11 @@ export class BarWorkspaceView {
           <td><input class="bar-new-variant-nonac" type="number" min="0.01" step="0.01" placeholder="Base"></td>
           <td><button type="button" class="btn-remove-bar-variant">Remove</button></td>`;
         tbody.appendChild(row);
+        row.querySelector('.btn-remove-bar-variant')?.addEventListener('click', () => {
+          const rows = this.container.querySelectorAll('.bar-new-variant-row');
+          if (rows.length > 1) row.remove();
+          else alert('At least one serving variant is required.');
+        });
       });
     }
 
