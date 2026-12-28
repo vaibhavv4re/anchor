@@ -131,3 +131,15 @@ test("LAN menu hydration uses the full catalogue endpoint so archived items are 
   assert.match(requestedUrl, /\/api\/menu\/catalog\?/);
   assert.equal(rows[0].lifecycle_status, "ARCHIVED");
 });
+
+test("LAN menu lifecycle columns override stale embedded JSON status", () => {
+  const adapter = new LanDataAdapter({ baseUrl: "http://lan.test", getToken: () => "test-token" });
+  const item = adapter._normalizeRow({
+    id: "menu-archived",
+    lifecycle_status: "ARCHIVED",
+    availability_status: "PAUSED",
+    data: { lifecycleStatus: "ACTIVE", availabilityStatus: "AVAILABLE" }
+  });
+  assert.equal(item.lifecycleStatus, "ARCHIVED");
+  assert.equal(item.availabilityStatus, "PAUSED");
+});
