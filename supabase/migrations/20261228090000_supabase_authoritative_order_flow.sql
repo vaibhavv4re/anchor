@@ -443,6 +443,7 @@ begin
   where cr.tenant_id = v_tenant and cr.register_id = 'CASHIER-01'
     and cr.business_unit = 'RESTAURANT' and cr.status = 'OPEN'
     and p_correlation_id is not null and p_correlation_id <> ''
+  for update
   on conflict (tenant_id, correlation_id, register_id, transaction_type) do nothing;
 
   return pg_catalog.jsonb_build_object(
