@@ -22,3 +22,6 @@ CREATE INDEX IF NOT EXISTS idx_anchor_local_operational_records_tenant_collectio
 
 CREATE INDEX IF NOT EXISTS idx_anchor_local_sessions_tenant_opened_id
   ON anchor_local_table_sessions (tenant_id, opened_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_anchor_local_menu_items_tenant_category_name_id
+  ON anchor_local_menu_items (tenant_id, category, item_name, id);
