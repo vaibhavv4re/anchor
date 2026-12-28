@@ -162,9 +162,13 @@ class CashRegisterModel {
     const tenantId = this._getTenantId(opts.tenantId || (session && session.tenantId));
     const { businessUnit, registerId } = this._ctx(opts, session);
     const dg = this._getDataGateway();
+    const operationKey = 'OPEN-' + tenantId + '-' + businessUnit + '-' + registerId;
     if (dg?.authoritativeMode) await Promise.all(['cash_registers','register_transactions'].map(collection => dg.getCollection(collection, tenantId)));
     const existing = this.getCurrentRegister(tenantId, registerId, businessUnit);
-    if (existing) return { ...existing, idempotentReplay: true };
+    if (existing) {
+      this._clearOperationId(operationKey);
+      return { ...existing, idempotentReplay: true };
+    }
 
     const carry = this.getCarryoverOpening(businessUnit, registerId, tenantId);
     // expectedOpening = what the drawer SHOULD hold at open (carried from last
@@ -203,7 +207,6 @@ class CashRegisterModel {
     };
     let persisted = rec;
     if (dg?.authoritativeMode) {
-      const operationKey = 'OPEN-' + tenantId + '-' + businessUnit + '-' + registerId;
       const operationId = opts.operationId || this._operationId(operationKey, 'OPEN');
       rec.operationId = operationId;
       const response = await dg.rpc('rpc_anchor_open_register', { p_tenant_id: tenantId, p_operation_id: operationId, p_payload: rec });
