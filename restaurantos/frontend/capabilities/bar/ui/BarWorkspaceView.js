@@ -263,7 +263,7 @@ export class BarWorkspaceView {
       <!-- BODY CONTENT MOUNT -->
       <main style="flex:1; padding:24px; overflow-y:auto; background:var(--bg-base);">
         <div style="max-width:1150px; margin:0 auto;">
-          ${this.renderActiveTabBody(tickets, drinkItems, barBatches, recipes, inventoryItems)}
+          ${this.renderActiveTabBody(tickets, drinkItems, barBatches, recipes, inventoryItems, archivedDrinkItems)}
         </div>
       </main>
 
@@ -274,7 +274,7 @@ export class BarWorkspaceView {
     this.bindEvents();
   }
 
-  renderActiveTabBody(tickets, drinkItems, barBatches, recipes, inventoryItems) {
+  renderActiveTabBody(tickets, drinkItems, barBatches, recipes, inventoryItems, archivedDrinkItems = []) {
     if (this.activeTab === 'menu') return this.renderMenuAnd86Tab(drinkItems, archivedDrinkItems);
     if (this.activeTab === 'recipes') return this.renderRecipeStudioTab(drinkItems, recipes);
     if (this.activeTab === 'production') return this.renderPrepAndProductionTab(barBatches);
