@@ -507,6 +507,9 @@ class InvoiceModel {
     // split recovery path; a legacy consolidated invoice remains untouched.
     if (existingInvoice && (!this._hasMixedFiscalSections(knownRevision)
       || sessionInvoices.some(i => !['FOOD', 'BAR'].includes(i.billClass)))) {
+      if (dg?.authoritativeMode && knownRevision) {
+        await billRevisionModel.markRevisionIssued(sessionId, existingInvoice.invoiceNumber || existingInvoice.invoice_number, targetTenantId);
+      }
       return existingInvoice;
     }
 
