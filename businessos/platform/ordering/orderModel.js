@@ -266,31 +266,6 @@ class OrderModel {
       });
     });
 
-    // 2. Merge local standalone tickets
-    localTickets.forEach(t => {
-      if (t && (t.ticketId || t.id)) {
-        const id = t.ticketId || t.id;
-        if (!ticketMap.has(id)) {
-          let tableNumber = t.tableNumber;
-          let tableCode = t.tableCode;
-          let orderNumber = t.orderNumber;
-          if (!tableNumber || !tableCode || !orderNumber) {
-            const parentOrder = orders.find(o => o.id === t.orderId || o.orderId === t.orderId || (Array.isArray(o.tickets) && o.tickets.some(tk => (tk.ticketId || tk.id) === id)));
-            if (parentOrder) {
-              if (!tableNumber) tableNumber = parentOrder.tableNumber;
-              if (!tableCode) tableCode = parentOrder.tableCode || parentOrder.table_code;
-              if (!orderNumber) orderNumber = parentOrder.orderNumber || parentOrder.order_number;
-            }
-          }
-          ticketMap.set(id, {
-            ...t,
-            tableNumber,
-            tableCode,
-            orderNumber
-          });
-        }
-      }
-    });
 
     return Array.from(ticketMap.values()).sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
   }
@@ -313,22 +288,15 @@ class OrderModel {
    * @param {string|null} tenantId
    * @returns {Object|null}
    */
-  updateOrderStatus(orderId, status, tenantId = null) {
-    const order = this.getOrder(orderId, tenantId);
-    if (!order) return null;
-
-    order.orderStatus = status;
-    order.status = status;
-    order.updatedAt = new Date().toISOString();
-
+  async updateOrderStatus(orderId, status, tenantId = null) {
     const dg = this._getDataGateway();
-    if (dg) {
-      dg.update('orders', order.id, order).catch(e => console.warn('[orderModel] Cloud order update error:', e.message));
-    }
-
-    this._broadcastChange('CLOUD_MUTATION', { table: 'orders', operation: 'UPDATE', record: order });
-
-    return order;
+    if (!dg) throw new Error('SUPABASE_REQUIRED: data gateway is unavailable.');
+    const order = await dg.getById('orders', orderId, tenantId);
+    if (!order) return null;
+    const updated = { ...order, orderStatus: status, status, updatedAt: new Date().toISOString() };
+    const saved = await dg.update('orders', order.id || order.orderId, updated);
+    this._broadcastChange('CLOUD_MUTATION', { table: 'orders', operation: 'UPDATE', record: saved || updated });
+    return saved || updated;
   }
 
   /**
