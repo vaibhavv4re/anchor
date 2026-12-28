@@ -134,15 +134,16 @@ export class InventoryConsumptionService {
     item,
     occurredAt = new Date().toISOString(),
     performedBy = 'Chef',
-    correlationId = null
+    correlationId = null,
+    operationId: requestedOperationId = null
   }) {
     if (!orderId || !orderLineId || !item) {
       throw new Error(`[InventoryConsumptionService] Missing required parameters: orderId=${orderId}, orderLineId=${orderLineId}`);
     }
 
     const tId = tenantId || 'tenant_h0qc7wf';
-    const operationId = `cons_${tId}_${orderId}_${orderLineId}`;
-    const corrId = correlationId || `corr_${orderId}_${orderLineId}`;
+    const operationId = requestedOperationId || `cons_${tId}_${orderId}_${orderLineId}`;
+    const corrId = correlationId || operationId;
     const dg = this._getDataGateway();
     if (dg?.authoritativeMode) {
       await Promise.all(['stock_balances','kitchen_menu_items','recipes','inventory_items','storage_locations'].map(collection => dg.getCollection(collection, tId)));
@@ -628,15 +629,16 @@ export class InventoryConsumptionService {
     orderLineId,
     reason = 'ORDER_ITEM_VOIDED',
     occurredAt = new Date().toISOString(),
-    performedBy = 'System'
+    performedBy = 'System',
+    originalOperationId: requestedOriginalOperationId = null
   }) {
     if (!orderId || !orderLineId) {
       throw new Error(`[InventoryConsumptionService] Missing orderId or orderLineId for reversal.`);
     }
 
     const tId = tenantId || 'tenant_h0qc7wf';
-    const operationId = `rev_${tId}_${orderId}_${orderLineId}`;
-    const origOperationId = `cons_${tId}_${orderId}_${orderLineId}`;
+    const origOperationId = requestedOriginalOperationId || `cons_${tId}_${orderId}_${orderLineId}`;
+    const operationId = `rev_${origOperationId}`;
     const dg = this._getDataGateway();
 
     // 1. Attempt PostgreSQL RPC
@@ -654,6 +656,7 @@ export class InventoryConsumptionService {
         const rpcRes = await dg.rpc('rpc_reverse_sale_consumption', rpcPayload);
         if (rpcRes && rpcRes.success && rpcRes.data && rpcRes.data.success !== false) {
           const resData = rpcRes.data;
+          await dg.getCollection('stock_operations', tId);
           console.log(`[InventoryConsumptionService] PostgreSQL RPC rpc_reverse_sale_consumption success:`, resData);
 
           // Update local cache and offline store from reversed transactions
