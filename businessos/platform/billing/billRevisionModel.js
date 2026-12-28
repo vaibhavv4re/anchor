@@ -376,7 +376,7 @@ class BillRevisionModel {
    * Mark latest revision recalled by Cashier.
    * STRICT GUARD: Cannot recall if tax invoice is already ISSUED.
    */
-  markRevisionRecalled(sessionId, reason = 'Waiter Item Modification', actorId = 'CASHIER', tenantId = null) {
+  async markRevisionRecalled(sessionId, reason = 'Waiter Item Modification', actorId = 'CASHIER', tenantId = null) {
     const latest = this.getLatestRevisionForSession(sessionId, tenantId);
     if (!latest) return { success: false, error: 'No bill revision found for session' };
 
@@ -384,15 +384,26 @@ class BillRevisionModel {
       return { success: false, error: 'Cannot recall bill after tax invoice has been issued. Invoice INV is locked.' };
     }
 
+    const updated = {
+      ...latest,
+      revisionStatus: 'RECALLED',
+      revision_status: 'RECALLED',
+      status: 'RECALLED',
+      recallReason: reason,
+      updatedAt: new Date().toISOString()
+    };
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) {
+      const saved = await dg.update('bill_revisions', latest.id || latest.revisionId, updated);
+      return { success: true, revision: saved || updated };
+    }
     const all = offlineStore.getCollection('bill_revisions') || [];
     const idx = all.findIndex(r => r.id === latest.id || r.revisionId === latest.id);
     if (idx >= 0) {
-      all[idx].revisionStatus = 'RECALLED';
-      all[idx].status = 'RECALLED';
-      all[idx].recallReason = reason;
-      all[idx].updatedAt = new Date().toISOString();
+      all[idx] = updated;
       offlineStore.setCollection('bill_revisions', all);
-      return { success: true, revision: all[idx] };
+      if (dg?.update) await dg.update('bill_revisions', latest.id || latest.revisionId, updated);
+      return { success: true, revision: updated };
     }
     return { success: false, error: 'Revision not found' };
   }
@@ -400,29 +411,28 @@ class BillRevisionModel {
   /**
    * Update revision status upon invoice issuance
    */
-  markRevisionIssued(sessionId, invoiceNumber, tenantId = null) {
+  async markRevisionIssued(sessionId, invoiceNumber, tenantId = null) {
     const latest = this.getLatestRevisionForSession(sessionId, tenantId);
     if (!latest) return null;
 
+    const updated = {
+      ...latest,
+      revisionStatus: 'ACCEPTED', revision_status: 'ACCEPTED',
+      invoiceStatus: 'ISSUED', invoice_status: 'ISSUED',
+      status: 'ISSUED', invoiceNumber, invoice_number: invoiceNumber,
+      updatedAt: new Date().toISOString()
+    };
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) {
+      return await dg.update('bill_revisions', latest.id || latest.revisionId, updated) || updated;
+    }
     const all = offlineStore.getCollection('bill_revisions') || [];
     const idx = all.findIndex(r => r.id === latest.id || r.revisionId === latest.id);
     if (idx >= 0) {
-      all[idx].revisionStatus = 'ACCEPTED';
-      all[idx].revision_status = 'ACCEPTED';
-      all[idx].invoiceStatus = 'ISSUED';
-      all[idx].invoice_status = 'ISSUED';
-      all[idx].status = 'ISSUED';
-      all[idx].invoiceNumber = invoiceNumber;
-      all[idx].invoice_number = invoiceNumber;
-      all[idx].updatedAt = new Date().toISOString();
+      all[idx] = updated;
       offlineStore.setCollection('bill_revisions', all);
-
-      const dg = this._getDataGateway();
-      if (dg) {
-        dg.update('bill_revisions', all[idx].id || all[idx].revisionId, all[idx])
-          .catch(e => console.warn('[billRevisionModel] Cloud revision issued sync error:', e.message));
-      }
-      return all[idx];
+      if (dg?.update) await dg.update('bill_revisions', latest.id || latest.revisionId, updated);
+      return updated;
     }
     return null;
   }
