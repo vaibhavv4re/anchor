@@ -1,4 +1,4 @@
--- LAN pagination support: deterministic tenant-scoped keyset ordering indexes.
+-- LAN pagination support: deterministic tenant-scoped paginated ordering indexes.
 -- Queries currently use bounded page/offset pagination; these indexes keep page reads
 -- predictable as local transaction history grows. Additive and safe to re-run.
 
