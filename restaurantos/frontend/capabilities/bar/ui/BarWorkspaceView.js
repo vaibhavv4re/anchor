@@ -219,6 +219,7 @@ export class BarWorkspaceView {
     const tickets = this.getBarTickets();
     const user = sessionUser || { name: 'Sibu', role: 'Bartender' };
     const drinkItems = this.getBarDrinkMenuItems();
+    this.currentTenantId = sessionUser?.tenantId || drinkItems.find(item => item.tenantId || item.tenant_id)?.tenantId || drinkItems.find(item => item.tenant_id)?.tenant_id || 'tenant_h0qc7wf';
     const archivedDrinkItems = this.getArchivedBarDrinkMenuItems();
     const recipes = this.getBarRecipes();
     const inventoryItems = this.getBarInventoryItems();
@@ -2397,6 +2398,118 @@ export class BarWorkspaceView {
         const price = btn.dataset.price;
         const status = btn.dataset.status;
         alert(`🍹 DRINK VARIANT INSPECTOR:\n\nDrink: ${itemName}\nVariant: ${variantName}\nPrice: ₹${price}\nStatus: ${status}\nProduction Area: BAR\n\nTo view or edit pour BOMs, navigate to "📖 Recipe Studio" (Tab 3).`);
+      });
+    });
+
+    const btnOpenBarAdd = this.container.querySelector('#btn-open-bar-add-item');
+    if (btnOpenBarAdd) {
+      btnOpenBarAdd.addEventListener('click', () => {
+        this.showAddMenuItemForm = !this.showAddMenuItemForm;
+        this.updateContent();
+      });
+    }
+
+    const btnCancelBarAdd = this.container.querySelector('#btn-cancel-bar-add-item');
+    if (btnCancelBarAdd) {
+      btnCancelBarAdd.addEventListener('click', () => {
+        this.showAddMenuItemForm = false;
+        this.updateContent();
+      });
+    }
+
+    const btnAddBarVariant = this.container.querySelector('#btn-add-bar-variant');
+    if (btnAddBarVariant) {
+      btnAddBarVariant.addEventListener('click', () => {
+        const tbody = this.container.querySelector('#bar-new-variants');
+        if (!tbody) return;
+        const index = tbody.querySelectorAll('.bar-new-variant-row').length + 1;
+        const row = document.createElement('tr');
+        row.className = 'bar-new-variant-row';
+        row.innerHTML = `
+          <td><input class="bar-new-variant-name" required value="Variant ${index}"></td>
+          <td><input class="bar-new-variant-ml" type="number" min="1" value="60"></td>
+          <td><input class="bar-new-variant-base" type="number" min="0" step="0.01" required value="0"></td>
+          <td><input class="bar-new-variant-ac" type="number" min="0" step="0.01" placeholder="Base"></td>
+          <td><input class="bar-new-variant-nonac" type="number" min="0" step="0.01" placeholder="Base"></td>
+          <td><button type="button" class="btn-remove-bar-variant">Remove</button></td>`;
+        tbody.appendChild(row);
+      });
+    }
+
+    this.container.querySelectorAll('.btn-remove-bar-variant').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const rows = this.container.querySelectorAll('.bar-new-variant-row');
+        if (rows.length > 1) btn.closest('tr')?.remove();
+        else alert('At least one serving variant is required.');
+      });
+    });
+
+    const addBarItemForm = this.container.querySelector('#form-add-bar-menu-item');
+    if (addBarItemForm) {
+      addBarItemForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const itemName = this.container.querySelector('#bar-new-item-name')?.value.trim();
+        const category = this.container.querySelector('#bar-new-item-category')?.value.trim().toUpperCase();
+        if (!itemName || !category) return;
+        const categoryTemplate = this.getBarDrinkMenuItems().find(item => String(item.category || '').toUpperCase() === category) || {};
+        const variants = [];
+        this.container.querySelectorAll('.bar-new-variant-row').forEach((row, index) => {
+          const name = row.querySelector('.bar-new-variant-name')?.value.trim();
+          const baseRaw = row.querySelector('.bar-new-variant-base')?.value;
+          const servingSize = Number(row.querySelector('.bar-new-variant-ml')?.value);
+          const base = Number(baseRaw);
+          const acRaw = row.querySelector('.bar-new-variant-ac')?.value ?? '';
+          const nonAcRaw = row.querySelector('.bar-new-variant-nonac')?.value ?? '';
+          if (!name || !Number.isFinite(base) || base < 0 || !Number.isFinite(servingSize) || servingSize <= 0) return;
+          variants.push({
+            id: `bar-${Date.now()}-${index + 1}`,
+            variantId: `bar-${Date.now()}-${index + 1}`,
+            name,
+            variantName: name,
+            servingSize,
+            servingUnit: 'ML',
+            sellingPrice: base,
+            price: base,
+            sellingPriceAC: acRaw.trim() === '' ? null : Number(acRaw),
+            sellingPriceNonAC: nonAcRaw.trim() === '' ? null : Number(nonAcRaw),
+            availabilityStatus: 'AVAILABLE',
+            productionArea: 'BAR'
+          });
+        });
+        if (!variants.length || variants.length !== this.container.querySelectorAll('.bar-new-variant-row').length) {
+          alert('Enter a valid name, serving size and base price for every variant.');
+          return;
+        }
+        const item = kitchenMenuModel.saveItem({
+          ...categoryTemplate,
+          id: undefined,
+          itemCode: undefined,
+          itemName,
+          category,
+          tenantId: this.currentTenantId,
+          routing: 'BAR',
+          productionArea: 'BAR',
+          availabilityStatus: 'AVAILABLE',
+          lifecycleStatus: 'ACTIVE',
+          variants,
+          hasVariants: true,
+          sellingPrice: variants[0].sellingPrice,
+          sellingPriceAC: variants[0].sellingPriceAC,
+          sellingPriceNonAC: variants[0].sellingPriceNonAC,
+          replaceVariants: true
+        });
+        this.showAddMenuItemForm = false;
+        this.updateContent();
+        alert(`Added ${item.itemName} to ${item.category} with ${variants.length} variants.`);
+      });
+    }
+
+    this.container.querySelectorAll('.btn-restore-bar-item').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (confirm('Reactivate this bar item? Its existing variants, prices, tax and recipe links will be preserved.')) {
+          kitchenMenuModel.restoreItem(btn.dataset.itemId);
+          this.updateContent();
+        }
       });
     });
 
