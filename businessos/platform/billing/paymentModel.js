@@ -208,7 +208,8 @@ class PaymentModel {
     };
 
     if (dg?.authoritativeMode) {
-      const response = await dg.rpc('rpc_record_payment', {
+      paymentRecord.revisionId = latestRevision?.id || latestRevision?.revisionId || null;
+      const response = await dg.rpc('rpc_anchor_settle_payment', {
         p_tenant_id: targetTenantId,
         p_session_id: sessionId,
         p_invoice_number: issuedInvoiceNo,
@@ -218,12 +219,17 @@ class PaymentModel {
         p_payload: paymentRecord
       });
       const data = response.data || {};
-      if (data.success !== true || !(data.id || data.paymentId)) throw new Error(data.error || 'PAYMENT_NOT_CONFIRMED_BY_SUPABASE');
-      await dg.getCollection('payments', targetTenantId);
+      const paymentIdFromServer = data.payment?.id || data.payment?.paymentId || data.id || data.paymentId;
+      if (data.success !== true || !paymentIdFromServer) throw new Error(data.error || 'PAYMENT_NOT_CONFIRMED_BY_SUPABASE');
+      await Promise.all([
+        dg.getCollection('payments', targetTenantId),
+        dg.getCollection('bill_revisions', targetTenantId),
+        dg.getCollection('table_sessions', targetTenantId),
+        dg.getCollection('register_transactions', targetTenantId)
+      ]);
       const savedPayment = this.getAllPayments(targetTenantId).find(row =>
-        row.id === (data.id || data.paymentId) || row.correlationId === cid || row.correlation_id === cid);
+        row.id === paymentIdFromServer || row.correlationId === cid || row.correlation_id === cid);
       if (!savedPayment) throw new Error('PAYMENT_COMMITTED_BUT_NOT_READABLE');
-      await billRevisionModel.markRevisionPaid(sessionId, targetTenantId);
       await cashRegisterModel.registerSaleAuthoritative({
         tenantId: targetTenantId, businessUnit: 'RESTAURANT', registerId: 'CASHIER-01',
         amount: savedPayment.amount, paymentMethod: savedPayment.paymentMethod || savedPayment.payment_method,
