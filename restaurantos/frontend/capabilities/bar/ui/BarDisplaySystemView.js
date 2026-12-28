@@ -467,7 +467,7 @@ export class BarDisplaySystemView {
     const tenantId = this._getTenantId();
     
     // Authoritative update through orderModel -> productionRoutingEngine -> B-03 consumption on READY
-    try { await orderModel.updateTicketItemStatus(ticketId, lineItemId, targetStatus, tenantId); this.broadcastTicketChange(ticketId, targetStatus, { lineItemId }); }
+    try { const result = await orderModel.updateTicketItemStatus(ticketId, lineItemId, targetStatus, tenantId); this.broadcastTicketChange(ticketId, targetStatus, { lineItemId }); if (result?.inventoryErrors?.length) window.alert('Bar item status was saved to Supabase, but inventory follow-up needs attention: ' + result.inventoryErrors.join('; ')); }
     catch (error) { window.alert('BDS item update was not saved to Supabase: ' + (error?.message || error)); return; }
     
     if (targetStatus === 'READY') {
