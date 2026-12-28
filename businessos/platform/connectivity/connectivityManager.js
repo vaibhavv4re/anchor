@@ -283,39 +283,14 @@ export class ConnectivityManager {
   }
 
   notifySyncStart() {
-    // Offline replay is disabled in the authoritative branch; a live Supabase
-    // read is connectivity, not a queued background sync operation.
-    return;
-    if (this.networkState === NetworkStates.ONLINE) {
-      this.syncState = SyncStates.SYNCING;
-      this._notifyListeners(PlatformEventTypes.SYNC_STATUS_CHANGED);
-    }
+    // No offline replay or background sync queue exists in this branch.
   }
 
-  notifySyncComplete(opts = {}) {
-    const { success = true, timestamp = null, pendingCount = 0 } = opts;
+  notifySyncComplete({ timestamp = null } = {}) {
     this.syncState = SyncStates.IDLE;
     this.dataSource = this.networkState === NetworkStates.ONLINE ? DataSources.SUPABASE : DataSources.LOCAL_CACHE;
     this.pendingSyncCount = 0;
     if (timestamp) this.lastCloudSyncTimestamp = timestamp;
-    this._notifyListeners();
-    return;
-
-    if (this.networkState === NetworkStates.OFFLINE) {
-      this.syncState = SyncStates.IDLE;
-      this.dataSource = DataSources.LOCAL_CACHE;
-    } else if (success) {
-      this.syncState = SyncStates.IDLE;
-      this.dataSource = DataSources.SUPABASE;
-      if (timestamp) {
-        this.lastCloudSyncTimestamp = timestamp;
-      }
-    } else {
-      this.syncState = SyncStates.SYNC_ATTENTION;
-      this.dataSource = DataSources.SUPABASE;
-    }
-
-    this.pendingSyncCount = pendingCount;
     this._notifyListeners();
   }
 
