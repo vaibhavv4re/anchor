@@ -33,7 +33,7 @@ const params = {
   tenantId, operationId: 'waiver-operation-1'
 };
 
-test('records a partial-payment balance waiver without changing invoice value', () => {
+test('records a partial-payment balance waiver without changing invoice value', async () => {
   seed();
   const waiver = commercialWaiverModel.recordWaiver(params);
   assert.equal(waiver.amount, 362.09);
