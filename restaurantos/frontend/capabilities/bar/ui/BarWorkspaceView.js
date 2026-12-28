@@ -2482,9 +2482,13 @@ export class BarWorkspaceView {
           return;
         }
         const item = kitchenMenuModel.saveItem({
-          ...categoryTemplate,
           id: undefined,
           itemCode: `BAR-${itemName.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36)}-${Date.now().toString(36).toUpperCase()}`,
+          taxProfile: categoryTemplate.taxProfile || categoryTemplate.tax_profile || 'GST_5',
+          taxCategoryCode: categoryTemplate.taxCategoryCode || categoryTemplate.tax_category_code || null,
+          fiscalClassification: categoryTemplate.fiscalClassification || categoryTemplate.fiscal_classification || null,
+          isLiquor: categoryTemplate.isLiquor ?? categoryTemplate.is_liquor ?? false,
+          taxTreatment: categoryTemplate.taxTreatment || categoryTemplate.tax_treatment || null,
           itemName,
           category,
           tenantId: this.currentTenantId,
