@@ -1976,6 +1976,7 @@ export class CashierWorkspaceView {
   }
 
   openPaymentModal(sessionId) {
+    const paymentSettlementId = 'SET-' + sessionId + '-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
     if (this.hasCriticalBillingReadError()) {
       alert('Bill data could not be verified against the server. Refresh the Cashier workspace before recording payment.');
       return;
@@ -2273,16 +2274,16 @@ export class CashierWorkspaceView {
             });
           }
           paymentRecords = splitMode
-            ? await paymentModel.recordPaymentBatch({ sessionId, invoiceNumber: invoiceNo, expectedAmount: amount, entries: splitEntries, receivedBy: cashierId, receivedByName: cashierName })
-            : [await paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount: collectedNow, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName })];
+            ? await paymentModel.recordPaymentBatch({ sessionId, invoiceNumber: invoiceNo, expectedAmount: amount, entries: splitEntries, receivedBy: cashierId, receivedByName: cashierName, settlementId: paymentSettlementId })
+            : [await paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount: collectedNow, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName, correlationId: paymentSettlementId + '-1', operationId: paymentSettlementId + '-1', settlementId: paymentSettlementId })];
           if (waiveRemaining) {
             const tenant = tenantModel.getPrimaryTenant() || {};
-            commercialWaiverModel.recordWaiver({
+            await commercialWaiverModel.recordWaiver({
               sessionId, amount: waiverAmount, reason: waiverReason,
               invoiceNumbers: [invoiceNo, barInvoiceNo].filter(Boolean),
               billNumber: latestRev && latestRev.billNumber,
               cashierId, cashierName, tenantId: tenant.tenantId,
-              operationId: 'WVR-' + sessionId + '-' + Date.now()
+              operationId: paymentSettlementId + '-WAIVER'
             });
             await billRevisionModel.markRevisionPaid(sessionId, tenant.tenantId);
             sessionAuditModel.logEvent({
