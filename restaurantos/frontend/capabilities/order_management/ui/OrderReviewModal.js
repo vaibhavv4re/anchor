@@ -116,7 +116,7 @@ export class OrderReviewModal {
 
           // Create once only. If cloud sync fails, retry the same order rather
           // than publishing a second order:confirmed event or duplicating KOT/BOT.
-          this.pendingOrder = orderModel.createOrder({
+          this.pendingOrder = await orderModel.createOrder({
             sessionId: this.sessionId,
             tableNumber: this.tableNumber,
             tableCode: this.tableCode,
