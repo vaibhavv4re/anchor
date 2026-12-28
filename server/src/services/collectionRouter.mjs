@@ -23,7 +23,7 @@ export const SUPPORTED_COLLECTIONS = new Set([
 
 export async function listCollection(db, tenantId, name, options = {}) {
   if (!SUPPORTED_COLLECTIONS.has(name)) return null;
-  const limit = Math.min(500, Math.max(1, Number.parseInt(options.limit, 10) || 200));
+  const limit = Math.min(501, Math.max(1, Number.parseInt(options.limit, 10) || 200));
   const offset = Math.max(0, Number.parseInt(options.offset, 10) || 0);
   if (OPERATIONAL_COLLECTIONS.has(name)) {
     const r = await db.query(
