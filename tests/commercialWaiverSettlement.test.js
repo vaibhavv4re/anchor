@@ -35,7 +35,7 @@ const params = {
 
 test('records a partial-payment balance waiver without changing invoice value', async () => {
   seed();
-  const waiver = commercialWaiverModel.recordWaiver(params);
+  const waiver = await commercialWaiverModel.recordWaiver(params);
   assert.equal(waiver.amount, 362.09);
   assert.equal(waiver.reason, 'Customer service recovery');
   assert.equal(waiver.cashierName, 'Test Cashier');
@@ -52,32 +52,32 @@ test('records a partial-payment balance waiver without changing invoice value', 
   assert.equal(session.paymentStatus, 'SETTLED_WITH_WAIVER');
 });
 
-test('requires a reason and cashier identity', () => {
+test('requires a reason and cashier identity', async () => {
   seed();
-  assert.throws(() => commercialWaiverModel.recordWaiver({ ...params, reason: '' }), /WAIVER_REASON_REQUIRED/);
-  assert.throws(() => commercialWaiverModel.recordWaiver({ ...params, cashierId: null }), /WAIVER_CASHIER_REQUIRED/);
+  await assert.rejects(commercialWaiverModel.recordWaiver({ ...params, reason: '' }), /WAIVER_REASON_REQUIRED/);
+  await assert.rejects(commercialWaiverModel.recordWaiver({ ...params, cashierId: null }), /WAIVER_CASHIER_REQUIRED/);
 });
 
-test('rejects waivers greater than the remaining balance', () => {
+test('rejects waivers greater than the remaining balance', async () => {
   seed();
-  assert.throws(() => commercialWaiverModel.recordWaiver({ ...params, amount: 362.10 }), /WAIVER_EXCEEDS_OUTSTANDING_BALANCE/);
+  await assert.rejects(commercialWaiverModel.recordWaiver({ ...params, amount: 362.10 }), /WAIVER_EXCEEDS_OUTSTANDING_BALANCE/);
 });
 
-test('is idempotent for the same operation id', () => {
+test('is idempotent for the same operation id', async () => {
   seed();
-  const first = commercialWaiverModel.recordWaiver(params);
-  const replay = commercialWaiverModel.recordWaiver(params);
+  const first = await commercialWaiverModel.recordWaiver(params);
+  const replay = await commercialWaiverModel.recordWaiver(params);
   assert.equal(replay.id, first.id);
   assert.equal(commercialWaiverModel.getForSession(sessionId, tenantId).length, 1);
 });
 
-test('does not permit a waiver before an invoice is issued', () => {
+test('does not permit a waiver before an invoice is issued', async () => {
   seed();
   const revisions = offlineStore.getCollection('bill_revisions');
   revisions[0].invoiceStatus = 'PENDING';
   revisions[0].invoiceNumber = null;
   offlineStore.setCollection('bill_revisions', revisions);
-  assert.throws(() => commercialWaiverModel.recordWaiver(params), /WAIVER_REQUIRES_ISSUED_INVOICE/);
+  await assert.rejects(commercialWaiverModel.recordWaiver(params), /WAIVER_REQUIRES_ISSUED_INVOICE/);
 });
 
 
