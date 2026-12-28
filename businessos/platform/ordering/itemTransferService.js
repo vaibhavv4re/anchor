@@ -146,7 +146,6 @@ class ItemTransferService {
     const updatedSession = await sessionModel.updateSession(sessionId, updates, targetTenantId);
     if (!updatedSession) return { success: false, error: 'SESSION_UPDATE_FAILED' };
 
-    const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
     const orders = orderModel.getOrdersForSession(sessionId, targetTenantId);
     const changedOrders = [];
     for (const order of orders) {
