@@ -18,9 +18,9 @@ function resetOperationalCollections() {
   offlineStore.setCollection('order_drafts', {});
 }
 
-test('cashier emergency bill revision appears in waiter session projection without order rows', () => {
+test('cashier emergency bill revision appears in waiter session projection without order rows', async () => {
   resetOperationalCollections();
-  const session = sessionModel.createSession({ tableNumber: 91, tenantId, assignedWaiterId: 'cashier-test' });
+  const session = await sessionModel.createSession({ tableNumber: 91, tenantId, assignedWaiterId: 'cashier-test' });
   const revision = billRevisionModel.createRevision({
     sessionId: session.id,
     tenantId,
@@ -45,14 +45,14 @@ test('cashier emergency bill revision appears in waiter session projection witho
   assert.equal(projection.grandTotal, revision.grandTotal);
 });
 
-test('waiter can close a mistaken empty session and draft sessions remain protected', () => {
+test('waiter can close a mistaken empty session and draft sessions remain protected', async () => {
   resetOperationalCollections();
-  const empty = sessionModel.createSession({ tableNumber: 92, tenantId, assignedWaiterId: 'waiter-test' });
+  const empty = await sessionModel.createSession({ tableNumber: 92, tenantId, assignedWaiterId: 'waiter-test' });
   const closed = sessionStateMachine.transitionMilestone(empty.id, SessionMilestones.CLOSED, 'WAITER');
   assert.equal(closed.success, true);
   assert.equal(sessionModel.getSession(empty.id, tenantId).status, 'CLOSED');
 
-  const drafted = sessionModel.createSession({ tableNumber: 93, tenantId, assignedWaiterId: 'waiter-test' });
+  const drafted = await sessionModel.createSession({ tableNumber: 93, tenantId, assignedWaiterId: 'waiter-test' });
   offlineStore.setCollection('order_drafts', {
     [drafted.id]: { items: [{ itemId: 'draft-1', name: 'Unsent dish', quantity: 1 }] }
   });
@@ -62,9 +62,9 @@ test('waiter can close a mistaken empty session and draft sessions remain protec
   assert.equal(sessionModel.getSession(drafted.id, tenantId).status, 'GUESTS_SEATED');
 });
 
-test('empty-session close allows empty or fully cancelled historical orders without deleting history', () => {
+test('empty-session close allows empty or fully cancelled historical orders without deleting history', async () => {
   resetOperationalCollections();
-  const emptyOrderSession = sessionModel.createSession({ tableNumber: 94, tenantId, assignedWaiterId: 'waiter-test' });
+  const emptyOrderSession = await sessionModel.createSession({ tableNumber: 94, tenantId, assignedWaiterId: 'waiter-test' });
   const emptyOrder = { id: 'order-empty', sessionId: emptyOrderSession.id, tenantId, items: [], subtotal: 130 };
   offlineStore.setCollection('orders', [emptyOrder]);
   const emptyOrderClose = sessionStateMachine.transitionMilestone(emptyOrderSession.id, SessionMilestones.CLOSED, 'WAITER');
@@ -72,7 +72,7 @@ test('empty-session close allows empty or fully cancelled historical orders with
   assert.equal(offlineStore.getCollection('orders').some(row => row.id === 'order-empty'), true);
 
   resetOperationalCollections();
-  const cancelledSession = sessionModel.createSession({ tableNumber: 96, tenantId, assignedWaiterId: 'waiter-test' });
+  const cancelledSession = await sessionModel.createSession({ tableNumber: 96, tenantId, assignedWaiterId: 'waiter-test' });
   offlineStore.setCollection('orders', [{
     id: 'order-cancelled', sessionId: cancelledSession.id, tenantId, subtotal: 130,
     items: [{ lineItemId: 'line-cancelled', name: 'Cancelled dish', price: 130, quantity: 1, itemStatus: 'CANCELLED' }]
@@ -87,9 +87,9 @@ test('empty-session close allows empty or fully cancelled historical orders with
   assert.equal(offlineStore.getCollection('tickets').length, 1, 'historical ticket row must be retained');
 });
 
-test('empty-session close remains blocked by active order or ticket items', () => {
+test('empty-session close remains blocked by active order or ticket items', async () => {
   resetOperationalCollections();
-  const ordered = sessionModel.createSession({ tableNumber: 97, tenantId, assignedWaiterId: 'waiter-test' });
+  const ordered = await sessionModel.createSession({ tableNumber: 97, tenantId, assignedWaiterId: 'waiter-test' });
   offlineStore.setCollection('orders', [{
     id: 'order-active', sessionId: ordered.id, tenantId,
     items: [{ lineItemId: 'line-active', name: 'Live dish', price: 100, quantity: 1, itemStatus: 'QUEUED' }]
@@ -99,7 +99,7 @@ test('empty-session close remains blocked by active order or ticket items', () =
   assert.match(blockedOrder.error, /active order items/i);
 
   resetOperationalCollections();
-  const ticketed = sessionModel.createSession({ tableNumber: 98, tenantId, assignedWaiterId: 'waiter-test' });
+  const ticketed = await sessionModel.createSession({ tableNumber: 98, tenantId, assignedWaiterId: 'waiter-test' });
   offlineStore.setCollection('tickets', [{
     id: 'ticket-active', sessionId: ticketed.id, tenantId, status: 'QUEUED',
     items: [{ lineItemId: 'line-ticket', name: 'Kitchen dish', itemStatus: 'PREPARING' }]
@@ -109,9 +109,9 @@ test('empty-session close remains blocked by active order or ticket items', () =
   assert.match(blockedTicket.error, /active KOT\/BOT items/i);
 });
 
-test('empty-session close remains blocked when bill revisions, invoices or payments exist', () => {
+test('empty-session close remains blocked when bill revisions, invoices or payments exist', async () => {
   resetOperationalCollections();
-  const billed = sessionModel.createSession({ tableNumber: 95, tenantId, assignedWaiterId: 'waiter-test' });
+  const billed = await sessionModel.createSession({ tableNumber: 95, tenantId, assignedWaiterId: 'waiter-test' });
   billRevisionModel.createRevision({
     sessionId: billed.id, tenantId, tableNumber: 95, tableCode: billed.tableCode,
     items: [{ itemId: 'bill-1', name: 'Already billed', category: 'FOOD', price: 100, quantity: 1 }],
@@ -122,19 +122,19 @@ test('empty-session close remains blocked when bill revisions, invoices or payme
   assert.match(blockedBill.error, /bill revision/i);
 
   resetOperationalCollections();
-  const invoiced = sessionModel.createSession({ tableNumber: 99, tenantId, assignedWaiterId: 'waiter-test' });
+  const invoiced = await sessionModel.createSession({ tableNumber: 99, tenantId, assignedWaiterId: 'waiter-test' });
   offlineStore.setCollection('invoices', [{ id: 'invoice-1', sessionId: invoiced.id, tenantId }]);
   assert.match(sessionStateMachine.transitionMilestone(invoiced.id, SessionMilestones.CLOSED, 'WAITER').error, /invoice/i);
 
   resetOperationalCollections();
-  const paidActivity = sessionModel.createSession({ tableNumber: 100, tenantId, assignedWaiterId: 'waiter-test' });
+  const paidActivity = await sessionModel.createSession({ tableNumber: 100, tenantId, assignedWaiterId: 'waiter-test' });
   offlineStore.setCollection('payments', [{ id: 'payment-1', sessionId: paidActivity.id, tenantId }]);
   assert.match(sessionStateMachine.transitionMilestone(paidActivity.id, SessionMilestones.CLOSED, 'WAITER').error, /payment activity/i);
 });
 
-test('stale order header subtotal is not shown when no billable item lines remain', () => {
+test('stale order header subtotal is not shown when no billable item lines remain', async () => {
   resetOperationalCollections();
-  const session = sessionModel.createSession({ tableNumber: 101, tenantId, assignedWaiterId: 'waiter-test' });
+  const session = await sessionModel.createSession({ tableNumber: 101, tenantId, assignedWaiterId: 'waiter-test' });
   offlineStore.setCollection('orders', [{
     id: 'order-stale-total', sessionId: session.id, tenantId, subtotal: 130,
     items: [{ lineItemId: 'line-voided', name: 'Voided dish', price: 130, quantity: 1, itemStatus: 'VOIDED' }]
@@ -145,7 +145,7 @@ test('stale order header subtotal is not shown when no billable item lines remai
   assert.equal(projection.grandTotal, 0);
 });
 
-test('cashier builder uses full-screen menu browser with explicit variants and fiscal category selection', () => {
+test('cashier builder uses full-screen menu browser with explicit variants and fiscal category selection', async () => {
   const source = readFileSync(new URL('../restaurantos/frontend/capabilities/billing/ui/CashierEmergencyBillModal.js', import.meta.url), 'utf8');
   assert.match(source, /new MenuBrowserView/);
   assert.match(source, /selectedVariantId/);
@@ -157,9 +157,9 @@ test('cashier builder uses full-screen menu browser with explicit variants and f
 });
 
 
-test('paid session closes into cleaning and becomes available after staff marks it clean', () => {
+test('paid session closes into cleaning and becomes available after staff marks it clean', async () => {
   resetOperationalCollections();
-  const session = sessionModel.createSession({ tableNumber: 102, tenantId, assignedWaiterId: 'waiter-test' });
+  const session = await sessionModel.createSession({ tableNumber: 102, tenantId, assignedWaiterId: 'waiter-test' });
   billRevisionModel.createRevision({
     sessionId: session.id,
     tenantId,
@@ -185,9 +185,9 @@ test('paid session closes into cleaning and becomes available after staff marks 
   assert.equal(tableStateMachine.getTableRuntimeState(102, tenantId).currentState, PhysicalTableStates.AVAILABLE);
 });
 
-test('failed session closure does not permit the floor action to force a cleaning state', () => {
+test('failed session closure does not permit the floor action to force a cleaning state', async () => {
   resetOperationalCollections();
-  const session = sessionModel.createSession({ tableNumber: 103, tenantId, assignedWaiterId: 'waiter-test' });
+  const session = await sessionModel.createSession({ tableNumber: 103, tenantId, assignedWaiterId: 'waiter-test' });
   offlineStore.setCollection('order_drafts', {
     [session.id]: { items: [{ itemId: 'draft-protected', name: 'Unsent dish', quantity: 1 }] }
   });
