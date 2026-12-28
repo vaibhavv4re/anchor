@@ -732,7 +732,7 @@ begin
     select s.* into v_session from public.table_sessions s
     where s.id = p_session_id and s.tenant_id = v_tenant;
     select coalesce(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(o)), '[]'::jsonb) into v_orders
-    from public.orders o where o.tenant_id = v_tenant and o.session_id = p_session_id;
+    from public.orders o where o.tenant_id = v_tenant and coalesce(o.data ->> 'sessionId', o.data ->> 'session_id') = p_session_id;
     return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',true,'session',pg_catalog.to_jsonb(v_session),'orders',v_orders);
   end if;
 
@@ -772,7 +772,7 @@ begin
         'version',o.version + 1
       ),
       version = o.version + 1
-  where o.tenant_id = v_tenant and o.session_id = p_session_id;
+  where o.tenant_id = v_tenant and coalesce(o.data ->> 'sessionId', o.data ->> 'session_id') = p_session_id;
 
   select coalesce(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(o)), '[]'::jsonb) into v_orders
   from public.orders o where o.tenant_id = v_tenant and o.session_id = p_session_id;
