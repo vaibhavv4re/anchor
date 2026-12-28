@@ -2447,8 +2447,10 @@ export class BarWorkspaceView {
 
     const addBarItemForm = this.container.querySelector('#form-add-bar-menu-item');
     if (addBarItemForm) {
-      addBarItemForm.addEventListener('submit', (event) => {
+      addBarItemForm.addEventListener('submit', async (event) => {
         event.preventDefault();
+        const submitButton = addBarItemForm.querySelector('button[type="submit"]');
+        const originalSubmitLabel = submitButton?.textContent || 'Save & Add to Bar Menu';
         const itemName = this.container.querySelector('#bar-new-item-name')?.value.trim();
         const category = this.container.querySelector('#bar-new-item-category')?.value.trim().toUpperCase();
         if (!itemName || !category) return;
@@ -2485,7 +2487,12 @@ export class BarWorkspaceView {
           alert('Enter a valid name, serving size and base price for every variant.');
           return;
         }
-        const item = kitchenMenuModel.saveItem({
+        if (submitButton) {
+          submitButton.disabled = true;
+          submitButton.textContent = 'Saving to LAN...';
+        }
+        try {
+          const item = await kitchenMenuModel.saveItemAndSync({
           id: undefined,
           itemCode: `BAR-${itemName.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36)}-${Date.now().toString(36).toUpperCase()}`,
           taxProfile: categoryTemplate.taxProfile || categoryTemplate.tax_profile || 'GST_5',
@@ -2506,10 +2513,17 @@ export class BarWorkspaceView {
           sellingPriceAC: variants[0].sellingPriceAC,
           sellingPriceNonAC: variants[0].sellingPriceNonAC,
           replaceVariants: true
-        });
-        this.showAddMenuItemForm = false;
-        this.updateContent();
-        alert(`Added ${item.itemName} to ${item.category} with ${variants.length} variants.`);
+          });
+          this.showAddMenuItemForm = false;
+          this.updateContent();
+          alert(`Added ${item.itemName} to ${item.category} with ${variants.length} variants.`);
+        } catch (error) {
+          if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = originalSubmitLabel;
+          }
+          alert(`Unable to save bar menu item to the LAN database: ${error.message || 'Unknown error'}`);
+        }
       });
     }
 
