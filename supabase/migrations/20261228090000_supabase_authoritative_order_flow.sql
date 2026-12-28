@@ -1287,6 +1287,38 @@ grant execute on function public.rpc_anchor_record_register_transaction(text,tex
 grant execute on function public.rpc_anchor_close_register(text,text,text,numeric,text,text,boolean,integer,text) to authenticated;
 
 
+
+-- Harden the existing inventory RPCs used by KDS/BDS. They previously ran as
+-- SECURITY DEFINER and were callable by anon; both functions already operate
+-- only on tenant-keyed stock rows, and the stock tables have authenticated
+-- tenant-isolation RLS policies. Run them as the caller so RLS is enforced.
+alter function public.rpc_record_sale_consumption(
+  text, text, text, text, text, text, timestamptz, text, text, jsonb
+) security invoker;
+alter function public.rpc_record_sale_consumption(
+  text, text, text, text, text, text, timestamptz, text, text, jsonb
+) set search_path = '';
+
+alter function public.rpc_reverse_sale_consumption(
+  text, text, text, text, timestamptz, text
+) security invoker;
+alter function public.rpc_reverse_sale_consumption(
+  text, text, text, text, timestamptz, text
+) set search_path = '';
+
+revoke all on function public.rpc_record_sale_consumption(
+  text, text, text, text, text, text, timestamptz, text, text, jsonb
+) from public, anon;
+revoke all on function public.rpc_reverse_sale_consumption(
+  text, text, text, text, timestamptz, text
+) from public, anon;
+grant execute on function public.rpc_record_sale_consumption(
+  text, text, text, text, text, text, timestamptz, text, text, jsonb
+) to authenticated;
+grant execute on function public.rpc_reverse_sale_consumption(
+  text, text, text, text, timestamptz, text
+) to authenticated;
+
 -- Enable realtime invalidation for authoritative waiver projections.
 do $publication$
 begin
