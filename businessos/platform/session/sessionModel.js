@@ -179,7 +179,7 @@ class SessionModel {
     const localOrders = offlineStore.getCollection('orders', tenantId) || [];
     const allOrders = [...localOrders, ...dgOrders];
 
-    allOrders.forEach(o => {
+    if (!dg?.authoritativeMode) allOrders.forEach(o => {
       const sId = o.sessionId || o.session_id || o.data?.sessionId;
       const tNum = o.tableNumber || o.data?.tableNumber || (o.tableCode ? parseInt(o.tableCode.replace(/\D/g, '')) : null);
       if (sId && tNum && !sessionMap.has(sId) && o.status !== 'CLOSED') {
