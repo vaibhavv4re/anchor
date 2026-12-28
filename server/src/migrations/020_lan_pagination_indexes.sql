@@ -25,3 +25,12 @@ CREATE INDEX IF NOT EXISTS idx_anchor_local_sessions_tenant_opened_id
 
 CREATE INDEX IF NOT EXISTS idx_anchor_local_menu_items_tenant_category_name_id
   ON anchor_local_menu_items (tenant_id, category, item_name, id);
+
+CREATE INDEX IF NOT EXISTS idx_anchor_local_cash_registers_tenant_created_id
+  ON anchor_local_cash_registers (tenant_id, created_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_anchor_local_register_transactions_tenant_occurred_id
+  ON anchor_local_register_transactions (tenant_id, occurred_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_anchor_local_session_audit_tenant_created_id
+  ON anchor_local_session_audit_logs (tenant_id, created_at DESC, id DESC);
