@@ -143,3 +143,70 @@ test("LAN menu lifecycle columns override stale embedded JSON status", () => {
   assert.equal(item.lifecycleStatus, "ARCHIVED");
   assert.equal(item.availabilityStatus, "PAUSED");
 });
+
+test("new menu items await LAN persistence and roll back the local cache on rejection", async () => {
+  const priorWindow = globalThis.window;
+  const priorItems = offlineStore.getCollection("kitchen_menu_items") || [];
+  let created = null;
+  globalThis.window = {
+    __APP__: {
+      platform: {
+        dataGateway: {
+          async create(collection, record) {
+            created = { collection, record };
+            return record;
+          }
+        }
+      }
+    }
+  };
+  try {
+    const saved = await kitchenMenuModel.saveItemAndSync({
+      id: "bar-sync-test",
+      itemCode: "BAR-SYNC-TEST",
+      itemName: "Sync Test Drink",
+      category: "WHISKY",
+      routing: "BAR",
+      productionArea: "BAR",
+      tenantId: "tenant-a",
+      variants: [{ id: "v30", name: "30 ml", sellingPrice: 100 }],
+      replaceVariants: true
+    });
+    assert.equal(created.collection, "kitchen_menu_items");
+    assert.equal(created.record.itemCode, "BAR-SYNC-TEST");
+    assert.equal(saved.id, "bar-sync-test");
+  } finally {
+    offlineStore.setCollection("kitchen_menu_items", priorItems);
+    if (priorWindow === undefined) delete globalThis.window;
+    else globalThis.window = priorWindow;
+  }
+
+  const beforeFailure = offlineStore.getCollection("kitchen_menu_items") || [];
+  globalThis.window = {
+    __APP__: {
+      platform: {
+        dataGateway: {
+          async create() { throw new Error("LAN_WRITE_REJECTED"); }
+        }
+      }
+    }
+  };
+  try {
+    await assert.rejects(
+      kitchenMenuModel.saveItemAndSync({
+        id: "bar-sync-fail",
+        itemCode: "BAR-SYNC-FAIL",
+        itemName: "Failed Sync Drink",
+        category: "WHISKY",
+        routing: "BAR",
+        tenantId: "tenant-a"
+      }),
+      /LAN_WRITE_REJECTED/
+    );
+    assert.equal((offlineStore.getCollection("kitchen_menu_items") || []).some(item => item.id === "bar-sync-fail"), false);
+  } finally {
+    offlineStore.setCollection("kitchen_menu_items", beforeFailure);
+    if (priorWindow === undefined) delete globalThis.window;
+    else globalThis.window = priorWindow;
+  }
+});
