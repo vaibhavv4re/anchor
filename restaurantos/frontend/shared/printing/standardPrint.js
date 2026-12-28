@@ -48,7 +48,7 @@ export function buildProductionTicketHtml(ticket, ticketType) {
 
   const ticketId = ticket.ticketId || ticket.id || '—';
   const orderId = ticket.orderNumber || ticket.orderId || '—';
-  const table = ticket.tableCode || ticket.tableNumber || '—';
+  const table = ticket.tableCode || ticket.table_code || ticket.tableNumber || ticket.table_number || '—';
   const items = Array.isArray(ticket.items) ? ticket.items : [];
   const rows = items.map((item) => {
     const quantity = item.quantity || item.qty || 1;
