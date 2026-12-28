@@ -1795,6 +1795,9 @@ export class CashierWorkspaceView {
           return;
         }
         const includeServiceCharge = reviewServiceChargeToggle.checked;
+        const operationKey = `anchor:pending-cashier-revision:${sessionId}:service:${includeServiceCharge}`;
+        const operationId = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(operationKey)) || `SC-REVIEW-${sessionId}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(operationKey, operationId);
         try {
           // Snapshot the customer's approved bill version immediately so the
           // provisional print copy and later invoice use exactly the same totals.
@@ -1808,11 +1811,12 @@ export class CashierWorkspaceView {
             waiterId: latest.waiterId,
             waiterName: latest.waiterName,
             tenantId: latest.tenantId || latest.tenant_id,
-            correlationId: `SC-REVIEW-${sessionId}-${latest.id}-${includeServiceCharge}`,
-            operationId: `SC-REVIEW-${sessionId}-${latest.id}-${includeServiceCharge}`,
+            correlationId: operationId,
+            operationId,
             includeServiceCharge,
             billingSource: 'CASHIER'
           });
+          if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(operationKey);
           this._serviceChargeChoices.set(sessionId, includeServiceCharge);
           this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
         } catch (error) {
@@ -1857,19 +1861,23 @@ export class CashierWorkspaceView {
             appliedAt: new Date().toISOString()
           });
         }
+        const operationKey = `anchor:pending-cashier-revision:${sessionId}:discount:${percent}:${cashierAmount}`;
+        const operationId = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(operationKey)) || `CASHIER-DISCOUNT-${sessionId}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(operationKey, operationId);
         try {
           await billRevisionModel.createRevision({
             sessionId, tableNumber: latest.tableNumber, tableCode: latest.tableCode,
             items: latest.items || [], subtotal: gross, discountRecords: records,
             waiterId: latest.waiterId, waiterName: latest.waiterName,
             tenantId: latest.tenantId || latest.tenant_id,
-            correlationId: `CASHIER-DISCOUNT-${sessionId}-${latest.id}-${percent}-${cashierAmount}`,
-            operationId: `CASHIER-DISCOUNT-${sessionId}-${latest.id}-${percent}-${cashierAmount}`,
+            correlationId: operationId,
+            operationId,
             includeServiceCharge: this._serviceChargeChoices.has(sessionId)
               ? this._serviceChargeChoices.get(sessionId)
               : (latest.billingSource === 'CASHIER' ? latest.serviceChargeApplied !== false : true),
             billingSource: 'CASHIER'
           });
+          if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(operationKey);
           this.updateContent(this.authEngine ? this.authEngine.getCurrentSession() : null);
         } catch (error) {
           alert(error.message || 'Unable to apply cashier discount.');
