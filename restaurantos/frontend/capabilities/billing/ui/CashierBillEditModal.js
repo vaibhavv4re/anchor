@@ -45,7 +45,7 @@ export class CashierBillEditModal {
       const latest=billRevisionModel.getLatestRevisionForSession(this.sessionId,tenantId);
       if(!latest)throw new Error('Latest bill revision not found.');
       const items=this.items.map(i=>({...i,lineTotal:Math.round(i.price*i.quantity*100)/100,originalPrice:i.originalPrice,priceOverride:i.price!==i.originalPrice?{originalPrice:i.originalPrice,overriddenPrice:i.price,overriddenByRole:'CASHIER',overriddenAt:new Date().toISOString()}:i.priceOverride||null}));
-      const revision=await billRevisionModel.createRevision({sessionId:this.sessionId,tableNumber:session.tableNumber,tableCode:session.tableCode,items,subtotal:items.reduce((s,i)=>s+i.lineTotal,0),waiterId:latest.waiterId,waiterName:latest.waiterName,tenantId,correlationId:`CASHIER-EDIT-${this.sessionId}-${Date.now()}`,billingSource:'CASHIER_EDIT',createdByRole:'CASHIER',operationId:this.billOperationId,correlationId:this.billOperationId});
+      const revision=await billRevisionModel.createRevision({sessionId:this.sessionId,tableNumber:session.tableNumber,tableCode:session.tableCode,items,subtotal:items.reduce((s,i)=>s+i.lineTotal,0),waiterId:latest.waiterId,waiterName:latest.waiterName,tenantId,billingSource:'CASHIER_EDIT',createdByRole:'CASHIER',operationId:this.billOperationId,correlationId:this.billOperationId});
       this.root.remove();this.onSaved(session,revision);
     } catch(e){alert(e.message||'Unable to save bill revision.');}
   }
