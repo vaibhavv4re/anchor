@@ -438,6 +438,7 @@ class ProductionRoutingEngine {
     } else if (newStatus === 'PREPARING' && prevStatus === 'READY') {
       await inventoryConsumptionService.reverseConsumptionForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, reason: isBar ? 'BDS_UNDO_READY' : 'KDS_UNDO_READY', occurredAt: now, performedBy: actor });
     }
+    await this._commitOrderAggregate(order, targetTenantId, parent);
     this._broadcastChange('TICKET_ITEM_UPDATE', ticket);
     platformEventBus.publish('ticket:item_status_changed', { ticketId, lineItemId: lineItemIdOrIndex, itemStatus: newStatus, item: updatedItem, ticket });
     platformEventBus.publish('ticket:status_changed', { ticketId, status: ticket.status, ticket });
@@ -481,13 +482,13 @@ class ProductionRoutingEngine {
     order.tickets = tickets; order.status = this._computeOrderStatus(order); order.orderStatus = order.status;
     order.data = { ...(order.data || {}), tickets, items: order.items, status: order.status, orderStatus: order.status };
     order.updatedAt = now;
-    await this._commitOrderAggregate(order, targetTenantId, parent);
 
     const isBar = ticket.ticketType === 'BOT' || ticket.destination === 'BAR';
     const actor = isBar ? 'Bartender' : 'Chef';
     for (const item of toDeduct) await inventoryConsumptionService.consumeForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, item, occurredAt: now, performedBy: actor });
     for (const item of toReuse) await preparedHoldModel.confirmReuseOnReady(item.fulfilledByHoldId, { orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, ticketId, actor: { id: actor } }, targetTenantId);
     for (const item of toReverse) await inventoryConsumptionService.reverseConsumptionForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, reason: isBar ? 'BDS_UNDO_READY' : 'KDS_UNDO_READY', occurredAt: now, performedBy: actor });
+    await this._commitOrderAggregate(order, targetTenantId, parent);
     this._broadcastChange('TICKET_ITEM_UPDATE', ticket);
     platformEventBus.publish('ticket:status_changed', { ticketId, status: ticket.status, ticket });
     return ticket;
