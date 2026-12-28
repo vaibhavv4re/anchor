@@ -677,3 +677,112 @@ $function$;
 
 revoke all on function public.rpc_anchor_transfer_order_line(text,text,text,integer,jsonb,jsonb) from public, anon;
 grant execute on function public.rpc_anchor_transfer_order_line(text,text,text,integer,jsonb,jsonb) to authenticated;
+
+
+-- Idempotency ledger and atomic session/table/order location transfer.
+create table if not exists public.session_table_transfers (
+  tenant_id text not null,
+  transfer_id text not null,
+  session_id text not null,
+  destination_table_number integer not null,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default pg_catalog.now(),
+  primary key (tenant_id, transfer_id)
+);
+alter table public.session_table_transfers enable row level security;
+drop policy if exists tenant_isolation_session_table_transfers on public.session_table_transfers;
+create policy tenant_isolation_session_table_transfers
+  on public.session_table_transfers for all to authenticated
+  using (tenant_id = public.jwt_tenant_id())
+  with check (tenant_id = public.jwt_tenant_id());
+revoke all on table public.session_table_transfers from public, anon;
+grant select, insert, update on table public.session_table_transfers to authenticated;
+
+create or replace function public.rpc_anchor_transfer_session_table(
+  p_tenant_id text,
+  p_session_id text,
+  p_expected_session_version integer,
+  p_destination_table_number integer,
+  p_destination_table_code text,
+  p_destination_table_id text,
+  p_transfer_id text
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_existing public.session_table_transfers%rowtype;
+  v_session public.table_sessions%rowtype;
+  v_orders jsonb;
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then
+    raise exception 'TENANT_SCOPE_MISMATCH';
+  end if;
+  if p_session_id is null or p_transfer_id is null or p_transfer_id = '' or p_destination_table_number is null then
+    raise exception 'INVALID_SESSION_TABLE_TRANSFER';
+  end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_tenant || ':' || p_transfer_id, 0));
+  select t.* into v_existing from public.session_table_transfers t
+  where t.tenant_id = v_tenant and t.transfer_id = p_transfer_id;
+  if found then
+    select s.* into v_session from public.table_sessions s
+    where s.id = p_session_id and s.tenant_id = v_tenant;
+    select coalesce(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(o)), '[]'::jsonb) into v_orders
+    from public.orders o where o.tenant_id = v_tenant and o.session_id = p_session_id;
+    return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',true,'session',pg_catalog.to_jsonb(v_session),'orders',v_orders);
+  end if;
+
+  select s.* into v_session from public.table_sessions s
+  where s.id = p_session_id and s.tenant_id = v_tenant for update;
+  if not found then raise exception 'SESSION_NOT_FOUND'; end if;
+  if v_session.version <> p_expected_session_version then
+    raise exception 'SESSION_VERSION_CONFLICT: expected %, current %', p_expected_session_version, v_session.version;
+  end if;
+
+  if exists (
+    select 1 from public.table_sessions s
+    where s.tenant_id = v_tenant and s.table_number = p_destination_table_number
+      and s.id <> p_session_id and s.status not in ('CLOSED','COMPLETED','CANCELLED')
+  ) then raise exception 'DESTINATION_TABLE_ALREADY_OCCUPIED'; end if;
+
+  update public.table_sessions s
+  set table_number = p_destination_table_number,
+      table_code = coalesce(p_destination_table_code,s.table_code),
+      data = coalesce(s.data,'{}'::jsonb) || pg_catalog.jsonb_build_object(
+        'tableNumber',p_destination_table_number,
+        'tableCode',coalesce(p_destination_table_code,s.table_code),
+        'tableId',p_destination_table_id,
+        'lastTableTransferId',p_transfer_id
+      ),
+      version = s.version + 1,
+      updated_at = pg_catalog.now()
+  where s.id = p_session_id and s.tenant_id = v_tenant
+  returning * into v_session;
+
+  update public.orders o
+  set table_id = coalesce(p_destination_table_id,o.table_id),
+      data = coalesce(o.data,'{}'::jsonb) || pg_catalog.jsonb_build_object(
+        'tableNumber',p_destination_table_number,
+        'tableCode',coalesce(p_destination_table_code,o.data ->> 'tableCode'),
+        'tableId',p_destination_table_id,
+        'version',o.version + 1
+      ),
+      version = o.version + 1
+  where o.tenant_id = v_tenant and o.session_id = p_session_id;
+
+  select coalesce(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(o)), '[]'::jsonb) into v_orders
+  from public.orders o where o.tenant_id = v_tenant and o.session_id = p_session_id;
+
+  insert into public.session_table_transfers(tenant_id,transfer_id,session_id,destination_table_number,data)
+  values(v_tenant,p_transfer_id,p_session_id,p_destination_table_number,pg_catalog.jsonb_build_object('session',pg_catalog.to_jsonb(v_session),'orders',v_orders));
+
+  return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',false,'session',pg_catalog.to_jsonb(v_session),'orders',v_orders);
+end;
+$function$;
+
+revoke all on function public.rpc_anchor_transfer_session_table(text,text,integer,integer,text,text,text) from public, anon;
+grant execute on function public.rpc_anchor_transfer_session_table(text,text,integer,integer,text,text,text) to authenticated;
