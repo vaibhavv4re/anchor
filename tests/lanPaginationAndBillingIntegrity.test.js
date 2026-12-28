@@ -146,7 +146,7 @@ test("LAN menu lifecycle columns override stale embedded JSON status", () => {
 
 test("new menu items await LAN persistence and roll back the local cache on rejection", async () => {
   const priorWindow = globalThis.window;
-  const priorItems = offlineStore.getCollection("kitchen_menu_items") || [];
+  const priorItems = [...(offlineStore.getCollection("kitchen_menu_items") || [])];
   let created = null;
   globalThis.window = {
     __APP__: {
@@ -181,7 +181,7 @@ test("new menu items await LAN persistence and roll back the local cache on reje
     else globalThis.window = priorWindow;
   }
 
-  const beforeFailure = offlineStore.getCollection("kitchen_menu_items") || [];
+  const beforeFailure = [...(offlineStore.getCollection("kitchen_menu_items") || [])];
   globalThis.window = {
     __APP__: {
       platform: {
