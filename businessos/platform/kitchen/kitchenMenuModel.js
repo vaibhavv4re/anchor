@@ -543,6 +543,40 @@ class KitchenMenuModel {
   }
 
   /**
+   * Reactivate an archived item and wait for the authoritative data gateway.
+   * Roll back the local projection if the LAN server rejects the update.
+   */
+  async restoreItemAndSync(id) {
+    const current = offlineStore.getCollection('kitchen_menu_items') || [];
+    const previous = [...current];
+    const item = current.find(i => i.id === id || i.itemCode === id || i.item_code === id);
+    if (!item) return null;
+    item.lifecycleStatus = 'ACTIVE';
+    item.lifecycle_status = 'ACTIVE';
+    item.data = { ...(item.data || {}), lifecycleStatus: 'ACTIVE', lifecycle_status: 'ACTIVE' };
+    item.updatedAt = new Date().toISOString();
+    offlineStore.setCollection('kitchen_menu_items', current);
+    const dg = this._getDataGateway();
+    if (!dg) {
+      offlineStore.setCollection('kitchen_menu_items', previous);
+      throw new Error('MENU_DATA_GATEWAY_UNAVAILABLE');
+    }
+    try {
+      await dg.update('kitchen_menu_items', item.itemCode || item.item_code || item.id, item);
+      if (typeof platformEventBus !== 'undefined') {
+        platformEventBus.publish('data:changed', { collection: 'kitchen_menu_items', item });
+      }
+      return item;
+    } catch (error) {
+      offlineStore.setCollection('kitchen_menu_items', previous);
+      if (typeof platformEventBus !== 'undefined') {
+        platformEventBus.publish('data:changed', { collection: 'kitchen_menu_items', rollback: true });
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Load Actual Anchor Coastal Menu Dataset (70 Items)
    * @param {string|null} tenantId 
    * @returns {{ success: boolean, importedCount: number }}
