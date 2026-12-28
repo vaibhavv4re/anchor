@@ -168,7 +168,7 @@ export class CreateSessionModal {
 
     const submitBtn = this.modalEl.querySelector('#btn-submit-create-session');
     if (submitBtn) {
-      submitBtn.addEventListener('click', () => {
+      submitBtn.addEventListener('click', async () => {
         const currentGuestInp = this.modalEl.querySelector('#inp-custom-guests');
         const currentNotesInp = this.modalEl.querySelector('#inp-notes');
 
@@ -180,7 +180,9 @@ export class CreateSessionModal {
         const tenantId = currentAuth ? (currentAuth.tenantId || currentAuth.tenant_id) : 'tenant_h0qc7wf';
 
         // 1. Create Session Entity
-        const session = sessionModel.createSession({
+        let session;
+        try {
+          session = await sessionModel.createSession({
           tableNumber: this.tableNumber,
           guestCount,
           assignedWaiterId: waiterId,
@@ -188,7 +190,11 @@ export class CreateSessionModal {
           dietaryTags: Array.from(this.selectedDietaryTags),
           celebrationFlag: this.selectedCelebration,
           tenantId
-        });
+          });
+        } catch (error) {
+          window.alert('Session was not created in Supabase: ' + (error?.message || error));
+          return;
+        }
 
         // 2. Transition Table Physical Asset to OCCUPIED
         tableStateMachine.transitionTableState(this.tableNumber, PhysicalTableStates.OCCUPIED, {
