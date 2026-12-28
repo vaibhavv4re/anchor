@@ -90,8 +90,8 @@ export class ConnectivityComponent {
         ? 'offline-dismissed'
         : `offline:${diag.pendingSyncCount > 0 ? 'pending' : 'clear'}`;
     }
-    if (diag.syncState === SyncStates.SYNCING) return 'syncing';
-    if (diag.syncState === SyncStates.SYNC_ATTENTION) return 'attention';
+    if (!runtimeConfig.isLanModeEnabled() && diag.syncState === SyncStates.SYNCING) return 'syncing';
+    if (!runtimeConfig.isLanModeEnabled() && diag.syncState === SyncStates.SYNC_ATTENTION) return 'attention';
     return 'none';
   }
 
@@ -155,7 +155,7 @@ export class ConnectivityComponent {
             });
           }
         }
-      } else if (diag.syncState === SyncStates.SYNCING) {
+      } else if (!runtimeConfig.isLanModeEnabled() && diag.syncState === SyncStates.SYNCING) {
         this.isBannerDismissed = false;
         bannerMount.style.display = 'block';
         bannerMount.innerHTML = `
@@ -180,7 +180,7 @@ export class ConnectivityComponent {
         if (inspectBtn) {
           inspectBtn.addEventListener('click', () => this.openStatusModal(diag));
         }
-      } else if (diag.syncState === SyncStates.SYNC_ATTENTION) {
+      } else if (!runtimeConfig.isLanModeEnabled() && diag.syncState === SyncStates.SYNC_ATTENTION) {
         this.isBannerDismissed = false;
         bannerMount.style.display = 'block';
         bannerMount.innerHTML = `
@@ -226,10 +226,10 @@ export class ConnectivityComponent {
       } else {
         label = '🔴 Offline · Local Data';
       }
-    } else if (diag.syncState === SyncStates.SYNCING) {
+    } else if (!lanMode && diag.syncState === SyncStates.SYNCING) {
       badgeStyle = 'background:rgba(245, 158, 11, 0.2); color:#fbbf24; border:1px solid rgba(245, 158, 11, 0.4);';
       label = '🟡 Syncing...';
-    } else if (diag.syncState === SyncStates.SYNC_ATTENTION) {
+    } else if (!lanMode && diag.syncState === SyncStates.SYNC_ATTENTION) {
       badgeStyle = 'background:rgba(239, 68, 68, 0.25); color:#fca5a5; border:1px solid #ef4444;';
       label = `🔴 Sync Attention (${diag.pendingSyncCount})`;
     } else if (!lanMode && diag.pendingSyncCount > 0) {
@@ -271,20 +271,24 @@ export class ConnectivityComponent {
         : 'All operational reads and writes are interacting live with Supabase cloud. Changes are instantly persisted across devices.');
 
     if (currentDiag.networkState === NetworkStates.OFFLINE) {
-      statusBadge = '<span style="background:#7f1d1d; color:#fca5a5; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">🔴 OFFLINE</span>';
+      statusBadge = lanMode
+        ? '<span style="background:#7f1d1d; color:#fca5a5; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">🔴 LAN SERVER UNREACHABLE</span>'
+        : '<span style="background:#7f1d1d; color:#fca5a5; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">🔴 OFFLINE</span>';
       dataSrcLabel = 'LOCAL_CACHE';
-      dataSrcSub = 'Offline Snapshot';
+      dataSrcSub = lanMode ? 'Local server unavailable; cached snapshot only' : 'Offline Snapshot';
       syncStatusText = currentDiag.pendingSyncCount > 0 ? `${currentDiag.pendingSyncCount} changes queued for sync` : 'No pending offline changes';
-      whatNextText = currentDiag.pendingSyncCount > 0
-        ? 'Changes saved offline will be synchronized when the connection is restored.'
-        : 'You are viewing locally cached data on this device. Create operations will be queued locally until reconnected.';
-    } else if (currentDiag.syncState === SyncStates.SYNCING) {
+      whatNextText = lanMode
+        ? 'The authoritative Anchor LAN server is unreachable. This device may show cached data, but new writes are blocked until the local server connection returns.'
+        : (currentDiag.pendingSyncCount > 0
+          ? 'Changes saved offline will be synchronized when the connection is restored.'
+          : 'You are viewing locally cached data on this device. Create operations will be queued locally until reconnected.');
+    } else if (!lanMode && currentDiag.syncState === SyncStates.SYNCING) {
       statusBadge = '<span style="background:#78350f; color:#fde68a; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">🟡 RECONNECTING</span>';
       dataSrcLabel = 'SUPABASE / Transition';
       dataSrcSub = 'Synchronizing Domain Collections';
       syncStatusText = 'Synchronizing in progress...';
       whatNextText = 'Network connection has been restored. DataGateway is refreshing domain collections and flushing legitimate offline sync queues to Supabase.';
-    } else if (currentDiag.syncState === SyncStates.SYNC_ATTENTION) {
+    } else if (!lanMode && currentDiag.syncState === SyncStates.SYNC_ATTENTION) {
       statusBadge = '<span style="background:#7f1d1d; color:#fca5a5; padding:4px 10px; border-radius:12px; font-weight:700; font-size:0.85rem;">🔴 ATTENTION</span>';
       dataSrcLabel = 'SUPABASE';
       dataSrcSub = 'Sync Discrepancy Detected';
