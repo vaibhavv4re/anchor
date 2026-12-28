@@ -21,12 +21,14 @@ export const SUPPORTED_COLLECTIONS = new Set([
   ...OPERATIONAL_COLLECTIONS
 ]);
 
-export async function listCollection(db, tenantId, name) {
+export async function listCollection(db, tenantId, name, options = {}) {
   if (!SUPPORTED_COLLECTIONS.has(name)) return null;
+  const limit = Math.min(500, Math.max(1, Number.parseInt(options.limit, 10) || 200));
+  const offset = Math.max(0, Number.parseInt(options.offset, 10) || 0);
   if (OPERATIONAL_COLLECTIONS.has(name)) {
     const r = await db.query(
-      "SELECT data FROM anchor_local_operational_records WHERE tenant_id=$1 AND collection=$2 ORDER BY created_at DESC LIMIT 500",
-      [tenantId, name]
+      "SELECT data FROM anchor_local_operational_records WHERE tenant_id=$1 AND collection=$2 ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4",
+      [tenantId, name, limit, offset]
     );
     return r.rows.map(x => x.data);
   }
@@ -61,7 +63,7 @@ export async function listCollection(db, tenantId, name) {
     : (["inventory_categories", "inventory_uoms", "storage_locations", "suppliers", "inventory", "recipes", "recipe_ingredients", "stock_balances", "devices", "system_config", "tax_configurations"].includes(name)
       ? (name === "inventory" ? "item_code" : "id")
       : "created_at DESC");
-  const r = await db.query(`SELECT * FROM ${tbl} WHERE tenant_id=$1 ORDER BY ${orderCol} LIMIT 500`, [tenantId]);
+  const r = await db.query(`SELECT * FROM ${tbl} WHERE tenant_id=$1 ORDER BY ${orderCol}, id LIMIT $2 OFFSET $3`, [tenantId, limit, offset]);
   return r.rows;
 }
 
