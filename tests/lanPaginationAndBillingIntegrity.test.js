@@ -273,3 +273,26 @@ test("archived item reactivation waits for LAN update and rolls back on failure"
     else globalThis.window = priorWindow;
   }
 });
+
+test("LAN adapter drains register transaction pages independently", async () => {
+  const requested = [];
+  const adapter = new LanDataAdapter({
+    baseUrl: "http://lan.test",
+    getToken: () => "test-token",
+    fetch: async url => {
+      requested.push(String(url));
+      const page = new URL(String(url)).searchParams.get("page");
+      return {
+        ok: true,
+        text: async () => JSON.stringify({
+          cashRegisters: [],
+          registerTransactions: [{ id: page === "1" ? "txn-1" : "txn-2" }],
+          hasMore: { cashRegisters: false, registerTransactions: page === "1" }
+        })
+      };
+    }
+  });
+  const rows = await adapter.list("register_transactions");
+  assert.deepEqual(rows.map(row => row.id), ["txn-1", "txn-2"]);
+  assert.equal(requested.length, 2);
+});
