@@ -231,7 +231,7 @@ begin
   from public.bill_revisions r
   where r.tenant_id = v_tenant and r.operation_id = p_operation_id
   limit 1;
-  v_fingerprint := pg_catalog.md5((p_payload - 'id' - 'revisionId' - 'createdAt' - 'updatedAt' - 'operationId' - 'correlationId')::text);
+  v_fingerprint := pg_catalog.md5((p_payload - 'id' - 'revisionId' - 'revisionNumber' - 'revision_number' - 'createdAt' - 'updatedAt' - 'operationId' - 'correlationId')::text);
 
   if found then
     if v_existing.data ->> '_operationFingerprint' is distinct from v_fingerprint then
@@ -502,7 +502,7 @@ begin
      or p_operation_id is null or p_operation_id = '' then
     raise exception 'INVALID_SESSION_CREATE_REQUEST';
   end if;
-  v_fingerprint := pg_catalog.md5(p_session::text);
+  v_fingerprint := pg_catalog.md5((p_session - 'id' - 'sessionId' - 'createdAt' - 'updatedAt' - 'operationId' - 'correlationId')::text);
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_tenant || ':' || p_operation_id, 0));
   select s.* into v_existing from public.table_sessions s
   where s.tenant_id = v_tenant and s.operation_id = p_operation_id limit 1;
