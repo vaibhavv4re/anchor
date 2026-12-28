@@ -1278,3 +1278,17 @@ revoke all on function public.rpc_anchor_close_register(text,text,text,numeric,t
 grant execute on function public.rpc_anchor_open_register(text,text,jsonb) to authenticated;
 grant execute on function public.rpc_anchor_record_register_transaction(text,text,text,text,numeric,text,text,text,text,text,text,jsonb) to authenticated;
 grant execute on function public.rpc_anchor_close_register(text,text,text,numeric,text,text,boolean,integer,text) to authenticated;
+
+
+-- Enable realtime invalidation for authoritative waiver projections.
+do $publication$
+begin
+  if exists (select 1 from pg_catalog.pg_publication where pubname = 'supabase_realtime')
+     and not exists (
+       select 1 from pg_catalog.pg_publication_tables
+       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'commercial_waivers'
+     ) then
+    execute 'alter publication supabase_realtime add table public.commercial_waivers';
+  end if;
+end;
+$publication$;
