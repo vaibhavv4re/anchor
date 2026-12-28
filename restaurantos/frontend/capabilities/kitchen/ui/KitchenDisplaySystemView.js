@@ -822,7 +822,7 @@ export class KitchenDisplaySystemView {
         const tenantId = session.tenantId || 'tenant_h0qc7wf';
 
         btn.disabled = true;
-        try { await orderModel.updateItemStatusInTicket(ticketId, itemId, targetStatus, tenantId); this.updateContent(); }
+        try { const result = await orderModel.updateItemStatusInTicket(ticketId, itemId, targetStatus, tenantId); this.updateContent(); if (result?.inventoryErrors?.length) window.alert('Item status was saved to Supabase, but inventory follow-up needs attention: ' + result.inventoryErrors.join('; ')); }
         catch (error) { window.alert('KDS item update was not saved to Supabase: ' + (error?.message || error)); }
         finally { btn.disabled = false; }
       });
