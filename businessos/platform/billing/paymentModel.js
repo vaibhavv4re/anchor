@@ -81,7 +81,7 @@ class PaymentModel {
    * Record a set of payment methods against one invoice settlement. Each tender
    * remains an immutable ledger row and is independently posted to the cash drawer.
    */
-  recordPaymentBatch({ sessionId, invoiceNumber = null, entries = [], expectedAmount, receivedBy = 'emp-cashier', receivedByName = 'Cashier', tenantId = null, settlementId = null }) {
+  async recordPaymentBatch({ sessionId, invoiceNumber = null, entries = [], expectedAmount, receivedBy = 'emp-cashier', receivedByName = 'Cashier', tenantId = null, settlementId = null }) {
     const allowedMethods = ['CASH', 'UPI', 'CARD'];
     const normalized = (Array.isArray(entries) ? entries : []).map(entry => ({
       paymentMethod: String(entry.paymentMethod || '').toUpperCase(),
@@ -99,7 +99,9 @@ class PaymentModel {
     }
 
     const groupId = settlementId || `SET-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    return normalized.map((entry, index) => this.recordPayment({
+    const records = [];
+    for (const [index, entry] of normalized.entries()) {
+      records.push(await this.recordPayment({
       sessionId,
       invoiceNumber,
       amount: Math.round(entry.amount * 100) / 100,
@@ -111,7 +113,9 @@ class PaymentModel {
       settlementId: groupId,
       correlationId: `${groupId}-${index + 1}`,
       operationId: `${groupId}-${index + 1}`
-    }));
+      }));
+    }
+    return records;
   }
 
   /**
@@ -126,12 +130,17 @@ class PaymentModel {
    * @param {Object} params { sessionId, billNumber, revisionNumber, invoiceNumber, amount, paymentMethod, referenceNo, receivedBy, receivedByName, tenantId, correlationId, settlementId }
    * @returns {Object} Payment Record
    */
-  recordPayment({ sessionId, billNumber = null, revisionNumber = null, invoiceNumber = null, amount, paymentMethod = 'CASH', referenceNo = '', receivedBy = 'emp-cashier', receivedByName = 'Cashier', tenantId = null, correlationId = null, operationId = null, settlementId = null }) {
+  async recordPayment({ sessionId, billNumber = null, revisionNumber = null, invoiceNumber = null, amount, paymentMethod = 'CASH', referenceNo = '', receivedBy = 'emp-cashier', receivedByName = 'Cashier', tenantId = null, correlationId = null, operationId = null, settlementId = null }) {
     const targetTenantId = this._getTenantId(tenantId);
-
-    const cid = correlationId || 'CID-' + Math.floor(10000 + Math.random() * 90000);
-    const opId = operationId || cid;
     const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) {
+      await dg.getCollection('invoices', targetTenantId);
+      await dg.getCollection('bill_revisions', targetTenantId);
+      await dg.getCollection('payments', targetTenantId);
+    }
+
+    const cid = correlationId || operationId || 'PAY-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
+    const opId = operationId || cid;
     if (dg && typeof dg.isOperationProcessed === 'function' && dg.isOperationProcessed(opId)) {
       const existingPayment = this.getAllPayments(targetTenantId).find(p => p.correlationId === cid);
       if (existingPayment) return existingPayment;
@@ -143,7 +152,7 @@ class PaymentModel {
     // Ensure Tax Invoice is issued via invoiceModel if not provided
     let issuedInvoiceNo = invoiceNumber;
     if (!issuedInvoiceNo) {
-      const invRecord = invoiceModel.issueInvoice({
+      const invRecord = await invoiceModel.issueInvoice({
         sessionId,
         cashierId: receivedBy,
         cashierName: receivedByName,
@@ -197,6 +206,39 @@ class PaymentModel {
       correlationId: cid,
       settlementId: effectiveSettlementId
     };
+
+    if (dg?.authoritativeMode) {
+      const response = await dg.rpc('rpc_record_payment', {
+        p_tenant_id: targetTenantId,
+        p_session_id: sessionId,
+        p_invoice_number: issuedInvoiceNo,
+        p_amount: paymentRecord.amount,
+        p_payment_method: paymentRecord.paymentMethod,
+        p_correlation_id: cid,
+        p_payload: paymentRecord
+      });
+      const data = response.data || {};
+      if (data.success !== true || !(data.id || data.paymentId)) throw new Error(data.error || 'PAYMENT_NOT_CONFIRMED_BY_SUPABASE');
+      await dg.getCollection('payments', targetTenantId);
+      const savedPayment = this.getAllPayments(targetTenantId).find(row =>
+        row.id === (data.id || data.paymentId) || row.correlationId === cid || row.correlation_id === cid);
+      if (!savedPayment) throw new Error('PAYMENT_COMMITTED_BUT_NOT_READABLE');
+      await billRevisionModel.markRevisionPaid(sessionId, targetTenantId);
+      await cashRegisterModel.registerSaleAuthoritative({
+        tenantId: targetTenantId, businessUnit: 'RESTAURANT', registerId: 'CASHIER-01',
+        amount: savedPayment.amount, paymentMethod: savedPayment.paymentMethod || savedPayment.payment_method,
+        referenceType: 'INVOICE', referenceId: issuedInvoiceNo, correlationId: cid,
+        performedBy: savedPayment.receivedByName || receivedByName
+      });
+      platformEventBus.publish('payment:recorded', {
+        paymentId: savedPayment.id, sessionId, invoiceNumber: issuedInvoiceNo, invoiceNumbers,
+        amount: savedPayment.amount, paymentMethod: savedPayment.paymentMethod || savedPayment.payment_method,
+        settlementId: effectiveSettlementId, receivedByName,
+        tableNumber: savedPayment.tableNumber, correlationId: cid,
+        timestamp: savedPayment.receivedAt || savedPayment.createdAt, serverPersisted: true
+      });
+      return savedPayment;
+    }
 
     // 1. Write to local offline store
     offlineStore.appendItem('payments', paymentRecord);
