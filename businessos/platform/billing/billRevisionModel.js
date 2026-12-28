@@ -330,8 +330,10 @@ class BillRevisionModel {
    * Submit the waiter's edited copy of a recalled bill as a new immutable
    * revision. The recalled snapshot remains in the ledger for audit/history.
    */
-  resubmitRecalledRevision({ sessionId, items = [], waiterId = 'emp-waiter', waiterName = 'Staff', tenantId = null } = {}) {
+  async resubmitRecalledRevision({ sessionId, items = [], waiterId = 'emp-waiter', waiterName = 'Staff', tenantId = null } = {}) {
     if (!sessionId) return { success: false, error: 'SESSION_REQUIRED' };
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await dg.getCollection('bill_revisions', tenantId);
     const latest = this.getLatestRevisionForSession(sessionId, tenantId);
     if (!latest || String(latest.revisionStatus || latest.status || '').toUpperCase() !== 'RECALLED') {
       return { success: false, error: 'NO_RECALLED_BILL_TO_EDIT' };
@@ -356,7 +358,7 @@ class BillRevisionModel {
     if (!revisedItems.length) return { success: false, error: 'BILL_MUST_HAVE_AT_LEAST_ONE_ITEM' };
 
     const subtotal = revisedItems.reduce((sum, item) => sum + item.lineTotal, 0);
-    const revision = this.createRevision({
+    const revision = await this.createRevision({
       sessionId,
       tableNumber: latest.tableNumber,
       tableCode: latest.tableCode,
