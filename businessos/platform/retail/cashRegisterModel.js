@@ -580,12 +580,23 @@ class CashRegisterModel {
     }
 
     if (dg?.authoritativeMode) {
-      const response = await dg.rpc('rpc_anchor_close_register', {
-        p_tenant_id: tenantId, p_register_id: registerId, p_business_unit: businessUnit,
-        p_physical_closing: physicalClosing, p_operator_name: operatorName,
-        p_variance_reason: opts.varianceReason || '', p_enforce_variance_reason: !!opts.enforceVarianceReason,
-        p_unsettled_count: unsettled, p_operation_id: operationId
-      });
+      let response;
+      try {
+        response = await dg.rpc('rpc_anchor_close_register', {
+          p_tenant_id: tenantId, p_register_id: registerId, p_business_unit: businessUnit,
+          p_physical_closing: physicalClosing, p_operator_name: operatorName,
+          p_variance_reason: opts.varianceReason || '', p_enforce_variance_reason: !!opts.enforceVarianceReason,
+          p_unsettled_count: unsettled, p_operation_id: operationId
+        });
+      } catch (rawError) {
+        const error = rawError instanceof Error ? rawError : new Error(String(rawError?.message || rawError));
+        const message = error.message || '';
+        if (message.includes('PENDING_BILLS')) error.code = 'PENDING_BILLS';
+        if (message.includes('VARIANCE_REASON_REQUIRED')) error.code = 'VARIANCE_REASON_REQUIRED';
+        if (message.includes('NO_OPEN_REGISTER')) error.code = 'NO_OPEN_REGISTER';
+        if (message.includes('REGISTER_ALREADY_CLOSED')) error.code = 'REGISTER_ALREADY_CLOSED';
+        throw error;
+      }
       const payload = response.data || {};
       if (payload.success !== true || !payload.register) throw new Error(payload.error || 'REGISTER_CLOSE_NOT_CONFIRMED');
       await dg.getCollection('cash_registers', tenantId);
