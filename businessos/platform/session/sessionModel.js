@@ -204,64 +204,40 @@ class SessionModel {
    * @param {string|null} tenantId 
    * @returns {Object|null}
    */
-  updateSession(sessionId, updates, tenantId = null) {
-    const allSessions = offlineStore.getCollection('table_sessions') || [];
-    let index = allSessions.findIndex(s => s.id === sessionId || s.sessionId === sessionId);
-
-    let sessionToUpdate = null;
-    if (index >= 0) {
-      sessionToUpdate = {
-        ...allSessions[index],
-        ...updates,
-        version: (allSessions[index].version || 1) + 1,
-        lastActivityAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-      allSessions[index] = sessionToUpdate;
+  async updateSession(sessionId, updates, tenantId = null) {
+    const dg = this._getDataGateway();
+    let existing = null;
+    if (dg && typeof dg.getById === 'function') {
+      existing = await dg.getById('table_sessions', sessionId, tenantId);
+    } else if (typeof window === 'undefined') {
+      existing = this.getSession(sessionId, tenantId);
     } else {
-      const existing = this.getSession(sessionId, tenantId);
-      if (existing) {
-        sessionToUpdate = {
-          ...existing,
-          ...updates,
-          version: (existing.version || 1) + 1,
-          lastActivityAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString()
-        };
-        allSessions.push(sessionToUpdate);
-      }
+      throw new Error('SUPABASE_REQUIRED: session update cannot run without the DataGateway.');
+    }
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    const sessionToUpdate = {
+      ...existing,
+      ...updates,
+      version: (existing.version || 1) + 1,
+      lastActivityAt: now,
+      updatedAt: now
+    };
+
+    // Commit to Supabase before updating projections or publishing success.
+    if (dg && typeof dg.update === 'function') {
+      const saved = await dg.update('table_sessions', existing.id || existing.sessionId || sessionId, sessionToUpdate);
+      return saved || sessionToUpdate;
     }
 
-    if (sessionToUpdate) {
-      offlineStore.setCollection('table_sessions', allSessions);
-
-      // Sync updated table_session to Supabase Cloud
-      const dg = this._getDataGateway();
-      if (dg && typeof dg.update === 'function') {
-        dg.update('table_sessions', sessionId, sessionToUpdate).catch(e => console.warn('[sessionModel] Cloud table_sessions update error:', e.message));
-      }
-
-      // Also update linked orders in localStore and Supabase if status is updated
-      if (updates.status) {
-        const localOrders = offlineStore.getCollection('orders', tenantId) || [];
-        let ordersChanged = false;
-        localOrders.forEach((o, idx) => {
-          if (o.sessionId === sessionId || o.session_id === sessionId || o.id === sessionId) {
-            localOrders[idx] = { ...o, status: updates.status, orderStatus: updates.status };
-            ordersChanged = true;
-            if (dg && typeof dg.update === 'function') {
-              dg.update('orders', o.id || o.orderId, localOrders[idx]).catch(e => console.warn('[sessionModel] Cloud order status update error:', e.message));
-            }
-          }
-        });
-        if (ordersChanged) {
-          offlineStore.setCollection('orders', localOrders);
-        }
-      }
-
-      return sessionToUpdate;
-    }
-    return null;
+    // Non-browser unit-test harness only.
+    const allSessions = offlineStore.getCollection('table_sessions') || [];
+    const index = allSessions.findIndex(row => row.id === sessionId || row.sessionId === sessionId);
+    if (index >= 0) allSessions[index] = sessionToUpdate;
+    else allSessions.push(sessionToUpdate);
+    offlineStore.setCollection('table_sessions', allSessions);
+    return sessionToUpdate;
   }
 }
 
