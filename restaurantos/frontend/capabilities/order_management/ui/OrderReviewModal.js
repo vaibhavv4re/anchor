@@ -19,6 +19,7 @@ export class OrderReviewModal {
     this.onOrderConfirmed = onOrderConfirmed;
     this.modalEl = null;
     this.pendingOrder = null;
+    this.orderOperationId = 'ORDER-' + sessionId + '-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
     this.isSubmitting = false;
   }
 
