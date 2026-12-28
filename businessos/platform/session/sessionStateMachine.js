@@ -111,16 +111,24 @@ class SessionStateMachine {
   /**
    * Advance session to a new operational milestone.
    */
-  transitionMilestone(sessionId, newMilestone, actorId = 'SYSTEM') {
+  async transitionMilestone(sessionId, newMilestone, actorId = 'SYSTEM') {
     const session = sessionModel.getSession(sessionId);
     if (!session) return { success: false, error: 'Session not found' };
 
     const currentMilestone = session.status;
     if (currentMilestone === newMilestone) return { success: true, session };
     if (newMilestone === SessionMilestones.CLOSED && currentMilestone !== SessionMilestones.PAYMENT_RECEIVED) {
-      // A settled session follows the paid-session close path. The empty-session
-      // recovery guard intentionally rejects financial activity and must not
-      // prevent a successfully paid table from entering CLEANING.
+      // Reconcile server collections before allowing an empty-session close.
+      const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
+      if (dg?.authoritativeMode) {
+        try {
+          for (const collection of ['orders', 'table_sessions', 'bill_revisions', 'invoices', 'payments']) {
+            await dg.getCollection(collection, session.tenantId || session.tenant_id || null);
+          }
+        } catch (error) {
+          return { success: false, error: 'Supabase could not verify this session. Refresh the connection and retry. ' + error.message };
+        }
+      }
       const blocker = this._getEmptySessionCloseBlocker(session);
       if (blocker) return { success: false, error: blocker };
     }
@@ -138,7 +146,9 @@ class SessionStateMachine {
     if (newMilestone === SessionMilestones.WAITER_REVISION_REQUIRED) extraUpdates.billStatus = 'RECALLED';
     if (newMilestone === SessionMilestones.PAYMENT_RECEIVED) extraUpdates.billStatus = 'PAID';
 
-    const updated = sessionModel.updateSession(sessionId, { status: newMilestone, ...extraUpdates });
+    let updated;
+    try { updated = await sessionModel.updateSession(sessionId, { status: newMilestone, ...extraUpdates }, session.tenantId || session.tenant_id || null); }
+    catch (error) { return { success: false, error: 'SESSION_NOT_SAVED_TO_SUPABASE: ' + error.message }; }
     if (!updated) return { success: false, error: 'Session could not be updated' };
 
     if (newMilestone === SessionMilestones.BILL_GENERATED) {
@@ -168,14 +178,14 @@ class SessionStateMachine {
   /**
    * Cashier Action: Recall bill snapshot to Waiter for order modifications.
    */
-  recallBill(sessionId, reason = 'Waiter Item Modification Required', actorId = 'CASHIER') {
+  async recallBill(sessionId, reason = 'Waiter Item Modification Required', actorId = 'CASHIER') {
     const session = sessionModel.getSession(sessionId);
     if (!session) return { success: false, error: 'Session not found' };
     
     // 1. Mark the bill snapshot recalled using the session's authoritative tenant.
     // Do not unlock the session if the revision-level recall did not succeed:
     // the waiter editor and resubmission guard both depend on this ledger state.
-    const recallResult = billRevisionModel.markRevisionRecalled(
+    const recallResult = await billRevisionModel.markRevisionRecalled(
       sessionId, reason, actorId, session.tenantId || session.tenant_id || null
     );
     if (!recallResult || !recallResult.success) {
@@ -183,10 +193,7 @@ class SessionStateMachine {
     }
 
     // 2. Transition session milestone to WAITER_REVISION_REQUIRED
-    const updated = sessionModel.updateSession(sessionId, { 
-      status: SessionMilestones.WAITER_REVISION_REQUIRED, 
-      billStatus: 'DRAFT' 
-    });
+    const updated = await sessionModel.updateSession(sessionId, { status: SessionMilestones.WAITER_REVISION_REQUIRED, billStatus: 'DRAFT' }, session.tenantId || session.tenant_id || null);
 
     // 3. Unlock physical table state back to ORDER_IN_PROGRESS
     tableStateMachine.transitionTableState(updated.tableNumber, PhysicalTableStates.ORDER_IN_PROGRESS);
@@ -216,7 +223,7 @@ class SessionStateMachine {
   /**
    * Cashier-Only Action: Re-open a finalised bill (reverts BILL_GENERATED -> ORDERS_STARTED)
    */
-  reopenBill(sessionId, actorId = 'CASHIER') {
+  async reopenBill(sessionId, actorId = 'CASHIER') {
     return this.recallBill(sessionId, 'Cashier Re-opened Bill', actorId);
   }
 }
