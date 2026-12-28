@@ -1061,9 +1061,43 @@ export class DataGateway {
   }
 
   async rpc(fnName, params = {}) {
-    if (this.isOnline && this.cloudAdapter && typeof this.cloudAdapter.rpc === 'function') {
-      return this.cloudAdapter.rpc(fnName, params);
+    if (this.authoritativeMode && (!this.isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false))) {
+      const error = new Error('SUPABASE_REQUIRED: server procedure cannot run while disconnected.');
+      connectivityManager?.notifySupabaseRequest?.(false, error);
+      throw error;
     }
-    return { success: false, error: 'RPC_UNAVAILABLE_OFFLINE' };
+    if (!this.cloudAdapter || typeof this.cloudAdapter.rpc !== 'function') {
+      const error = new Error('SUPABASE_RPC_UNAVAILABLE');
+      connectivityManager?.notifySupabaseRequest?.(false, error);
+      throw error;
+    }
+    try {
+      const result = await this.cloudAdapter.rpc(fnName, params);
+      if (!result || result.success !== true) throw new Error(result?.error || `SUPABASE_RPC_FAILED:${fnName}`);
+      connectivityManager?.notifySupabaseRequest?.(true);
+      return result;
+    } catch (error) {
+      connectivityManager?.notifySupabaseRequest?.(false, error);
+      throw error;
+    }
+  }
+
+  async updateOrderAggregate(order, tenantId = null) {
+    if (!this.authoritativeMode) throw new Error('ORDER_AGGREGATE_RPC_REQUIRES_AUTHORITATIVE_MODE');
+    if (!order || !(order.id || order.orderId)) throw new Error('ORDER_ID_REQUIRED');
+    const id = order.id || order.orderId;
+    const tenant = tenantId || order.tenantId || order.tenant_id;
+    const expectedVersion = Number(order.version || order.data?.version || 1);
+    const result = await this.rpc('rpc_anchor_update_order', {
+      p_tenant_id: tenant,
+      p_order_id: id,
+      p_expected_version: expectedVersion,
+      p_order: order
+    });
+    const payload = result.data || {};
+    if (payload.success !== true || !payload.order) throw new Error(payload.error || 'ORDER_AGGREGATE_UPDATE_NOT_CONFIRMED');
+    const saved = await this.getById('orders', id, tenant);
+    if (!saved) throw new Error('ORDER_AGGREGATE_NOT_READABLE_AFTER_COMMIT');
+    return saved;
   }
 }
