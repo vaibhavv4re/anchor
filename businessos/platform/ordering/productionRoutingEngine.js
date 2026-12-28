@@ -481,7 +481,7 @@ class ProductionRoutingEngine {
     order.tickets = tickets; order.status = this._computeOrderStatus(order); order.orderStatus = order.status;
     order.data = { ...(order.data || {}), tickets, items: order.items, status: order.status, orderStatus: order.status };
     order.updatedAt = now;
-    await dg.update('orders', order.id || order.orderId, order);
+    await this._commitOrderAggregate(order, targetTenantId, parent);
 
     const isBar = ticket.ticketType === 'BOT' || ticket.destination === 'BAR';
     const actor = isBar ? 'Bartender' : 'Chef';
