@@ -679,9 +679,9 @@ class InvoiceModel {
     sessionId, tenantId = null, cashierId = 'emp-cashier', cashierName = 'Cashier'
   } = {}) {
     if (!sessionId) throw new Error('RECOVERY_SESSION_REQUIRED');
-    if (!runtimeConfig.isServerWritesEnabled()) throw new Error('SERVER_WRITES_MODE_REQUIRED');
     const targetTenantId = this._getTenantId(tenantId);
     const dg = this._getDataGateway();
+    if (!dg?.authoritativeMode && !runtimeConfig.isServerWritesEnabled()) throw new Error('SERVER_WRITES_MODE_REQUIRED');
     if (!dg || dg.isOnline !== true || typeof dg.rpc !== 'function' || typeof dg.getCollection !== 'function') {
       throw new Error('RECOVERY_REQUIRES_ONLINE_DATA_GATEWAY');
     }
@@ -710,10 +710,13 @@ class InvoiceModel {
       throw new Error('RECOVERY_REVISION_MISMATCH');
     }
 
-    const pair = this.issueSplitInvoices({
+    const pair = await this.issueSplitInvoices({
       sessionId, cashierId, cashierName, tenantId: targetTenantId, _deferCloudSync: true
     });
     if (!pair.foodInvoice || !pair.barInvoice) throw new Error('RECOVERY_SPLIT_PAIR_BUILD_FAILED');
+    if (dg.authoritativeMode) {
+      return { success: true, sessionId, settlementId: pair.settlementId, invoiceNumbers: [pair.foodInvoice.invoiceNumber, pair.barInvoice.invoiceNumber], invoices: [pair.foodInvoice, pair.barInvoice], historicalPaymentsLinked: true };
+    }
 
     const response = await dg.rpc('rpc_issue_split_invoices', {
       p_tenant_id: targetTenantId,
