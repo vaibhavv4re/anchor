@@ -437,7 +437,7 @@ class ProductionRoutingEngine {
     const actor = isBar ? 'Bartender' : 'Chef';
     const inventoryErrors = [];
     try {
-      if ((newStatus === 'READY' || newStatus === 'SERVED') && prevStatus !== 'READY' && prevStatus !== 'SERVED') {
+      if (newStatus === 'READY' || newStatus === 'SERVED') {
         if (item.fulfilledByHoldId) {
           const result = await preparedHoldModel.confirmReuseOnReady(item.fulfilledByHoldId, { orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, ticketId, actor: { id: actor } }, targetTenantId);
           if (result?.success === false) throw new Error(result.error || 'PREPARED_HOLD_REUSE_FAILED');
@@ -445,7 +445,7 @@ class ProductionRoutingEngine {
           const result = await inventoryConsumptionService.consumeForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, item: updatedItem, occurredAt: now, performedBy: actor });
           if (result?.success === false) throw new Error(result.error || 'INVENTORY_CONSUMPTION_FAILED');
         }
-      } else if (newStatus === 'PREPARING' && prevStatus === 'READY') {
+      } else if (newStatus === 'PREPARING') {
         const result = await inventoryConsumptionService.reverseConsumptionForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, reason: isBar ? 'BDS_UNDO_READY' : 'KDS_UNDO_READY', occurredAt: now, performedBy: actor });
         if (result?.success === false) throw new Error(result.error || 'INVENTORY_REVERSAL_FAILED');
       }
@@ -482,8 +482,8 @@ class ProductionRoutingEngine {
       item.itemStatus = newStatus; item.status = newStatus;
       if (newStatus === 'READY') item.readyAt = now;
       if (newStatus === 'SERVED') item.servedAt = now;
-      if ((newStatus === 'READY' || newStatus === 'SERVED') && previous !== 'READY' && previous !== 'SERVED') (item.fulfilledByHoldId ? toReuse : toDeduct).push({ ...item });
-      if (newStatus === 'PREPARING' && previous === 'READY') toReverse.push({ ...item });
+      if (newStatus === 'READY' || newStatus === 'SERVED') (item.fulfilledByHoldId ? toReuse : toDeduct).push({ ...item });
+      if (newStatus === 'PREPARING') toReverse.push({ ...item });
     });
     ticket.status = this._computeTicketStatus(ticket); ticket.updatedAt = now;
     (order.items || []).forEach(line => {
