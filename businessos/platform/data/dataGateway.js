@@ -1082,6 +1082,25 @@ export class DataGateway {
     }
   }
 
+  async updateSessionAggregate(session, tenantId = null) {
+    if (!this.authoritativeMode) throw new Error('SESSION_AGGREGATE_RPC_REQUIRES_AUTHORITATIVE_MODE');
+    if (!session || !(session.id || session.sessionId)) throw new Error('SESSION_ID_REQUIRED');
+    const id = session.id || session.sessionId;
+    const tenant = tenantId || session.tenantId || session.tenant_id;
+    const expectedVersion = Number(session.version || session.data?.version || 1);
+    const result = await this.rpc('rpc_anchor_update_session', {
+      p_tenant_id: tenant,
+      p_session_id: id,
+      p_expected_version: expectedVersion,
+      p_session: session
+    });
+    const payload = result.data || {};
+    if (payload.success !== true || !payload.session) throw new Error(payload.error || 'SESSION_UPDATE_NOT_CONFIRMED');
+    const saved = await this.getById('table_sessions', id, tenant);
+    if (!saved) throw new Error('SESSION_COMMITTED_BUT_NOT_READABLE');
+    return saved;
+  }
+
   async updateOrderAggregate(order, tenantId = null) {
     if (!this.authoritativeMode) throw new Error('ORDER_AGGREGATE_RPC_REQUIRES_AUTHORITATIVE_MODE');
     if (!order || !(order.id || order.orderId)) throw new Error('ORDER_ID_REQUIRED');
