@@ -15,6 +15,7 @@ export class CreateSessionModal {
     this.onClose = onClose;
     this.onSessionCreated = onSessionCreated;
     this.modalEl = null;
+    this.sessionOperationId = 'SESSION-' + tableNumber + '-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
     this.guestCount = 2;
     this.guestNotes = '';
     this.selectedDietaryTags = new Set();
@@ -189,7 +190,8 @@ export class CreateSessionModal {
           guestNotes,
           dietaryTags: Array.from(this.selectedDietaryTags),
           celebrationFlag: this.selectedCelebration,
-          tenantId
+          tenantId,
+          operationId: this.sessionOperationId
           });
         } catch (error) {
           window.alert('Session was not created in Supabase: ' + (error?.message || error));
