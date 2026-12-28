@@ -251,6 +251,9 @@ class ItemTransferService {
         await dg.getCollection('orders', targetTenantId);
         const savedSource = await dg.getById('orders', orderId, targetTenantId);
         const savedDestination = await dg.getById('orders', existingTransfer.destinationOrderId || existingTransfer.destination_order_id, targetTenantId);
+        if (!savedSource || !savedDestination) throw new Error('COMMITTED_TRANSFER_ORDERS_NOT_READABLE');
+        await orderModel.syncConfirmedOrder(savedDestination);
+        this._clearOperationId(operationKey);
         return { success: true, transferId, sourceOrder: savedSource, destinationOrder: savedDestination, idempotent: true };
       }
     }
