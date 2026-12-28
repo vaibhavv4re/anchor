@@ -2222,7 +2222,8 @@ export class CashierWorkspaceView {
           actorId, actorName, actorRole: 'CASHIER',
           description: 'Bill marked complimentary; no payment collected',
           metadata: { reason, amount: Number(settled.complimentaryAmount || amount), invoiceNumber: invoiceNo },
-          tenantId: tenant.tenantId
+          tenantId: tenant.tenantId,
+          operationId: 'COMP-' + sessionId + '-' + (latestRevision.id || latestRevision.revisionId)
         });
         await sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
         await sessionModel.updateSession(sessionId, { billStatus: 'PAID', paymentStatus: 'SETTLED', settlementType: 'COMPLIMENTARY', complimentaryAmount: amount, amountCollected: 0 });
@@ -2287,7 +2288,6 @@ export class CashierWorkspaceView {
               cashierId, cashierName, tenantId: tenant.tenantId,
               operationId: paymentSettlementId + '-WAIVER'
             });
-            await billRevisionModel.markRevisionPaid(sessionId, tenant.tenantId);
             sessionAuditModel.logEvent({
               sessionId, tableNumber: tableNo, eventType: 'COMMERCIAL_WAIVER_RECORDED',
               actorId: cashierId, actorName: cashierName, actorRole: 'CASHIER',
