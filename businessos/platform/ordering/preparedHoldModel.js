@@ -54,9 +54,16 @@ class PreparedHoldModel {
     const targetTenantId = this._getTenantId(request && request.tenantId);
     const now = new Date().toISOString();
     const discarding = String(disposition).toUpperCase() === 'DISCARD';
+    const dg = this._getDataGateway();
+    const holdId = `hold_${request.id}`;
+    if (dg?.authoritativeMode) {
+      await dg.getCollection('prepared_item_holds', targetTenantId);
+      const existing = this.getHold(holdId, targetTenantId);
+      if (existing) return existing;
+    }
 
     const hold = {
-      id: `hold_${Math.random().toString(36).substring(2, 9)}`,
+      id: holdId,
       tenantId: targetTenantId,
       tenant_id: targetTenantId,
       sourceSessionId: request.sessionId,
@@ -96,7 +103,6 @@ class PreparedHoldModel {
       updatedAt: now
     };
 
-    const dg = this._getDataGateway();
     let saved = hold;
     if (dg?.authoritativeMode) {
       saved = await dg.create('prepared_item_holds', hold) || hold;
