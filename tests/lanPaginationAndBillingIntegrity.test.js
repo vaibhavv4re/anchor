@@ -1,0 +1,83 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { listCollection } from "../server/src/services/collectionRouter.mjs";
+import { computeSessionBillPreview } from "../server/src/services/billingService.mjs";
+import { LanDataAdapter } from "../businessos/platform/data/adapters/lanDataAdapter.js";
+
+test("LAN collection reads honour bounded page size and offset", async () => {
+  let captured;
+  const db = {
+    async query(sql, params) {
+      captured = { sql, params };
+      return { rows: [{ id: "row-5" }, { id: "row-6" }] };
+    }
+  };
+  const rows = await listCollection(db, "tenant-a", "attendance", { limit: 50, offset: 100 });
+  assert.equal(rows.length, 2);
+  assert.match(captured.sql, /LIMIT \$2 OFFSET \$3/);
+  assert.deepEqual(captured.params, ["tenant-a", 50, 100]);
+});
+
+test("LAN operational collection reads honour page size and offset", async () => {
+  let captured;
+  const db = {
+    async query(sql, params) {
+      captured = { sql, params };
+      return { rows: [{ data: { id: "expense-3" } }] };
+    }
+  };
+  const rows = await listCollection(db, "tenant-a", "expenses", { limit: 25, offset: 50 });
+  assert.deepEqual(rows, [{ id: "expense-3" }]);
+  assert.match(captured.sql, /LIMIT \$3 OFFSET \$4/);
+  assert.deepEqual(captured.params, ["tenant-a", "expenses", 25, 50]);
+});
+
+function billingClient(line) {
+  return {
+    async query(sql) {
+      if (sql.includes("FROM anchor_local_orders")) {
+        return { rows: [{ id: "order-1", payload: { items: [line] } }] };
+      }
+      if (sql.includes("FROM anchor_local_menu_items")) return { rows: [] };
+      if (sql.includes("FROM anchor_local_tax_configurations")) return { rows: [], rowCount: 0 };
+      throw new Error(`Unexpected query: ${sql}`);
+    }
+  };
+}
+
+test("bill preview rejects a missing line price instead of silently treating it as zero", async () => {
+  await assert.rejects(
+    computeSessionBillPreview(billingClient({ itemCode: "FOOD-1", quantity: 1 }), {
+      tenantId: "tenant-a", sessionId: "session-a", includeServiceCharge: false
+    }),
+    error => error.code === "BILL_LINE_PRICE_INVALID" && error.status === 422
+  );
+});
+
+test("bill preview rejects an unapproved explicit zero line price", async () => {
+  await assert.rejects(
+    computeSessionBillPreview(billingClient({ itemCode: "FOOD-1", quantity: 1, unitPrice: 0 }), {
+      tenantId: "tenant-a", sessionId: "session-a", includeServiceCharge: false
+    }),
+    error => error.code === "BILL_LINE_ZERO_PRICE_UNCONFIRMED" && error.status === 422
+  );
+});
+
+test("LAN adapter drains all pages for a collection read", async () => {
+  const requested = [];
+  const adapter = new LanDataAdapter({
+    baseUrl: "http://lan.test",
+    getToken: () => "test-token",
+    fetch: async url => {
+      requested.push(String(url));
+      const page = new URL(String(url)).searchParams.get("page");
+      const payload = page === "1"
+        ? { items: [{ id: "one" }], hasMore: true }
+        : { items: [{ id: "two" }], hasMore: false };
+      return { ok: true, text: async () => JSON.stringify(payload) };
+    }
+  });
+  const rows = await adapter.list("attendance");
+  assert.deepEqual(rows.map(row => row.id), ["one", "two"]);
+  assert.equal(requested.length, 2);
+});
