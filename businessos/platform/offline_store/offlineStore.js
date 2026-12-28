@@ -111,7 +111,7 @@ class OfflineStore {
   applyServerDelete(collection, id) {
     return this._withServerSnapshotWrite(() => {
       const list = this.getCollection(collection) || [];
-      const filtered = list.filter(row => !(row && (row.id === id || row.uuid === id || row.paymentId === id || row.sessionId === id || row.revisionId === id)));
+      const filtered = list.filter(row => !(row && (row.id === id || row.uuid === id || row.paymentId === id || row.sessionId === id || row.revisionId === id || row.invoiceNumber === id || row.orderId === id || row.code === id || row.itemCode === id || row.categoryCode === id || row.supplierCode === id || row.uomCode === id || row.locationCode === id || row.poNumber === id || row.grnNumber === id || row.transferNo === id || row.issueNo === id || row.adjustmentNo === id || row.countNo === id || row.tableCode === id || row.employeeCode === id || row.tenantId === id)));
       if (filtered.length === list.length) return false;
       this.setCollection(collection, filtered);
       return true;
@@ -243,7 +243,11 @@ class OfflineStore {
     const list = this.getCollection(collection);
     if (!Array.isArray(list) || !id) return null;
     const idx = list.findIndex(e => e && (e.id === id || e.uuid === id || e.paymentId === id ||
-      e.sessionId === id || e.revisionId === id || e.invoiceNumber === id || e.orderId === id));
+      e.sessionId === id || e.revisionId === id || e.invoiceNumber === id || e.orderId === id ||
+      e.code === id || e.itemCode === id || e.categoryCode === id || e.supplierCode === id ||
+      e.uomCode === id || e.locationCode === id || e.poNumber === id || e.grnNumber === id ||
+      e.transferNo === id || e.issueNo === id || e.adjustmentNo === id || e.countNo === id ||
+      e.tableCode === id || e.employeeCode === id || e.tenantId === id));
     if (idx === -1) return null;
     list[idx] = { ...list[idx], ...patch };
     this.setCollection(collection, list);
