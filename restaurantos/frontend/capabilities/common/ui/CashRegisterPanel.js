@@ -128,11 +128,11 @@ export class CashRegisterPanel {
 
   // ---- actions -------------------------------------------------------------
 
-  _open() {
+  async _open() {
     this.notice = null;
     try {
       const counted = this.openingCounted !== '' ? parseFloat(this.openingCounted) : null;
-      const res = this.registerModel.openRegister({
+      const res = await this.registerModel.openRegister({
         businessUnit: this.businessUnit,
         registerId: this.registerId,
         tenantId: this.tenantId,
@@ -155,11 +155,11 @@ export class CashRegisterPanel {
     this.update();
   }
 
-  _cash(direction) {
+  async _cash(direction) {
     this.notice = null;
     try {
       const fn = direction === 'IN' ? 'recordCashIn' : 'recordCashOut';
-      this.registerModel[fn]({
+      await this.registerModel[fn]({
         businessUnit: this.businessUnit,
         registerId: this.registerId,
         tenantId: this.tenantId,
@@ -177,12 +177,14 @@ export class CashRegisterPanel {
     this.update();
   }
 
-  _close() {
+  async _close() {
     this.notice = null;
+    const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
+    if (dg?.authoritativeMode) await Promise.all(['cash_registers','register_transactions','table_sessions','bill_revisions','invoices','payments'].map(collection => dg.getCollection(collection, this.tenantId)));
     const open = this.registerModel.getCurrentRegister(this.tenantId, this.registerId, this.businessUnit);
     const unsettled = this._getUnsettled(open);
     try {
-      const res = this.registerModel.closeRegister({
+      const res = await this.registerModel.closeRegister({
         businessUnit: this.businessUnit,
         registerId: this.registerId,
         tenantId: this.tenantId,
