@@ -786,3 +786,8 @@ $function$;
 
 revoke all on function public.rpc_anchor_transfer_session_table(text,text,integer,integer,text,text,text) from public, anon;
 grant execute on function public.rpc_anchor_transfer_session_table(text,text,integer,integer,text,text,text) to authenticated;
+
+revoke all on function public.rpc_issue_invoice(text,text,text,text,jsonb) from public, anon;
+grant execute on function public.rpc_issue_invoice(text,text,text,text,jsonb) to authenticated;
+revoke all on function public.rpc_issue_split_invoices(text,text,text,jsonb,jsonb) from public, anon;
+grant execute on function public.rpc_issue_split_invoices(text,text,text,jsonb,jsonb) to authenticated;
