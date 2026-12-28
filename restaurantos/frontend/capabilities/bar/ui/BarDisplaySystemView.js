@@ -1343,12 +1343,12 @@ export class BarDisplaySystemView {
 
     // Cancellation request decision buttons (BAR station authority enforced in cancellationModel)
     this.container.querySelectorAll('.btn-bds-cxl-action').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+      btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const tenantId = this._getTenantId();
         const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
 
-        const result = cancellationModel.decideCancellation(
+        const result = await cancellationModel.decideCancellation(
           btn.dataset.requestId,
           btn.dataset.action,
           session,
@@ -1367,7 +1367,7 @@ export class BarDisplaySystemView {
 
     // Held-item actions (Phase B): reuse onto a matching active line, or discard as waste.
     this.container.querySelectorAll('.btn-bds-hold-action').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+      btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
         const tenantId = this._getTenantId();
