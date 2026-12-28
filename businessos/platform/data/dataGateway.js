@@ -82,6 +82,7 @@ export class DataGateway {
    * @param {number} intervalMs
    */
   enablePeriodicSync(intervalMs = this.FLUSH_INTERVAL_MS) {
+    if (this.authoritativeMode) return;
     if (typeof window === 'undefined' || typeof setInterval !== 'function') return;
     if (this._flushTimer) return;
     this._flushTimer = setInterval(() => {
@@ -123,6 +124,7 @@ export class DataGateway {
    * @returns {{ pending: number, oldestJobAgeMs: number, lastError: string|null }}
    */
   getSyncStatus() {
+    if (this.authoritativeMode) return { pending: 0, retryable: 0, attention: 0, oldestJobAgeMs: 0, lastError: null, disabled: true };
     const journal = offlineStore.getCollection('offline_journal') || [];
     const stateOf = j => j.syncState || j.sync_state || 'QUEUED';
     const retryable = j => ['QUEUED', 'PENDING', 'ERROR'].includes(stateOf(j));
@@ -349,6 +351,7 @@ export class DataGateway {
    * are retained and returned to QUEUED without changing their business data.
    */
   async resumeAfterAuthentication() {
+    if (this.authoritativeMode) return { flushed: 0, failed: 0, disabled: 'AUTHORITATIVE_MODE' };
     this._authPaused = false;
     const journal = offlineStore.getCollection('offline_journal') || [];
     journal.forEach(job => {
@@ -1020,6 +1023,7 @@ export class DataGateway {
   }
 
   getPendingJobs() {
+    if (this.authoritativeMode) return [];
     if (this.offlineJournal && typeof this.offlineJournal.getPendingJobs === 'function') {
       return this.offlineJournal.getPendingJobs();
     }
