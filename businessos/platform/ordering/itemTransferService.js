@@ -281,6 +281,7 @@ class ItemTransferService {
     }
 
     const allTickets = Array.isArray(sourceOrder.tickets) ? sourceOrder.tickets : (sourceOrder.data?.tickets || []);
+    sourceOrder.tickets = allTickets;
     const sourceTicket = allTickets.find(ticket =>
       (ticket.ticketId || ticket.id) === ticketId
       && (ticket.sessionId || ticket.session_id) === sourceSessionId
