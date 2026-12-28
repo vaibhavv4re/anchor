@@ -463,8 +463,13 @@ class InvoiceModel {
    * @param {Object} params { sessionId, revisionId, cashierId, cashierName, tenantId, correlationId }
    * @returns {Object} Tax Invoice Record
    */
-  issueInvoice({ sessionId, revisionId = null, cashierId = 'emp-cashier', cashierName = 'Cashier', tenantId = null, correlationId = null, operationId = null, _skipMixedRouting = false }) {
+  async issueInvoice({ sessionId, revisionId = null, cashierId = 'emp-cashier', cashierName = 'Cashier', tenantId = null, correlationId = null, operationId = null, _skipMixedRouting = false }) {
     const targetTenantId = this._getTenantId(tenantId);
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) {
+      await dg.getCollection('bill_revisions', targetTenantId);
+      await dg.getCollection('invoices', targetTenantId);
+    }
     const sessionInvoices = this.getAllInvoicesForSession(sessionId, targetTenantId);
     const existingInvoice = sessionInvoices.find(i => !['FOOD', 'BAR'].includes(i.billClass))
       || sessionInvoices.find(i => i.billClass === 'FOOD')
@@ -482,7 +487,6 @@ class InvoiceModel {
 
     let cid = correlationId || null;
     const opId = operationId || cid || ('CID-' + Math.floor(10000 + Math.random() * 90000));
-    const dg = this._getDataGateway();
     // Do not short-circuit on a previously processed operation when a mixed
     // bill has only one fiscal invoice locally: that is exactly the partial
     // failure case this recovery path must complete.
@@ -501,7 +505,7 @@ class InvoiceModel {
       orders.forEach(o => (o.items || []).forEach(it => items.push(it)));
       const subtotal = orders.reduce((sum, o) => sum + (parseFloat(o.subtotal || o.totalAmount) || 0), 0) || 500;
 
-      latestRevision = billRevisionModel.createRevision({
+      latestRevision = await billRevisionModel.createRevision({
         sessionId,
         tableNumber: sess ? (sess.tableNumber || 1) : 1,
         tableCode: sess ? (sess.tableCode || 'T-01') : 'T-01',
@@ -519,7 +523,7 @@ class InvoiceModel {
     // document. The cashier never selects anything; food-only / bar-only /
     // legacy drafts without fiscalSections keep issuing a single invoice.
     if (!_skipMixedRouting && this._hasMixedFiscalSections(latestRevision)) {
-      const splitRes = this.issueSplitInvoices({
+      const splitRes = await this.issueSplitInvoices({
         sessionId, cashierId, cashierName, tenantId: targetTenantId, _skipMixedRouting: true
       });
       const anchor = splitRes.foodInvoice || splitRes.barInvoice;
@@ -596,20 +600,34 @@ class InvoiceModel {
       correlationId: cid
     };
 
-    // 1. Update bill revision status to ISSUED with invoiceNumber
-    billRevisionModel.markRevisionIssued(sessionId, seqObj.invoiceNumber, targetTenantId);
+    if (dg?.authoritativeMode) {
+      const response = await dg.rpc('rpc_issue_invoice', {
+        p_tenant_id: targetTenantId,
+        p_session_id: sessionId,
+        p_series: invoiceRecord.invoiceSeries || 'POS',
+        p_financial_year: invoiceRecord.financialYear || null,
+        p_payload: invoiceRecord
+      });
+      const data = response.data || {};
+      if (data.success !== true || !data.invoiceNumber) throw new Error(data.error || 'RPC_ISSUE_INVOICE_NOT_CONFIRMED');
+      await dg.getCollection('invoices', targetTenantId);
+      await dg.getCollection('bill_revisions', targetTenantId);
+      const savedInvoice = this.getAllInvoicesForSession(sessionId, targetTenantId)
+        .find(invoice => (invoice.invoiceNumber || invoice.invoice_number) === data.invoiceNumber);
+      if (!savedInvoice) throw new Error('INVOICE_COMMITTED_BUT_NOT_READABLE');
+      await billRevisionModel.markRevisionIssued(sessionId, data.invoiceNumber, targetTenantId);
+      platformEventBus.publish('invoice:issued', {
+        invoiceNumber: data.invoiceNumber, sessionId,
+        tableNumber: savedInvoice.tableNumber, grandTotal: savedInvoice.grandTotal,
+        cashierName, correlationId: cid, timestamp: now, serverPersisted: true
+      });
+      return savedInvoice;
+    }
 
-    // 2. Save Tax Invoice to local offline store
+    await billRevisionModel.markRevisionIssued(sessionId, seqObj.invoiceNumber, targetTenantId);
     offlineStore.appendItem('invoices', invoiceRecord);
-
-    // 3. Sync to Supabase cloud table & offline_journal / DataGateway.
-    //    Stage 1C: when server writes are enabled the DB assigns the
-    //    authoritative GST-safe number (closes the dual-device race); the
-    //    local record is reconciled with the returned number. Otherwise the
-    //    original anon-REST create is preserved unchanged (non-breaking).
     this._syncInvoiceToCloud(dg, invoiceRecord, targetTenantId, cid, now);
 
-    // 4. Publish platform event
     platformEventBus.publish('invoice:issued', {
       invoiceNumber: invoiceRecord.invoiceNumber,
       sessionId,
