@@ -210,3 +210,66 @@ test("new menu items await LAN persistence and roll back the local cache on reje
     else globalThis.window = priorWindow;
   }
 });
+
+test("archived item reactivation waits for LAN update and rolls back on failure", async () => {
+  const priorWindow = globalThis.window;
+  const priorItems = [...(offlineStore.getCollection("kitchen_menu_items") || [])];
+  offlineStore.setCollection("kitchen_menu_items", [{
+    id: "restore-sync-item",
+    itemCode: "BAR-RESTORE-SYNC",
+    itemName: "Restore Sync",
+    category: "WHISKY",
+    lifecycleStatus: "ARCHIVED",
+    lifecycle_status: "ARCHIVED",
+    availabilityStatus: "AVAILABLE",
+    variants: [{ id: "v30", sellingPrice: 100 }]
+  }]);
+  let updated = null;
+  globalThis.window = {
+    __APP__: {
+      platform: {
+        dataGateway: {
+          async update(collection, id, record) {
+            updated = { collection, id, record };
+            return record;
+          }
+        }
+      }
+    }
+  };
+  try {
+    const item = await kitchenMenuModel.restoreItemAndSync("restore-sync-item");
+    assert.equal(updated.collection, "kitchen_menu_items");
+    assert.equal(updated.id, "BAR-RESTORE-SYNC");
+    assert.equal(item.lifecycleStatus, "ACTIVE");
+  } finally {
+    offlineStore.setCollection("kitchen_menu_items", priorItems);
+    if (priorWindow === undefined) delete globalThis.window;
+    else globalThis.window = priorWindow;
+  }
+
+  const rollbackItems = [...(offlineStore.getCollection("kitchen_menu_items") || [])];
+  offlineStore.setCollection("kitchen_menu_items", [{
+    id: "restore-fail-item",
+    itemCode: "BAR-RESTORE-FAIL",
+    lifecycleStatus: "ARCHIVED",
+    availabilityStatus: "AVAILABLE"
+  }]);
+  globalThis.window = {
+    __APP__: {
+      platform: {
+        dataGateway: {
+          async update() { throw new Error("LAN_UPDATE_REJECTED"); }
+        }
+      }
+    }
+  };
+  try {
+    await assert.rejects(kitchenMenuModel.restoreItemAndSync("restore-fail-item"), /LAN_UPDATE_REJECTED/);
+    assert.equal(offlineStore.getCollection("kitchen_menu_items")[0].lifecycleStatus, "ARCHIVED");
+  } finally {
+    offlineStore.setCollection("kitchen_menu_items", rollbackItems);
+    if (priorWindow === undefined) delete globalThis.window;
+    else globalThis.window = priorWindow;
+  }
+});
