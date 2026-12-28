@@ -46,6 +46,7 @@ export class BarWorkspaceView {
     this.importPreviewData = null;
     this.importerFilterTab = 'all'; // 'all' | 'ready' | 'attention'
     this.editingItemId = null;
+    this.showAddMenuItemForm = false;
     this.editingRecipeId = null;
     this.recipeEditingTarget = null; // { menuItemId, variantId, variantName, itemName }
     this.currentRecipeEditorState = null; // In-memory active recipe editor state
@@ -166,6 +167,10 @@ export class BarWorkspaceView {
     return kitchenMenuModel.getAll(null, { domain: 'BAR' }) || [];
   }
 
+  getArchivedBarDrinkMenuItems() {
+    return kitchenMenuModel.getAll(null, { domain: 'BAR', showArchived: true, lifecycleStatus: 'ARCHIVED' }) || [];
+  }
+
   getBarRecipes() {
     const allRecipes = recipeModel.getAllRecipes() || [];
     return allRecipes.filter(r => r.productionArea === 'BAR' || r.recipeType === 'BEVERAGE' || r.category === 'BAR' || r.category === 'BEVERAGES' || r.menuItemId);
@@ -214,6 +219,7 @@ export class BarWorkspaceView {
     const tickets = this.getBarTickets();
     const user = sessionUser || { name: 'Sibu', role: 'Bartender' };
     const drinkItems = this.getBarDrinkMenuItems();
+    const archivedDrinkItems = this.getArchivedBarDrinkMenuItems();
     const recipes = this.getBarRecipes();
     const inventoryItems = this.getBarInventoryItems();
     const batches = productionBatchModel.getAllBatches ? productionBatchModel.getAllBatches() : [];
@@ -268,7 +274,7 @@ export class BarWorkspaceView {
   }
 
   renderActiveTabBody(tickets, drinkItems, barBatches, recipes, inventoryItems) {
-    if (this.activeTab === 'menu') return this.renderMenuAnd86Tab(drinkItems);
+    if (this.activeTab === 'menu') return this.renderMenuAnd86Tab(drinkItems, archivedDrinkItems);
     if (this.activeTab === 'recipes') return this.renderRecipeStudioTab(drinkItems, recipes);
     if (this.activeTab === 'production') return this.renderPrepAndProductionTab(barBatches);
     if (this.activeTab === 'bds') return this.renderBdsTab(tickets);
@@ -453,7 +459,7 @@ export class BarWorkspaceView {
   }
 
   // --- TAB 2: 🍹 MENU & 86 CONTROL ---
-  renderMenuAnd86Tab(drinkItems) {
+  renderMenuAnd86Tab(drinkItems, archivedDrinkItems = []) {
     // Process items & variants
     const items = drinkItems.map(item => {
       let variants = item.variants;
@@ -504,8 +510,11 @@ export class BarWorkspaceView {
         <!-- SEARCH & CATEGORY FILTER STRIP -->
         <div class="card" style="padding:14px 20px; background:var(--bg-surface-1); border-radius:10px; display:flex; justify-content:space-between; align-items:center;">
           <div style="display:flex; gap:12px; align-items:center; flex:1;">
-            <button id="btn-open-bar-menu-importer" class="btn-primary" style="padding:8px 16px; font-weight:800; font-size:0.85rem; background:linear-gradient(90deg,#ec4899,#8b5cf6); color:#fff; border:none; border-radius:6px; cursor:pointer;">
-              📥 Open Bar Menu Importer (Full Page)
+            <button id="btn-open-bar-menu-importer" class="btn-secondary" style="padding:8px 16px; font-weight:800; font-size:0.85rem;">
+              📥 Import Menu
+            </button>
+            <button id="btn-open-bar-add-item" class="btn-primary" style="padding:8px 16px; font-weight:800; font-size:0.85rem;">
+              ➕ Add Menu Item
             </button>
             <input type="text" placeholder="Search beverage drinks or variants..." style="padding:8px 14px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); border-radius:6px; color:var(--text-primary); font-size:0.88rem; width:280px;">
           </div>
@@ -514,6 +523,38 @@ export class BarWorkspaceView {
           </div>
         </div>
 
+        ${this.showAddMenuItemForm ? `
+          <form id="form-add-bar-menu-item" class="card" style="padding:18px; background:var(--bg-surface-1); border:1px solid var(--accent-primary); border-radius:10px; display:flex; flex-direction:column; gap:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <h3 style="margin:0;">➕ Add Bar Menu Item</h3>
+              <button type="button" id="btn-cancel-bar-add-item" class="btn-secondary">Cancel</button>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+              <label>Item name<input id="bar-new-item-name" required maxlength="120" style="width:100%; margin-top:5px;"></label>
+              <label>Category<input id="bar-new-item-category" required maxlength="80" value="COCKTAILS" style="width:100%; margin-top:5px;"></label>
+            </div>
+            <div style="font-size:0.8rem; color:var(--text-muted);">Configure a base, AC and Non-AC price for every serving variant. Blank AC/Non-AC prices use the base price.</div>
+            <div style="overflow-x:auto;">
+              <table style="width:100%; border-collapse:collapse;">
+                <thead><tr><th>Variant</th><th>Serving ml</th><th>Base ₹</th><th>AC ₹</th><th>Non-AC ₹</th><th></th></tr></thead>
+                <tbody id="bar-new-variants">
+                  <tr class="bar-new-variant-row">
+                    <td><input class="bar-new-variant-name" required value="30 ml"></td>
+                    <td><input class="bar-new-variant-ml" type="number" min="1" value="30"></td>
+                    <td><input class="bar-new-variant-base" type="number" min="0" step="0.01" required value="0"></td>
+                    <td><input class="bar-new-variant-ac" type="number" min="0" step="0.01" placeholder="Base"></td>
+                    <td><input class="bar-new-variant-nonac" type="number" min="0" step="0.01" placeholder="Base"></td>
+                    <td><button type="button" class="btn-remove-bar-variant">Remove</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <button type="button" id="btn-add-bar-variant" class="btn-secondary">+ Add Variant</button>
+              <button type="submit" class="btn-primary">Save & Add to Bar Menu</button>
+            </div>
+          </form>
+        ` : ''}
         <!-- DRINK CATALOG WITH FIRST-CLASS VARIANTS -->
         <div style="display:flex; flex-direction:column; gap:16px;">
           ${items.length > 0 ? items.map(d => `
@@ -582,10 +623,23 @@ export class BarWorkspaceView {
             <div class="card" style="padding:40px; text-align:center; background:var(--bg-surface-1); border-radius:10px; border:1px dashed var(--border-subtle); color:var(--text-muted);">
               <div style="font-size:2.5rem; margin-bottom:8px;">🍹</div>
               <h3 style="margin:0; font-size:1.1rem; color:var(--text-primary);">No Bar Drinks Found in Menu</h3>
-              <p style="margin:4px 0 0; font-size:0.85rem;">Add bar drink menu items in SuperAdmin or Menu Management.</p>
+              <p style="margin:4px 0 0; font-size:0.85rem;">Use Add Menu Item above to create a drink directly in this category.</p>
             </div>
           `}
         </div>
+
+        <section class="card" style="padding:18px; background:var(--bg-surface-1); border:1px solid var(--border-subtle); border-radius:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <h3 style="margin:0;">🗄 Archived Bar Items (${archivedDrinkItems.length})</h3>
+            <span style="font-size:0.8rem; color:var(--text-muted);">Archived items are hidden from waiter ordering</span>
+          </div>
+          ${archivedDrinkItems.length ? archivedDrinkItems.map(item => `
+            <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid var(--border-subtle);">
+              <div><strong>${item.itemName || item.name}</strong><div style="font-size:0.8rem; color:var(--text-muted);">${item.category || 'BAR'} · ${(item.variants || []).length} variants</div></div>
+              <button class="btn-secondary btn-restore-bar-item" data-item-id="${item.id}">Reactivate</button>
+            </div>
+          `).join('') : '<div style="color:var(--text-muted); font-size:0.85rem;">No archived bar items.</div>'}
+        </section>
 
       </div>
     `;
