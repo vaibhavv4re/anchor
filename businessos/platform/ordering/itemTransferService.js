@@ -79,7 +79,7 @@ class ItemTransferService {
     const targetTenantId = this._tenantId(tenantId);
     if (!sessionId || !destinationTableId) return { success: false, error: 'TRANSFER_DETAILS_REQUIRED' };
     const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
-    if (dg?.authoritativeMode) await Promise.all(['table_sessions','orders','table_master'].map(collection => dg.getCollection(collection, targetTenantId)));
+    if (dg?.authoritativeMode) await Promise.all(['table_sessions','orders','tables_master'].map(collection => dg.getCollection(collection, targetTenantId)));
     const sourceSession = dg?.authoritativeMode ? await dg.getById('table_sessions', sessionId, targetTenantId) : sessionModel.getSession(sessionId, targetTenantId);
     if (!sourceSession) return { success: false, error: 'SOURCE_SESSION_NOT_FOUND' };
     if (['CLOSED', 'BILL_GENERATED', 'PAYMENT_RECEIVED'].includes(String(sourceSession.status || '').toUpperCase())
