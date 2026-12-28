@@ -1103,26 +1103,43 @@ export class BarDisplaySystemView {
   }
 
   /** Find the oldest active QUEUED/PREPARING BAR line with the same item and stamp the hold on it. */
-  _reuseHoldOntoMatchingLine(hold, tenantId) {
-    const tickets = offlineStore.getCollection('tickets') || [];
-    let target = null;
-    for (const t of tickets) {
-      const isBarTicket = t.ticketType === 'BOT' || t.destination === 'BAR';
-      if (!isBarTicket || t.status === 'SERVED' || t.status === 'CANCELLED') continue;
-      for (const it of (t.items || [])) {
-        const s = String(it.itemStatus || it.status || '').toUpperCase();
-        if ((s === 'QUEUED' || s === 'PREPARING') && !it.fulfilledByHoldId &&
-            String(it.itemCode || it.itemId || '') === String(hold.itemCode)) {
-          target = { ticket: t, item: it };
-          break;
+  async _reuseHoldOntoMatchingLine(hold, tenantId) {
+    const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
+    if (dg?.authoritativeMode) {
+      const orders = await dg.getCollection('orders', tenantId);
+      for (const source of orders) {
+        const order = JSON.parse(JSON.stringify(source));
+        const tickets = Array.isArray(order.tickets) ? order.tickets : (order.data?.tickets || []);
+        for (const ticket of tickets) {
+          const isBarTicket = ticket.ticketType === 'BOT' || ticket.destination === 'BAR';
+          if (!isBarTicket || ticket.status === 'SERVED' || ticket.status === 'CANCELLED') continue;
+          const item = (ticket.items || []).find(line => {
+            const status = String(line.itemStatus || line.status || '').toUpperCase();
+            return ['QUEUED','PREPARING'].includes(status) && !line.fulfilledByHoldId
+              && String(line.itemCode || line.itemId || '') === String(hold.itemCode);
+          });
+          if (!item) continue;
+          item.fulfilledByHoldId = hold.id;
+          order.tickets = tickets;
+          order.data = { ...(order.data || {}), tickets };
+          await dg.updateOrderAggregate(order, tenantId);
+          return { success: true, orderId: order.id || order.orderId, ticketId: ticket.ticketId || ticket.id, orderLineId: item.lineItemId || item.itemId };
         }
       }
-      if (target) break;
+      return { success: false, error: 'NO_MATCHING_ACTIVE_LINE' };
     }
-    if (!target) return { success: false, error: 'NO_MATCHING_ACTIVE_LINE' };
-    target.item.fulfilledByHoldId = hold.id;
-    offlineStore.setCollection('tickets', tickets);
-    return { success: true, orderId: target.ticket.orderId, ticketId: target.ticket.ticketId || target.ticket.id, orderLineId: target.item.lineItemId || target.item.itemId };
+    const tickets = offlineStore.getCollection('tickets') || [];
+    for (const ticket of tickets) {
+      const isBarTicket = ticket.ticketType === 'BOT' || ticket.destination === 'BAR';
+      if (!isBarTicket || ticket.status === 'SERVED' || ticket.status === 'CANCELLED') continue;
+      const item = (ticket.items || []).find(line => ['QUEUED','PREPARING'].includes(String(line.itemStatus || line.status || '').toUpperCase()) && !line.fulfilledByHoldId && String(line.itemCode || line.itemId || '') === String(hold.itemCode));
+      if (item) {
+        item.fulfilledByHoldId = hold.id;
+        offlineStore.setCollection('tickets', tickets);
+        return { success: true, orderId: ticket.orderId, ticketId: ticket.ticketId || ticket.id, orderLineId: item.lineItemId || item.itemId };
+      }
+    }
+    return { success: false, error: 'NO_MATCHING_ACTIVE_LINE' };
   }
 
   // =========================================================================
@@ -1294,7 +1311,7 @@ export class BarDisplaySystemView {
 
     // Discrete Line-Item Action Buttons (Start, Ready, Undo)
     this.container.querySelectorAll('.btn-bds-item-action').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+      btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const ticketId = btn.dataset.ticketId;
         const itemId = btn.dataset.itemId;
@@ -1359,17 +1376,17 @@ export class BarDisplaySystemView {
         if (btn.dataset.holdAction === 'USE') {
           const hold = preparedHoldModel.getHold(holdId, tenantId);
           if (!hold) { window.alert('Hold not found.'); return; }
-          const reuse = this._reuseHoldOntoMatchingLine(hold, tenantId);
+          const reuse = await this._reuseHoldOntoMatchingLine(hold, tenantId);
           if (!reuse.success) {
             window.alert('No matching active line to receive this held item. Create the order line first, then reuse.');
             return;
           }
-          const res = preparedHoldModel.reuseHold(holdId, {
+          const res = await preparedHoldModel.reuseHold(holdId, {
             orderId: reuse.orderId, orderLineId: reuse.orderLineId, ticketId: reuse.ticketId, actor: session
           }, tenantId);
           if (!res.success) { window.alert(`Reuse blocked: ${String(res.error).replace(/_/g, ' ')}`); return; }
         } else if (btn.dataset.holdAction === 'DISCARD') {
-          const res = preparedHoldModel.discardHold(holdId, { actor: session, reason: 'CANCELLED_ORDER' }, tenantId);
+          const res = await preparedHoldModel.discardHold(holdId, { actor: session, reason: 'CANCELLED_ORDER' }, tenantId);
           if (!res.success) { window.alert(`Discard blocked: ${String(res.error).replace(/_/g, ' ')}`); return; }
         }
 
