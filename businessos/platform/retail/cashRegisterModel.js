@@ -231,9 +231,11 @@ class CashRegisterModel {
   }
 
   /** Book a drawer movement. `direction` = 'IN' (float top-up) or 'OUT' (pay-out). */
-  _recordCash(direction, opts = {}, session = null) {
+  async _recordCash(direction, opts = {}, session = null) {
     const tenantId = this._getTenantId(opts.tenantId || (session && session.tenantId));
     const { businessUnit, registerId } = this._ctx(opts, session);
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await Promise.all(['cash_registers','register_transactions'].map(collection => dg.getCollection(collection, tenantId)));
     const open = this.getCurrentRegister(tenantId, registerId, businessUnit);
     if (!open) { const e = new Error('NO_OPEN_REGISTER'); e.code = 'NO_OPEN_REGISTER'; throw e; }
 
@@ -243,7 +245,8 @@ class CashRegisterModel {
     const operatorName = opts.operatorName || (session && (session.employeeName || session.name)) || open.operatorName || 'Operator';
     const note = opts.note || opts.reason || '';
     const occurredAt = new Date().toISOString();
-    const correlationId = 'RCID-' + (direction === 'IN' ? 'CI' : 'CO') + '-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).substring(2, 6).toUpperCase();
+    const operationKey = direction + '-' + tenantId + '-' + businessUnit + '-' + registerId + '-' + amount + '-' + note;
+    const correlationId = opts.correlationId || this._operationId(operationKey, direction === 'IN' ? 'CI' : 'CO');
 
     const txn = {
       id: 'rt-' + Math.random().toString(36).substring(2, 9),
@@ -257,6 +260,25 @@ class CashRegisterModel {
       performedBy: operatorName, performed_by: operatorName, note,
       occurredAt, occurred_at: occurredAt, createdAt: occurredAt
     };
+    if (dg?.authoritativeMode) {
+      const response = await dg.rpc('rpc_anchor_record_register_transaction', {
+        p_tenant_id: tenantId, p_register_id: registerId, p_business_unit: businessUnit,
+        p_transaction_type: direction === 'IN' ? 'CASH_IN' : 'CASH_OUT',
+        p_amount: amount, p_payment_method: 'CASH', p_reference_type: 'REGISTER',
+        p_reference_id: open.id, p_correlation_id: correlationId, p_performed_by: operatorName,
+        p_note: note, p_payload: txn
+      });
+      const payload = response.data || {};
+      if (payload.success !== true || !payload.transaction) throw new Error(payload.error || 'REGISTER_CASH_MOVEMENT_NOT_CONFIRMED');
+      await Promise.all(['cash_registers','register_transactions'].map(collection => dg.getCollection(collection, tenantId)));
+      const savedTxn = this._txns(tenantId, registerId, businessUnit).find(row => this._field(row, 'correlationId', 'correlation_id') === correlationId) || payload.transaction;
+      const savedRegister = this.getCurrentRegister(tenantId, registerId, businessUnit);
+      this._clearOperationId(operationKey);
+      this._audit(savedRegister || open, direction === 'IN' ? 'CASH_IN' : 'CASH_OUT', 'Cash ' + direction + ' ₹' + amount + (note ? ' — ' + note : ''), operatorName, tenantId, { amount, note });
+      platformEventBus.publish('register:cash', { businessUnit, registerId, direction, amount, note, timestamp: occurredAt, serverPersisted: true });
+      if (businessUnit === 'RETAIL') platformEventBus.publish('retail:register:cash', { direction, amount, note, registerId, timestamp: occurredAt });
+      return { txn: savedTxn, register: savedRegister };
+    }
     offlineStore.appendItem('register_transactions', txn);
     this._cloudCreate('register_transactions', txn);
 
