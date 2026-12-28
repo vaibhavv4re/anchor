@@ -1263,6 +1263,7 @@ export class KitchenMenuView {
         const showingArchived = this.filters.lifecycleStatus === 'ARCHIVED';
         this.filters.lifecycleStatus = showingArchived ? null : 'ARCHIVED';
         this.filters.showArchived = !showingArchived;
+        this.activeTab = 'catalog';
         this.updateContent();
       });
     }
