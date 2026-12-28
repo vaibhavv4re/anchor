@@ -255,21 +255,26 @@ class InvoiceModel {
    * the mixed-bill routing (prevents any delegation loop).
    * @returns {Object} { settlementId, combinedGrandTotal, foodInvoice, barInvoice, invoices[] }
    */
-  issueSplitInvoices({ sessionId, cashierId = 'emp-cashier', cashierName = 'Cashier', tenantId = null, _skipMixedRouting = false, _deferCloudSync = false } = {}) {
+  async issueSplitInvoices({ sessionId, cashierId = 'emp-cashier', cashierName = 'Cashier', tenantId = null, _skipMixedRouting = false, _deferCloudSync = false } = {}) {
     const targetTenantId = this._getTenantId(tenantId);
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) {
+      await dg.getCollection('bill_revisions', targetTenantId);
+      await dg.getCollection('invoices', targetTenantId);
+    }
     const existing = this.getAllInvoicesForSession(sessionId, targetTenantId)
       .filter(i => i.billClass === 'FOOD' || i.billClass === 'BAR');
     const existingFood = existing.find(i => i.billClass === 'FOOD') || null;
     const existingBar = existing.find(i => i.billClass === 'BAR') || null;
 
     const rev = billRevisionModel.getLatestRevisionForSession(sessionId, targetTenantId);
-    if (!rev) return this.issueInvoice({ sessionId, cashierId, cashierName, tenantId: targetTenantId, _skipMixedRouting: true });
+    if (!rev) return await this.issueInvoice({ sessionId, cashierId, cashierName, tenantId: targetTenantId, _skipMixedRouting: true });
     if (existingFood && existingBar) {
       if ((existingFood.revisionId && existingFood.revisionId !== rev.id)
         || (existingBar.revisionId && existingBar.revisionId !== rev.id)) {
         throw new Error('SPLIT_INVOICE_REVISION_MISMATCH: existing fiscal pair belongs to a different bill revision');
       }
-      if (!_deferCloudSync && runtimeConfig.isServerWritesEnabled()) {
+      if (!dg?.authoritativeMode && !_deferCloudSync && runtimeConfig.isServerWritesEnabled()) {
         const dg = this._getDataGateway();
         this._syncSplitInvoicesToCloud(
           dg, [], existingFood, existingBar, targetTenantId,
@@ -285,7 +290,7 @@ class InvoiceModel {
 
     // No bar (or no food) -> a single consolidated GST invoice is correct.
     if (!barSec || !foodSec) {
-      const inv = this.issueInvoice({ sessionId, cashierId, cashierName, tenantId: targetTenantId, _skipMixedRouting: true });
+      const inv = await this.issueInvoice({ sessionId, cashierId, cashierName, tenantId: targetTenantId, _skipMixedRouting: true });
       return { settlementId: inv.correlationId, combinedGrandTotal: inv.grandTotal, foodInvoice: inv, barInvoice: null, invoices: [inv] };
     }
 
@@ -404,25 +409,6 @@ class InvoiceModel {
       issuedAt: new Date().toISOString(), createdAt: new Date().toISOString(), status: 'ISSUED', correlationId: settlementId
     };
 
-    // Persist only the missing fiscal document. A retry after a partial issue
-    // must never create a second FOOD or BAR invoice.
-    const allLocalInvoices = offlineStore.getCollection('invoices') || [];
-    const additions = [];
-    if (!existingFood) additions.push(foodInvoice);
-    if (!existingBar) additions.push(barInvoice);
-    if (additions.length) offlineStore.setCollection('invoices', allLocalInvoices.concat(additions));
-
-    const dg = this._getDataGateway();
-    const atomicCloudIssue = runtimeConfig.isServerWritesEnabled()
-      && dg && dg.isOnline === true && typeof dg.rpc === 'function';
-
-    // For the atomic server path, the database updates the revision in the same
-    // transaction as both invoices. Local/offline mode retains its local status
-    // update; explicit historical recovery defers it until the RPC succeeds.
-    if (!_deferCloudSync && !atomicCloudIssue) {
-      billRevisionModel.markRevisionIssued(sessionId, foodInvoice.invoiceNumber, targetTenantId);
-    }
-
     // Annotate the FOOD anchor with split metadata so single-record callers
     // (payment modal, register, print preview) can show both numbers and the
     // combined payable without re-querying the pair.
@@ -430,6 +416,45 @@ class InvoiceModel {
     foodInvoice.barInvoiceNumber = barInvoice.invoiceNumber;
     barInvoice.split = true;
     barInvoice.foodInvoiceNumber = foodInvoice.invoiceNumber;
+
+    if (dg?.authoritativeMode) {
+      const response = await dg.rpc('rpc_issue_split_invoices', {
+        p_tenant_id: targetTenantId,
+        p_session_id: sessionId,
+        p_financial_year: foodInvoice.financialYear || rev.financialYear || this.getCurrentFinancialYear(),
+        p_food_payload: foodInvoice,
+        p_bar_payload: barInvoice
+      });
+      const data = response.data || {};
+      if (data.success !== true || !data.foodInvoice || !data.barInvoice) {
+        throw new Error(data.error || 'RPC_ISSUE_SPLIT_INVOICES_NOT_CONFIRMED');
+      }
+      await dg.getCollection('invoices', targetTenantId);
+      await dg.getCollection('bill_revisions', targetTenantId);
+      const persisted = this.getAllInvoicesForSession(sessionId, targetTenantId)
+        .filter(invoice => invoice.billClass === 'FOOD' || invoice.billClass === 'BAR');
+      const savedFood = persisted.find(invoice => invoice.billClass === 'FOOD');
+      const savedBar = persisted.find(invoice => invoice.billClass === 'BAR');
+      if (!savedFood || !savedBar) throw new Error('SPLIT_INVOICES_COMMITTED_BUT_NOT_READABLE');
+      platformEventBus.publish('invoice:issued', {
+        sessionId, tableNumber: baseMeta.tableNumber, settlementId, combinedGrandTotal,
+        invoiceNumbers: [savedFood.invoiceNumber, savedBar.invoiceNumber], split: true,
+        cashierName, timestamp: savedFood.issuedAt || now, serverPersisted: true
+      });
+      return this._describeSplit([savedFood, savedBar]);
+    }
+
+    // Legacy mode retains local projection and the existing server-write feature flag.
+    const allLocalInvoices = offlineStore.getCollection('invoices') || [];
+    const additions = [];
+    if (!existingFood) additions.push(foodInvoice);
+    if (!existingBar) additions.push(barInvoice);
+    if (additions.length) offlineStore.setCollection('invoices', allLocalInvoices.concat(additions));
+    const atomicCloudIssue = runtimeConfig.isServerWritesEnabled()
+      && dg && dg.isOnline === true && typeof dg.rpc === 'function';
+    if (!_deferCloudSync && !atomicCloudIssue) {
+      await billRevisionModel.markRevisionIssued(sessionId, foodInvoice.invoiceNumber, targetTenantId);
+    }
 
     if (additions.length && !_deferCloudSync) {
       this._syncSplitInvoicesToCloud(dg, additions, foodInvoice, barInvoice, targetTenantId, settlementId);
