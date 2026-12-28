@@ -78,12 +78,14 @@ class BillRevisionModel {
    * @param {Object} params { sessionId, tableNumber, tableCode, items, subtotal, discountRecords, waiterId, waiterName, tenantId, correlationId }
    * @returns {Object} Bill Revision Record
    */
-  createRevision({ sessionId, tableNumber, tableCode, items = [], subtotal = 0, discountRecords = [], waiterId = 'emp-waiter', waiterName = 'Staff', tenantId = null, correlationId = null, operationId = null, includeServiceCharge = false, billingSource = 'WAITER', createdByRole = null, createdById = null, createdByName = null }) {
+  async createRevision({ sessionId, tableNumber, tableCode, items = [], subtotal = 0, discountRecords = [], waiterId = 'emp-waiter', waiterName = 'Staff', tenantId = null, correlationId = null, operationId = null, includeServiceCharge = false, billingSource = 'WAITER', createdByRole = null, createdById = null, createdByName = null }) {
     const targetTenantId = this._getTenantId(tenantId);
     const primaryTenant = tenantModel.getPrimaryTenant() || {};
     
-    const cid = correlationId || 'CID-' + Math.floor(10000 + Math.random() * 90000);
+    const cid = correlationId || 'BILLREV-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
     const opId = operationId || cid;
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await dg.getCollection('bill_revisions', targetTenantId);
     const existingRevisions = this.getRevisionsForSession(sessionId, targetTenantId);
 
     // Idempotency check: if operationId or correlationId already processed, return existing revision
@@ -100,11 +102,11 @@ class BillRevisionModel {
     }
     
     // Mark previous revisions as SUPERSEDED if still GENERATED
-    existingRevisions.forEach(r => {
-      if (r.revisionStatus === 'GENERATED' || r.revisionStatus === 'RECALLED') {
-        r.revisionStatus = 'SUPERSEDED';
-      }
-    });
+    if (!dg?.authoritativeMode) {
+      existingRevisions.forEach(r => {
+        if (r.revisionStatus === 'GENERATED' || r.revisionStatus === 'RECALLED') r.revisionStatus = 'SUPERSEDED';
+      });
+    }
 
     const revisionNumber = existingRevisions.length + 1;
     const revisionId = 'rev_' + Math.random().toString(36).substring(2, 9);
@@ -243,35 +245,44 @@ class BillRevisionModel {
       invoiceNumber: null,         // Assigned ONLY when invoiceModel issues invoice
       createdAt: now,
       updatedAt: now,
-      correlationId: cid
+      correlationId: cid,
+      operationId: opId
     };
 
-    // 2-3. Single write path (Stage 3): route the revision through
-    // DataGateway.create, which writes the local store via its adapter AND syncs
-    // to the cloud, and queues a real offline_journal job itself if the write
-    // fails. The previous code both appended locally and hand-wrote a fake
-    // sync_state='SYNCED' journal row (a second competing notion of truth); that
-    // duplicate is removed. When no gateway is present (unit tests / boot) we
-    // still persist locally so nothing is lost.
-    if (dg && typeof dg.create === 'function') {
-      dg.create('bill_revisions', revisionRecord).catch(e => console.warn('[billRevisionModel] Cloud bill_revisions sync error:', e.message));
-    } else {
+    let savedRevision = revisionRecord;
+    if (dg?.authoritativeMode) {
+      const response = await dg.rpc('rpc_anchor_create_bill_revision', {
+        p_tenant_id: targetTenantId,
+        p_session_id: sessionId,
+        p_operation_id: opId,
+        p_payload: revisionRecord
+      });
+      const payload = response.data || {};
+      if (payload.success !== true || !payload.revision) throw new Error(payload.error || 'BILL_REVISION_CREATE_NOT_CONFIRMED');
+      await dg.getCollection('bill_revisions', targetTenantId);
+      savedRevision = await dg.getById('bill_revisions', payload.revision.id, targetTenantId);
+      if (!savedRevision) throw new Error('BILL_REVISION_COMMITTED_BUT_NOT_READABLE');
+    } else if (dg && typeof dg.create === 'function') {
+      savedRevision = await dg.create('bill_revisions', revisionRecord) || revisionRecord;
+    } else if (typeof window === 'undefined') {
       offlineStore.appendItem('bill_revisions', revisionRecord);
+    } else {
+      throw new Error('SUPABASE_REQUIRED: bill revision cannot be saved without DataGateway.');
     }
 
-    // 4. Publish platform event
     platformEventBus.publish('bill:revision:created', {
-      revisionId: revisionRecord.id,
-      sessionId: revisionRecord.sessionId,
-      tableNumber: revisionRecord.tableNumber,
-      billNumber: revisionRecord.billNumber,
-      revisionNumber: revisionRecord.revisionNumber,
-      grandTotal: revisionRecord.grandTotal,
+      revisionId: savedRevision.id || savedRevision.revisionId,
+      sessionId: savedRevision.sessionId || sessionId,
+      tableNumber: savedRevision.tableNumber,
+      billNumber: savedRevision.billNumber,
+      revisionNumber: savedRevision.revisionNumber,
+      grandTotal: savedRevision.grandTotal,
       correlationId: cid,
-      timestamp: now
+      timestamp: now,
+      serverPersisted: !!dg?.authoritativeMode
     });
 
-    return revisionRecord;
+    return savedRevision;
   }
 
   /**
