@@ -21,7 +21,7 @@ function resetOperationalCollections() {
 test('cashier emergency bill revision appears in waiter session projection without order rows', async () => {
   resetOperationalCollections();
   const session = await sessionModel.createSession({ tableNumber: 91, tenantId, assignedWaiterId: 'cashier-test' });
-  const revision = billRevisionModel.createRevision({
+  const revision = await billRevisionModel.createRevision({
     sessionId: session.id,
     tenantId,
     tableNumber: 91,
@@ -35,7 +35,7 @@ test('cashier emergency bill revision appears in waiter session projection witho
     subtotal: 650
   });
   assert.ok(revision.grandTotal > 0);
-  const transitioned = sessionStateMachine.transitionMilestone(session.id, SessionMilestones.BILL_GENERATED, 'CASHIER');
+  const transitioned = await sessionStateMachine.transitionMilestone(session.id, SessionMilestones.BILL_GENERATED, 'CASHIER');
   assert.equal(transitioned.success, true);
 
   const projection = sessionProjectionService.getSessionProjection(session.id, tenantId);
@@ -48,7 +48,7 @@ test('cashier emergency bill revision appears in waiter session projection witho
 test('waiter can close a mistaken empty session and draft sessions remain protected', async () => {
   resetOperationalCollections();
   const empty = await sessionModel.createSession({ tableNumber: 92, tenantId, assignedWaiterId: 'waiter-test' });
-  const closed = sessionStateMachine.transitionMilestone(empty.id, SessionMilestones.CLOSED, 'WAITER');
+  const closed = await sessionStateMachine.transitionMilestone(empty.id, SessionMilestones.CLOSED, 'WAITER');
   assert.equal(closed.success, true);
   assert.equal(sessionModel.getSession(empty.id, tenantId).status, 'CLOSED');
 
@@ -56,7 +56,7 @@ test('waiter can close a mistaken empty session and draft sessions remain protec
   offlineStore.setCollection('order_drafts', {
     [drafted.id]: { items: [{ itemId: 'draft-1', name: 'Unsent dish', quantity: 1 }] }
   });
-  const blockedDraft = sessionStateMachine.transitionMilestone(drafted.id, SessionMilestones.CLOSED, 'WAITER');
+  const blockedDraft = await sessionStateMachine.transitionMilestone(drafted.id, SessionMilestones.CLOSED, 'WAITER');
   assert.equal(blockedDraft.success, false);
   assert.match(blockedDraft.error, /unsent draft items/i);
   assert.equal(sessionModel.getSession(drafted.id, tenantId).status, 'GUESTS_SEATED');
@@ -67,7 +67,7 @@ test('empty-session close allows empty or fully cancelled historical orders with
   const emptyOrderSession = await sessionModel.createSession({ tableNumber: 94, tenantId, assignedWaiterId: 'waiter-test' });
   const emptyOrder = { id: 'order-empty', sessionId: emptyOrderSession.id, tenantId, items: [], subtotal: 130 };
   offlineStore.setCollection('orders', [emptyOrder]);
-  const emptyOrderClose = sessionStateMachine.transitionMilestone(emptyOrderSession.id, SessionMilestones.CLOSED, 'WAITER');
+  const emptyOrderClose = await sessionStateMachine.transitionMilestone(emptyOrderSession.id, SessionMilestones.CLOSED, 'WAITER');
   assert.equal(emptyOrderClose.success, true);
   assert.equal(offlineStore.getCollection('orders').some(row => row.id === 'order-empty'), true);
 
@@ -81,7 +81,7 @@ test('empty-session close allows empty or fully cancelled historical orders with
     id: 'ticket-cancelled', sessionId: cancelledSession.id, tenantId, status: 'CANCELLED',
     items: [{ lineItemId: 'line-cancelled', name: 'Cancelled dish', itemStatus: 'CANCELLED' }]
   }]);
-  const cancelledClose = sessionStateMachine.transitionMilestone(cancelledSession.id, SessionMilestones.CLOSED, 'WAITER');
+  const cancelledClose = await sessionStateMachine.transitionMilestone(cancelledSession.id, SessionMilestones.CLOSED, 'WAITER');
   assert.equal(cancelledClose.success, true);
   assert.equal(offlineStore.getCollection('orders').length, 1, 'historical order row must be retained');
   assert.equal(offlineStore.getCollection('tickets').length, 1, 'historical ticket row must be retained');
@@ -94,7 +94,7 @@ test('empty-session close remains blocked by active order or ticket items', asyn
     id: 'order-active', sessionId: ordered.id, tenantId,
     items: [{ lineItemId: 'line-active', name: 'Live dish', price: 100, quantity: 1, itemStatus: 'QUEUED' }]
   }]);
-  const blockedOrder = sessionStateMachine.transitionMilestone(ordered.id, SessionMilestones.CLOSED, 'WAITER');
+  const blockedOrder = await sessionStateMachine.transitionMilestone(ordered.id, SessionMilestones.CLOSED, 'WAITER');
   assert.equal(blockedOrder.success, false);
   assert.match(blockedOrder.error, /active order items/i);
 
@@ -104,7 +104,7 @@ test('empty-session close remains blocked by active order or ticket items', asyn
     id: 'ticket-active', sessionId: ticketed.id, tenantId, status: 'QUEUED',
     items: [{ lineItemId: 'line-ticket', name: 'Kitchen dish', itemStatus: 'PREPARING' }]
   }]);
-  const blockedTicket = sessionStateMachine.transitionMilestone(ticketed.id, SessionMilestones.CLOSED, 'WAITER');
+  const blockedTicket = await sessionStateMachine.transitionMilestone(ticketed.id, SessionMilestones.CLOSED, 'WAITER');
   assert.equal(blockedTicket.success, false);
   assert.match(blockedTicket.error, /active KOT\/BOT items/i);
 });
@@ -112,24 +112,24 @@ test('empty-session close remains blocked by active order or ticket items', asyn
 test('empty-session close remains blocked when bill revisions, invoices or payments exist', async () => {
   resetOperationalCollections();
   const billed = await sessionModel.createSession({ tableNumber: 95, tenantId, assignedWaiterId: 'waiter-test' });
-  billRevisionModel.createRevision({
+  await billRevisionModel.createRevision({
     sessionId: billed.id, tenantId, tableNumber: 95, tableCode: billed.tableCode,
     items: [{ itemId: 'bill-1', name: 'Already billed', category: 'FOOD', price: 100, quantity: 1 }],
     subtotal: 100
   });
-  const blockedBill = sessionStateMachine.transitionMilestone(billed.id, SessionMilestones.CLOSED, 'WAITER');
+  const blockedBill = await sessionStateMachine.transitionMilestone(billed.id, SessionMilestones.CLOSED, 'WAITER');
   assert.equal(blockedBill.success, false);
   assert.match(blockedBill.error, /bill revision/i);
 
   resetOperationalCollections();
   const invoiced = await sessionModel.createSession({ tableNumber: 99, tenantId, assignedWaiterId: 'waiter-test' });
   offlineStore.setCollection('invoices', [{ id: 'invoice-1', sessionId: invoiced.id, tenantId }]);
-  assert.match(sessionStateMachine.transitionMilestone(invoiced.id, SessionMilestones.CLOSED, 'WAITER').error, /invoice/i);
+  assert.match((await sessionStateMachine.transitionMilestone(invoiced.id, SessionMilestones.CLOSED, 'WAITER')).error, /invoice/i);
 
   resetOperationalCollections();
   const paidActivity = await sessionModel.createSession({ tableNumber: 100, tenantId, assignedWaiterId: 'waiter-test' });
   offlineStore.setCollection('payments', [{ id: 'payment-1', sessionId: paidActivity.id, tenantId }]);
-  assert.match(sessionStateMachine.transitionMilestone(paidActivity.id, SessionMilestones.CLOSED, 'WAITER').error, /payment activity/i);
+  assert.match((await sessionStateMachine.transitionMilestone(paidActivity.id, SessionMilestones.CLOSED, 'WAITER')).error, /payment activity/i);
 });
 
 test('stale order header subtotal is not shown when no billable item lines remain', async () => {
@@ -160,7 +160,7 @@ test('cashier builder uses full-screen menu browser with explicit variants and f
 test('paid session closes into cleaning and becomes available after staff marks it clean', async () => {
   resetOperationalCollections();
   const session = await sessionModel.createSession({ tableNumber: 102, tenantId, assignedWaiterId: 'waiter-test' });
-  billRevisionModel.createRevision({
+  await billRevisionModel.createRevision({
     sessionId: session.id,
     tenantId,
     tableNumber: 102,
@@ -169,12 +169,12 @@ test('paid session closes into cleaning and becomes available after staff marks 
     subtotal: 100
   });
 
-  const billGenerated = sessionStateMachine.transitionMilestone(session.id, SessionMilestones.BILL_GENERATED, 'CASHIER');
+  const billGenerated = await sessionStateMachine.transitionMilestone(session.id, SessionMilestones.BILL_GENERATED, 'CASHIER');
   assert.equal(billGenerated.success, true);
-  const paymentReceived = sessionStateMachine.transitionMilestone(session.id, SessionMilestones.PAYMENT_RECEIVED, 'CASHIER');
+  const paymentReceived = await sessionStateMachine.transitionMilestone(session.id, SessionMilestones.PAYMENT_RECEIVED, 'CASHIER');
   assert.equal(paymentReceived.success, true);
 
-  const closed = sessionStateMachine.transitionMilestone(session.id, SessionMilestones.CLOSED, 'WAITER');
+  const closed = await sessionStateMachine.transitionMilestone(session.id, SessionMilestones.CLOSED, 'WAITER');
   assert.equal(closed.success, true);
   assert.equal(sessionModel.getSession(session.id, tenantId).status, SessionMilestones.CLOSED);
   assert.equal(sessionModel.getActiveSessionForTable(102, tenantId), null);
@@ -192,7 +192,7 @@ test('failed session closure does not permit the floor action to force a cleanin
     [session.id]: { items: [{ itemId: 'draft-protected', name: 'Unsent dish', quantity: 1 }] }
   });
 
-  const closeResult = sessionStateMachine.transitionMilestone(session.id, SessionMilestones.CLOSED, 'WAITER');
+  const closeResult = await sessionStateMachine.transitionMilestone(session.id, SessionMilestones.CLOSED, 'WAITER');
   assert.equal(closeResult.success, false);
   assert.equal(sessionModel.getSession(session.id, tenantId).status, 'GUESTS_SEATED');
   assert.equal(tableStateMachine.getTableRuntimeState(103, tenantId).currentState, PhysicalTableStates.OCCUPIED);
