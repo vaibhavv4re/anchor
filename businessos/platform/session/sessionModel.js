@@ -231,7 +231,7 @@ class SessionModel {
     const sessionToUpdate = {
       ...existing,
       ...updates,
-      version: (existing.version || 1) + 1,
+      version: Number(existing.version || existing.data?.version || 1),
       lastActivityAt: now,
       updatedAt: now
     };
