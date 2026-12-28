@@ -341,8 +341,9 @@ begin
   if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then
     raise exception 'TENANT_SCOPE_MISMATCH';
   end if;
-  if p_session_id is null or p_session_id = '' or v_revision_id is null then
-    raise exception 'PAYMENT_SESSION_AND_REVISION_REQUIRED';
+  if p_session_id is null or p_session_id = '' or v_revision_id is null
+     or p_correlation_id is null or p_correlation_id = '' then
+    raise exception 'PAYMENT_SESSION_REVISION_AND_IDEMPOTENCY_KEY_REQUIRED';
   end if;
   if coalesce(p_amount, 0) <= 0 then raise exception 'PAYMENT_AMOUNT_MUST_BE_POSITIVE'; end if;
 
@@ -400,7 +401,8 @@ begin
         'status', case when v_status in ('PAID','SETTLED_WITH_WAIVER') then 'PAID' else v_status end
       ),
       updated_at = pg_catalog.now()
-  where r.id = v_revision_id and r.tenant_id = v_tenant;
+  where r.id = v_revision_id and r.tenant_id = v_tenant
+  returning * into v_revision;
 
   select s.* into v_session
   from public.table_sessions s
@@ -459,3 +461,8 @@ $function$;
 
 revoke all on function public.rpc_anchor_settle_payment(text, text, text, numeric, text, text, jsonb) from public, anon;
 grant execute on function public.rpc_anchor_settle_payment(text, text, text, numeric, text, text, jsonb) to authenticated;
+
+-- Restrict the existing definer RPCs to authenticated tenants only. Their
+-- tenant checks remain in place; this removes accidental anonymous execution.
+revoke all on function public.rpc_record_payment(text, text, text, numeric, text, text, jsonb) from public, anon;
+grant execute on function public.rpc_record_payment(text, text, text, numeric, text, text, jsonb) to authenticated;
