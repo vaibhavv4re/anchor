@@ -137,7 +137,7 @@ check('retry after recovery creates no additional invoice rows',
   invoiceModel.getAllInvoicesForSession(sessPartial).length === recoveredCount);
 
 // =============== 2c. One payment links both fiscal invoices ===============
-const payment = paymentModel.recordPayment({
+const payment = await paymentModel.recordPayment({
   sessionId: sessMixed, invoiceNumber: foodRec.invoiceNumber,
   amount: combined, paymentMethod: 'UPI', referenceNo: 'TEST-UPI',
   receivedBy: 'emp-cash', receivedByName: 'Cashier', tenantId: TENANT,
