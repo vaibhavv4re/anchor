@@ -87,7 +87,8 @@ export class PlatformContainer {
       offlineJournal: this.services.offlineJournal,
       realtime: this.realtime,
       supabaseClient: this.cloud.supabase,
-      isOnline: config.isOnline !== undefined ? config.isOnline : true
+      isOnline: config.isOnline !== undefined ? config.isOnline : true,
+      authoritativeMode: config.authoritativeMode !== false
     });
 
     this.identityModel = config.identityModel || new IdentityModel({
