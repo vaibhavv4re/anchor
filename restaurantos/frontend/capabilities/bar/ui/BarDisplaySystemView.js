@@ -467,7 +467,7 @@ export class BarDisplaySystemView {
     const tenantId = this._getTenantId();
     
     // Authoritative update through orderModel -> productionRoutingEngine -> B-03 consumption on READY
-    try { const result = await orderModel.updateTicketItemStatus(ticketId, lineItemId, targetStatus, tenantId); this.broadcastTicketChange(ticketId, targetStatus, { lineItemId }); if (result?.inventoryErrors?.length) window.alert('Bar item status was saved to Supabase, but inventory follow-up needs attention: ' + result.inventoryErrors.join('; ')); }
+    try { const result = await orderModel.updateTicketItemStatus(ticketId, lineItemId, targetStatus, tenantId); if (result?.inventoryErrors?.length) window.alert('Bar item status was saved to Supabase, but inventory follow-up needs attention: ' + result.inventoryErrors.join('; ')); }
     catch (error) { window.alert('BDS item update was not saved to Supabase: ' + (error?.message || error)); return; }
     
     if (targetStatus === 'READY') {
@@ -490,7 +490,7 @@ export class BarDisplaySystemView {
     }
 
     // Authoritative ticket update through orderModel -> productionRoutingEngine
-    try { const result = await orderModel.updateTicketStatus(ticketId, targetStatus, tenantId); this.broadcastTicketChange(ticketId, targetStatus); if (result?.inventoryErrors?.length) window.alert('Bar ticket status was saved to Supabase, but inventory follow-up needs attention: ' + result.inventoryErrors.join('; ')); }
+    try { const result = await orderModel.updateTicketStatus(ticketId, targetStatus, tenantId); if (result?.inventoryErrors?.length) window.alert('Bar ticket status was saved to Supabase, but inventory follow-up needs attention: ' + result.inventoryErrors.join('; ')); }
     catch (error) { window.alert('BDS ticket update was not saved to Supabase: ' + (error?.message || error)); return; }
 
     if (targetStatus === 'READY') {
