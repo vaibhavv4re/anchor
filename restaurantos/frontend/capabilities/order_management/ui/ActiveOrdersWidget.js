@@ -147,8 +147,8 @@ export class ActiveOrdersWidget {
               const isKot = t.ticketType === 'KOT';
               const ticketBorder = t.status === 'READY' ? '#10b981' : (t.status === 'PREPARING' ? '#f59e0b' : '#ef4444');
               const items = Array.isArray(t.items) ? t.items : [];
-              const tableNum = t.tableNumber || (t.tableCode ? t.tableCode.replace(/[^0-9]/g, '') : '1');
-              const tableText = t.tableCode ? `Table ${tableNum} (${t.tableCode})` : `Table ${tableNum}`;
+              const tableLabel = t.tableCode || t.table_code || t.tableNumber || t.table_number || '—';
+              const tableText = `Table ${tableLabel}`;
 
               return `
                 <div style="background:#0b0f19; border:1px solid #1e293b; border-top:4px solid ${ticketBorder}; border-radius:8px; padding:12px; display:flex; flex-direction:column; justify-content:space-between; gap:10px; box-shadow:0 4px 12px rgba(0,0,0,0.2);">
