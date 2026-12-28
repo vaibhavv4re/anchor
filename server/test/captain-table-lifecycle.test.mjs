@@ -51,10 +51,13 @@ test("Empty table footer presents only the free-table action", () => {
 
 
 test("Settled and empty floor cards offer one-confirmation direct table closure", () => {
-  assert.match(captain, /async function closeFloorSession\(table, sess, reason\)/);
-  assert.match(captain, /window\.confirm\(message\)/);
-  assert.match(captain, /if \(stage === "PAID_CLEARING"\)\s*\{\s*closeFloorSession\(table, sess, "settled"\)/);
-  assert.match(captain, /if \(activeItems === 0\)\s*\{\s*closeFloorSession\(table, sess, "empty"\)/);
+  // Floor cards close settled sessions with a single explicit confirmation.
+  // Empty sessions intentionally open the choice dialog rather than closing
+  // directly, so staff can choose to continue or free the table.
+  assert.match(captain, /async function closeFloorSession\(table, sess\)/);
+  assert.match(captain, /window\.confirm\(tableLabel \+ " is already settled\. Close the table and make it available\?"\)/);
+  assert.match(captain, /if \(stage === "PAID_CLEARING"\)\s*\{\s*closeFloorSession\(table, sess\)/);
+  assert.match(captain, /if \(activeItems === 0\)\s*\{\s*openEmptySessionChoice\(table, sess\)/);
   assert.match(captain, /data-session="\$\{esc\(sess\?\.id \|\| ""\)\}"/);
 });
 
