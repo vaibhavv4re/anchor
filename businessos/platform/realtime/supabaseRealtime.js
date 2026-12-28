@@ -17,7 +17,7 @@ import { runtimeConfig } from '../cloud/runtimeConfig.js';
 import { getSupabaseClient, destroySupabaseClient } from './supabaseClientFactory.js';
 import { connectivityManager } from '../connectivity/connectivityManager.js';
 
-const REALTIME_TABLES = ['orders', 'table_sessions', 'bill_revisions', 'invoices', 'payments', 'stock_balances', 'cancellation_requests', 'prepared_item_holds', 'shift_registers', 'production_batches', 'attendance', 'system_config', 'roles'];
+const REALTIME_TABLES = ['orders', 'table_sessions', 'bill_revisions', 'invoices', 'payments', 'cash_registers', 'register_transactions', 'commercial_waivers', 'stock_balances', 'cancellation_requests', 'prepared_item_holds', 'attendance'];
 const CHANNEL_JOIN_TIMEOUT_MS = 5000;
 const POLL_INTERVAL_MS = 10000; // 10s fallback; realtime primary is <1s
 
