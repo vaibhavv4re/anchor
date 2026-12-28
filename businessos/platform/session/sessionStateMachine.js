@@ -128,7 +128,7 @@ class SessionStateMachine {
       const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
       if (dg?.authoritativeMode) {
         try {
-          for (const collection of ['orders', 'table_sessions', 'bill_revisions', 'invoices', 'payments']) {
+          for (const collection of ['orders', 'table_sessions', 'bill_revisions', 'invoices', 'payments', 'commercial_waivers']) {
             await dg.getCollection(collection, session.tenantId || session.tenant_id || null);
           }
         } catch (error) {
