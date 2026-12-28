@@ -15,6 +15,7 @@ import { offlineStore } from '../offline_store/offlineStore.js';
 import { platformEventBus, PlatformEventTypes } from '../events/platformEvents.js';
 import { runtimeConfig } from '../cloud/runtimeConfig.js';
 import { getSupabaseClient, destroySupabaseClient } from './supabaseClientFactory.js';
+import { connectivityManager } from '../connectivity/connectivityManager.js';
 
 const REALTIME_TABLES = ['orders', 'table_sessions', 'bill_revisions', 'invoices', 'payments', 'stock_balances', 'cancellation_requests', 'prepared_item_holds', 'shift_registers', 'production_batches', 'attendance', 'system_config', 'roles'];
 const CHANNEL_JOIN_TIMEOUT_MS = 5000;
@@ -34,6 +35,7 @@ export class SupabaseRealtime {
 
     // supabase-js channel references
     this._rtChannels = [];
+    this._joinedTables = new Set();
     this._rtClient = null;
 
     this._initNetworkListeners();
@@ -108,12 +110,11 @@ export class SupabaseRealtime {
         this.broadcastChannel = new BroadcastChannel('anchor_restaurantos_realtime');
         this.broadcastChannel.onmessage = (event) => {
           if (!event.data) return;
-          const { type, table, operation, record } = event.data;
-
-          if (type === 'CLOUD_MUTATION' && table && record) {
-            this.handleIncomingPayload(table, operation || 'UPDATE', record, null, true);
-          } else if (type === 'TICKET_ITEM_UPDATE' && record) {
-            this._ingestTicketUpdate(record);
+          const { type, table, operation } = event.data;
+          if (type === 'CLOUD_MUTATION' && table) {
+            this._refreshAuthoritativeCollection(table).catch(error => console.warn('[SupabaseRealtime] Cross-tab refresh failed:', error.message));
+          } else if (type === 'TICKET_ITEM_UPDATE') {
+            this._refreshAuthoritativeCollection('orders').catch(error => console.warn('[SupabaseRealtime] Ticket refresh failed:', error.message));
           }
         };
       } catch (err) {
@@ -132,7 +133,6 @@ export class SupabaseRealtime {
           type: 'CLOUD_MUTATION',
           table,
           operation,
-          record,
           timestamp: Date.now()
         });
       } catch (_) {}
@@ -160,6 +160,7 @@ export class SupabaseRealtime {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       console.log('[SupabaseRealtime] Offline — supabase-js realtime skipped.');
       this.isConnected = false;
+      connectivityManager?.notifyRealtimeStatus?.('DISCONNECTED');
       return;
     }
 
@@ -170,6 +171,7 @@ export class SupabaseRealtime {
     if (!client) {
       // CDN unreachable or module not loaded — fall back to delta polling.
       console.warn('[SupabaseRealtime] supabase-js unavailable — enabling delta poll at POLL_INTERVAL_MS.');
+      connectivityManager?.notifyRealtimeStatus?.('DEGRADED');
       this._startPollFallback();
       return;
     }
@@ -183,6 +185,7 @@ export class SupabaseRealtime {
     const joinTimeout = setTimeout(() => {
       if (!anyJoined) {
         console.warn('[SupabaseRealtime] No channel joined within timeout — enabling poll fallback.');
+        connectivityManager?.notifyRealtimeStatus?.('DEGRADED');
         this._startPollFallback();
       }
     }, CHANNEL_JOIN_TIMEOUT_MS);
@@ -201,7 +204,9 @@ export class SupabaseRealtime {
         .subscribe((status) => {
           if (status === 'SUBSCRIBED') {
             anyJoined = true;
-            this.isConnected = true;
+            this._joinedTables.add(table);
+            this.isConnected = this._joinedTables.size === REALTIME_TABLES.length;
+            connectivityManager?.notifyRealtimeStatus?.(this.isConnected ? 'CONNECTED' : 'DEGRADED');
             clearTimeout(joinTimeout);
             if (this.pollTimer) {
               // Realtime is live; stop the fallback poller.
@@ -210,7 +215,9 @@ export class SupabaseRealtime {
               console.log('🛑 [SupabaseRealtime] Channel live — fallback poller stopped.');
             }
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            this._joinedTables.delete(table);
             this.isConnected = false;
+            connectivityManager?.notifyRealtimeStatus?.(this._joinedTables.size ? 'DEGRADED' : 'DISCONNECTED');
             if (!this.pollTimer) {
               this._startPollFallback();
             }
@@ -243,7 +250,9 @@ export class SupabaseRealtime {
       try { this._rtClient.removeChannel(ch); } catch (_) {}
     }
     this._rtChannels = [];
+    this._joinedTables.clear();
     this.isConnected = false;
+    connectivityManager?.notifyRealtimeStatus?.('CONNECTING');
   }
 
   /**
@@ -255,10 +264,16 @@ export class SupabaseRealtime {
 
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = setInterval(async () => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        return; // Skip polling tick when offline
-      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       try {
+        const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
+        if (dg?.authoritativeMode) {
+          const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
+          const tenantId = session.tenantId || null;
+          for (const collection of REALTIME_TABLES) await this._refreshAuthoritativeCollection(collection, tenantId);
+          connectivityManager?.notifyRealtimeStatus?.('DEGRADED');
+          return;
+        }
         const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
         const tenantId = session.tenantId || 'tenant_h0qc7wf';
         const headers = runtimeConfig.getAuthHeaders({ 'Content-Type': 'application/json' });
@@ -756,8 +771,26 @@ export class SupabaseRealtime {
     }
   }
 
+  async _refreshAuthoritativeCollection(collection, tenantId = null) {
+    const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
+    if (!dg?.authoritativeMode || !collection || collection === 'tickets') return null;
+    const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
+    const targetTenantId = tenantId || session.tenantId || null;
+    const rows = await dg.getCollection(collection, targetTenantId);
+    this.eventBus?.publish?.('data:changed', { collection, source: 'supabase_realtime_reconcile', tenantId: targetTenantId });
+    return rows;
+  }
+
   handleIncomingPayload(table, eventType, newRecord, oldRecord = null, isFromBroadcast = false) {
     const normalized = this.normalizeEvent(table, eventType, newRecord, oldRecord);
+    const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
+    if (dg?.authoritativeMode) {
+      this.dispatchEvent(normalized);
+      this._refreshAuthoritativeCollection(table, newRecord?.tenant_id || newRecord?.tenantId || oldRecord?.tenant_id || oldRecord?.tenantId)
+        .catch(error => console.warn(`[SupabaseRealtime] Authoritative ${table} reconciliation failed:`, error.message));
+      if (!isFromBroadcast) this.broadcastLocalMutation(table, eventType, null);
+      return normalized;
+    }
     this.dispatchEvent(normalized);
 
     const tId = newRecord ? (newRecord.tenantId || newRecord.tenant_id) : null;
