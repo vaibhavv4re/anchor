@@ -543,7 +543,7 @@ export class BarDisplaySystemView {
     this.undoToast = {
       ticketId: ticket.ticketId || ticket.id,
       orderNumber: ticket.orderNumber || ticket.id,
-      tableNumber: ticket.tableNumber || 'Bar Counter',
+      tableNumber: ticket.tableCode || ticket.table_code || ticket.tableNumber || ticket.table_number || 'Bar Counter',
       remainingSec: 10,
       expiresAt: Date.now() + 10000
     };
