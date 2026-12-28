@@ -778,7 +778,7 @@ export class KitchenDisplaySystemView {
 
     // KOT transition buttons
     this.container.querySelectorAll('.btn-kds-transition').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+      btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const ticketId = btn.dataset.id;
         const targetStatus = btn.dataset.target;
@@ -786,17 +786,16 @@ export class KitchenDisplaySystemView {
         const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
         const tenantId = session.tenantId || 'tenant_h0qc7wf';
 
-        orderModel.updateTicketStatus(ticketId, targetStatus, tenantId);
-        this.broadcastTicketChange(ticketId, targetStatus);
-        
-        platformEventBus.publish('ticket:status_changed', { ticketId, status: targetStatus });
-        this.updateContent();
+        btn.disabled = true;
+        try { await orderModel.updateTicketStatus(ticketId, targetStatus, tenantId); this.updateContent(); }
+        catch (error) { window.alert('KDS update was not saved to Supabase: ' + (error?.message || error)); }
+        finally { btn.disabled = false; }
       });
     });
 
     // Item-level transition buttons
     this.container.querySelectorAll('.btn-kds-item-action').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+      btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const ticketId = btn.dataset.ticketId;
         const itemId = btn.dataset.itemId;
@@ -805,11 +804,10 @@ export class KitchenDisplaySystemView {
         const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
         const tenantId = session.tenantId || 'tenant_h0qc7wf';
 
-        orderModel.updateItemStatusInTicket(ticketId, itemId, targetStatus, tenantId);
-        this.broadcastTicketChange(ticketId, targetStatus);
-
-        platformEventBus.publish('ticket:status_changed', { ticketId, itemId, status: targetStatus });
-        this.updateContent();
+        btn.disabled = true;
+        try { await orderModel.updateItemStatusInTicket(ticketId, itemId, targetStatus, tenantId); this.updateContent(); }
+        catch (error) { window.alert('KDS item update was not saved to Supabase: ' + (error?.message || error)); }
+        finally { btn.disabled = false; }
       });
     });
 
