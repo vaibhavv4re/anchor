@@ -406,7 +406,6 @@ class ItemTransferService {
       offlineStore.setCollection('tickets', standaloneTickets);
     }
 
-    const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
     if (dg?.update && standalone) dg.update('tickets', standalone.id || standalone.ticketId, standalone)
       .catch(error => console.warn('[itemTransferService] Ticket sync pending:', error.message));
 
