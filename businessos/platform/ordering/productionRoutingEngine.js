@@ -478,7 +478,6 @@ class ProductionRoutingEngine {
     const toDeduct = [], toReverse = [], toReuse = [];
     (ticket.items || []).forEach(item => {
       if (this._isRemovedItem(item)) return;
-      const previous = item.itemStatus || item.status || 'QUEUED';
       item.itemStatus = newStatus; item.status = newStatus;
       if (newStatus === 'READY') item.readyAt = now;
       if (newStatus === 'SERVED') item.servedAt = now;
