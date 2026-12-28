@@ -9,6 +9,10 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;',
 export class CashierBillEditModal {
   constructor({sessionId,onClose=()=>{},onSaved=()=>{}}={}) {
     this.sessionId=sessionId;this.onClose=onClose;this.onSaved=onSaved;this.root=null;
+    this.billOperationStorageKey='anchor:pending-bill-edit:'+sessionId;
+    this.billOperationId=(typeof sessionStorage!=='undefined'&&sessionStorage.getItem(this.billOperationStorageKey))||('CASHIER-EDIT-'+(typeof crypto!=='undefined'&&crypto.randomUUID?crypto.randomUUID():Math.random().toString(36).slice(2)));
+    if(typeof sessionStorage!=='undefined')sessionStorage.setItem(this.billOperationStorageKey,this.billOperationId);
+    this.saveAttempted=false;
     const rev=billRevisionModel.getLatestRevisionForSession(sessionId);
     this.items=(rev?.items||[]).map(i=>({...i,quantity:Number(i.quantity||1),price:Number(i.price||0),originalPrice:Number(i.originalPrice??i.price??0)}));
   }
@@ -27,7 +31,7 @@ export class CashierBillEditModal {
       <div>${this.items.map((i,n)=>`<div style="display:grid;grid-template-columns:2fr 90px 120px 85px;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border-subtle);"><div><strong>${esc(i.name)}</strong><div style="font-size:11px;color:var(--text-muted);">${esc(i.taxCategoryCode||i.fiscalClassification||i.category||'Existing item')}</div></div><input class="ce-qty input-field" data-i="${n}" type="number" min="1" value="${i.quantity}"/><input class="ce-price input-field" data-i="${n}" type="number" min="0.01" step=".01" value="${i.price}"/><button class="ce-remove btn-secondary" data-i="${n}">Remove</button></div>`).join('')}</div>
       <div style="display:flex;justify-content:space-between;padding:14px 0;font-size:18px;font-weight:900;"><span>Subtotal</span><span>₹${subtotal.toFixed(2)}</span></div>
       <button id="ce-save" class="btn-primary" style="width:100%;padding:12px;font-weight:900;">Save as New Revision & Print Customer Copy</button></section>`;
-    this.root.querySelector('#ce-close').onclick=()=>this.onClose();
+    this.root.querySelector('#ce-close').onclick=()=>{if(!this.saveAttempted&&typeof sessionStorage!=='undefined')sessionStorage.removeItem(this.billOperationStorageKey);this.onClose();};
     this.root.querySelector('#ce-add').onclick=()=>{const id=this.root.querySelector('#ce-menu').value;const item=menu.find(m=>String(m.id)===id);if(!item)return;const old=this.items.find(x=>x.itemId===item.id);if(old)old.quantity++;else this.items.push({itemId:item.id,itemCode:item.itemCode||item.id,name:item.name,category:item.category,price:Number(item.price)||0,originalPrice:Number(item.price)||0,quantity:1,taxCategoryCode:item.taxCategoryCode||null,fiscalClassification:item.fiscalClassification||null,isLiquor:item.isLiquor===true});this.paint();};
     this.root.querySelectorAll('.ce-qty').forEach(x=>x.onchange=()=>{this.items[Number(x.dataset.i)].quantity=Math.max(1,parseInt(x.value,10)||1);this.paint();});
     this.root.querySelectorAll('.ce-price').forEach(x=>x.onchange=()=>{const p=Number(x.value);if(!Number.isFinite(p)||p<=0){alert('Price must be greater than zero.');this.paint();return;}this.items[Number(x.dataset.i)].price=Math.round(p*100)/100;this.paint();});
@@ -45,7 +49,9 @@ export class CashierBillEditModal {
       const latest=billRevisionModel.getLatestRevisionForSession(this.sessionId,tenantId);
       if(!latest)throw new Error('Latest bill revision not found.');
       const items=this.items.map(i=>({...i,lineTotal:Math.round(i.price*i.quantity*100)/100,originalPrice:i.originalPrice,priceOverride:i.price!==i.originalPrice?{originalPrice:i.originalPrice,overriddenPrice:i.price,overriddenByRole:'CASHIER',overriddenAt:new Date().toISOString()}:i.priceOverride||null}));
+      this.saveAttempted=true;
       const revision=await billRevisionModel.createRevision({sessionId:this.sessionId,tableNumber:session.tableNumber,tableCode:session.tableCode,items,subtotal:items.reduce((s,i)=>s+i.lineTotal,0),waiterId:latest.waiterId,waiterName:latest.waiterName,tenantId,billingSource:'CASHIER_EDIT',createdByRole:'CASHIER',operationId:this.billOperationId,correlationId:this.billOperationId});
+      if(typeof sessionStorage!=='undefined')sessionStorage.removeItem(this.billOperationStorageKey);
       this.root.remove();this.onSaved(session,revision);
     } catch(e){alert(e.message||'Unable to save bill revision.');}
   }
