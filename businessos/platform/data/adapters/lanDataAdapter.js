@@ -77,8 +77,11 @@ export class LanDataAdapter {
     if (item.selling_price_non_ac !== undefined) item.sellingPriceNonAC = item.selling_price_non_ac === null ? null : parseFloat(item.selling_price_non_ac);
     if (item.tax_profile && !item.taxProfile) item.taxProfile = item.tax_profile;
     if (item.dietary_type && !item.dietaryType) item.dietaryType = item.dietary_type;
-    if (item.availability_status && !item.availabilityStatus) item.availabilityStatus = item.availability_status;
-    if (item.lifecycle_status && !item.lifecycleStatus) item.lifecycleStatus = item.lifecycle_status;
+    // Canonical local PostgreSQL columns override stale embedded JSON values.
+    if (row.availability_status !== undefined && row.availability_status !== null) item.availabilityStatus = row.availability_status;
+    else if (item.availability_status && !item.availabilityStatus) item.availabilityStatus = item.availability_status;
+    if (row.lifecycle_status !== undefined && row.lifecycle_status !== null) item.lifecycleStatus = row.lifecycle_status;
+    else if (item.lifecycle_status && !item.lifecycleStatus) item.lifecycleStatus = item.lifecycle_status;
     if (item.location_code && !item.locationCode) item.locationCode = item.location_code;
     if (item.unit_cost !== undefined && item.unitCost === undefined) item.unitCost = parseFloat(item.unit_cost);
     if (item.grand_total !== undefined && item.grandTotal === undefined) item.grandTotal = parseFloat(item.grand_total);
