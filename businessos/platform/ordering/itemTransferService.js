@@ -79,7 +79,16 @@ class ItemTransferService {
     const targetTenantId = this._tenantId(tenantId);
     if (!sessionId || !destinationTableId) return { success: false, error: 'TRANSFER_DETAILS_REQUIRED' };
     const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
-    if (dg?.authoritativeMode) await Promise.all(['table_sessions','orders','tables_master'].map(collection => dg.getCollection(collection, targetTenantId)));
+    const operationKey = `SESSION-${sessionId}-TO-${destinationTableId}`;
+    const transferId = operationId || this._operationId(operationKey);
+    if (dg?.authoritativeMode) {
+      await Promise.all(['table_sessions','orders','tables_master','session_table_transfers'].map(collection => dg.getCollection(collection, targetTenantId)));
+      const existingTransfer = (offlineStore.getCollection('session_table_transfers') || []).find(row => row.transferId === transferId || row.transfer_id === transferId);
+      if (existingTransfer) {
+        const savedSession = await dg.getById('table_sessions', sessionId, targetTenantId);
+        return { success: true, transferId, session: savedSession, idempotent: true };
+      }
+    }
     const sourceSession = dg?.authoritativeMode ? await dg.getById('table_sessions', sessionId, targetTenantId) : sessionModel.getSession(sessionId, targetTenantId);
     if (!sourceSession) return { success: false, error: 'SOURCE_SESSION_NOT_FOUND' };
     if (['CLOSED', 'BILL_GENERATED', 'PAYMENT_RECEIVED'].includes(String(sourceSession.status || '').toUpperCase())
@@ -104,8 +113,6 @@ class ItemTransferService {
     }
 
     const now = new Date().toISOString();
-    const operationKey = `SESSION-${sessionId}-TO-${destination.id}`;
-    const transferId = operationId || this._operationId(operationKey);
     if (dg?.authoritativeMode) {
       const response = await dg.rpc('rpc_anchor_transfer_session_table', {
         p_tenant_id: targetTenantId,
@@ -231,11 +238,22 @@ class ItemTransferService {
   async transferQueuedItem({ sourceSessionId, orderId, lineItemId, ticketId, destinationSessionId, reason = '', tenantId = null, operationId = null } = {}) {
     const targetTenantId = this._tenantId(tenantId);
     const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
-    if (dg?.authoritativeMode) await Promise.all(['table_sessions','orders','cancellation_requests'].map(collection => dg.getCollection(collection, targetTenantId)));
     if (!sourceSessionId || !orderId || !lineItemId || !destinationSessionId) {
       return { success: false, error: 'TRANSFER_DETAILS_REQUIRED' };
     }
     if (sourceSessionId === destinationSessionId) return { success: false, error: 'SAME_TABLE' };
+    const operationKey = `ITEM-${orderId}-${lineItemId}-TO-${destinationSessionId}`;
+    const transferId = operationId || this._operationId(operationKey);
+    if (dg?.authoritativeMode) {
+      await Promise.all(['table_sessions','orders','cancellation_requests','order_transfers'].map(collection => dg.getCollection(collection, targetTenantId)));
+      const existingTransfer = (offlineStore.getCollection('order_transfers') || []).find(row => row.transferId === transferId || row.transfer_id === transferId);
+      if (existingTransfer) {
+        await dg.getCollection('orders', targetTenantId);
+        const savedSource = await dg.getById('orders', orderId, targetTenantId);
+        const savedDestination = await dg.getById('orders', existingTransfer.destinationOrderId || existingTransfer.destination_order_id, targetTenantId);
+        return { success: true, transferId, sourceOrder: savedSource, destinationOrder: savedDestination, idempotent: true };
+      }
+    }
 
     const sourceSession = sessionModel.getSession(sourceSessionId, targetTenantId);
     const destinationSession = sessionModel.getSession(destinationSessionId, targetTenantId);
@@ -273,8 +291,6 @@ class ItemTransferService {
     if (sourceLine.pendingCancellationRequestId) return { success: false, error: 'CANCELLATION_ALREADY_PENDING' };
 
     const now = new Date().toISOString();
-    const operationKey = `ITEM-${orderId}-${lineItemId}-TO-${destinationSessionId}`;
-    const transferId = operationId || this._operationId(operationKey);
     const quantity = Number(sourceLine.quantity || 1);
     const price = Number(sourceLine.price || sourceLine.unitPrice || sourceLine.sellingPrice || 0);
 
