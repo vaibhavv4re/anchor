@@ -17,7 +17,7 @@ export class OfflineDataAdapter {
 
   setCollection(collection, data) {
     if (!this.store) return data;
-    return this.store.setCollection(collection, data);
+    return this.store.applyServerSnapshot ? this.store.applyServerSnapshot(collection, data) : this.store.setCollection(collection, data);
   }
 
   getById(collection, id, tenantId = null) {
@@ -27,11 +27,12 @@ export class OfflineDataAdapter {
 
   create(collection, data, session = null) {
     if (!this.store) return data;
-    return this.store.appendItem(collection, data);
+    return this.store.applyServerCreate ? this.store.applyServerCreate(collection, data) : this.store.appendItem(collection, data);
   }
 
   update(collection, id, patch, session = null) {
     if (!this.store) return null;
+    if (this.store.applyServerUpdate) return this.store.applyServerUpdate(collection, id, patch);
     const tenantId = session ? session.tenantId : '';
     const list = this.store.getCollection(collection) || [];
     const patchItemCode = patch ? (patch.itemCode || patch.item_code) : null;
@@ -61,6 +62,7 @@ export class OfflineDataAdapter {
 
   delete(collection, id, session = null) {
     if (!this.store) return false;
+    if (this.store.applyServerDelete) return this.store.applyServerDelete(collection, id);
     const tenantId = session ? session.tenantId : '';
     const list = this.store.getCollection(collection) || [];
     const filtered = list.filter(item => !( (item.id === id || item.uuid === id || item.code === id || item.itemCode === id || item.categoryCode === id || item.supplierCode === id || item.uomCode === id || item.locationCode === id || item.poNumber === id || item.grnNumber === id || item.transferNo === id || item.issueNo === id || item.adjustmentNo === id || item.countNo === id || item.tableCode === id || item.employeeCode === id || item.tenantId === id) && (!tenantId || item.tenantId === tenantId || item.tenant_id === tenantId) ));
