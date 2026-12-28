@@ -94,6 +94,7 @@ export class SupabaseRealtime {
       }
       this._removeAllChannels();
       this.isConnected = false;
+      connectivityManager?.notifyRealtimeStatus?.('DISCONNECTED');
     });
   }
 
@@ -245,9 +246,10 @@ export class SupabaseRealtime {
    * Gracefully removes all supabase-js channels (called on offline / reconnect).
    */
   _removeAllChannels() {
-    if (!this._rtClient) return;
-    for (const ch of this._rtChannels) {
-      try { this._rtClient.removeChannel(ch); } catch (_) {}
+    if (this._rtClient) {
+      for (const ch of this._rtChannels) {
+        try { this._rtClient.removeChannel(ch); } catch (_) {}
+      }
     }
     this._rtChannels = [];
     this._joinedTables.clear();
