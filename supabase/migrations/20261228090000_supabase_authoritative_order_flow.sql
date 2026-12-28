@@ -1129,6 +1129,7 @@ begin
   if v_amount = 0 then raise exception 'REGISTER_TRANSACTION_AMOUNT_REQUIRED'; end if;
   if v_method not in ('CASH','UPI','CARD') then raise exception 'INVALID_REGISTER_PAYMENT_METHOD'; end if;
 
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_tenant || ':' || p_correlation_id,0));
   select t.* into v_existing from public.register_transactions t
   where t.tenant_id = v_tenant and t.correlation_id = p_correlation_id
     and t.register_id = p_register_id and t.transaction_type = v_type limit 1;
