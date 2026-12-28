@@ -37,7 +37,7 @@ jobs:
         run: npm run test:offline-failures
 
       - name: Supabase-authoritative gateway contract tests
-        run: node --experimental-default-type=module --test tests/dataGatewayAuthoritativeMode.test.js
+        run: node --experimental-default-type=module --test tests/dataGatewayAuthoritativeMode.test.js tests/offlineStoreAuthoritativeGuard.test.js
 
       - name: ES-module parse check (all businessos/ + restaurantos/ sources)
         run: node scratch/ci_check.js
