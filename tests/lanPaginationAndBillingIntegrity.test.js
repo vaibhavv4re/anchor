@@ -116,3 +116,18 @@ test("chef and bartender can create and update menu items through LAN RBAC", () 
   }
   assert.equal(canAccessCollection("role-waiter", "kitchen_menu_items", "POST").allowed, false);
 });
+
+test("LAN menu hydration uses the full catalogue endpoint so archived items are available to workspace views", async () => {
+  let requestedUrl = "";
+  const adapter = new LanDataAdapter({
+    baseUrl: "http://lan.test",
+    getToken: () => "test-token",
+    fetch: async url => {
+      requestedUrl = String(url);
+      return { ok: true, text: async () => JSON.stringify({ items: [{ id: "archived-1", lifecycle_status: "ARCHIVED" }], hasMore: false }) };
+    }
+  });
+  const rows = await adapter.list("kitchen_menu_items");
+  assert.match(requestedUrl, /\/api\/menu\/catalog\?/);
+  assert.equal(rows[0].lifecycle_status, "ARCHIVED");
+});
