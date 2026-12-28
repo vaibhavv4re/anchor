@@ -39,7 +39,7 @@ Use a restored/test database with enough records to exceed the former caps.
 - More than 300 orders, tickets, bill revisions, payments and historical table sessions.
 - More than 200 invoices.
 
-Check that the client receives all records across pages, without duplicates or missing tail records. Compare client totals to SQL counts scoped to the same tenant. Confirm active floor/table data remains unchanged.
+Check that the client receives all records across pages, without duplicates or missing tail records. Confirm the LAN adapter uses `/api/menu/catalog` for full menu hydration so archived and unavailable items reach workspace management views; waiter-facing menu projections must still exclude archived/unavailable items. Compare client totals to SQL counts scoped to the same tenant. Confirm active floor/table data remains unchanged.
 
 ## B. Bill integrity
 
