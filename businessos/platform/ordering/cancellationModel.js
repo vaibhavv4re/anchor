@@ -109,11 +109,10 @@ class CancellationModel {
     if (!line) return null;
 
     const tickets = Array.isArray(order.tickets) ? order.tickets : (order.data?.tickets || []);
-    // Production truth lives in the offline tickets collection: that is what KDS/BDS
-    // render and the copy updateTicketItemStatus mutates FIRST. The embedded order.tickets
-    // mirror can lag, so scan the live collection before falling back to the embedded copy.
-    const offTickets = offlineStore.getCollection('tickets') || [];
-    const scanTickets = [...offTickets, ...tickets];
+    order.tickets = tickets;
+    order.data = { ...(order.data || {}), tickets };
+    // The authoritative ticket projection is embedded in the server-confirmed order.
+    const scanTickets = tickets;
     let ticket = null;
     let ticketItem = null;
     for (const t of scanTickets) {
@@ -489,15 +488,10 @@ class CancellationModel {
       ticket.updatedAt = now;
     };
 
-    (ctx.order.tickets || []).forEach(cancelInTicket);
-    if (ctx.order.data && Array.isArray(ctx.order.data.tickets)) {
-      ctx.order.data.tickets.forEach(cancelInTicket);
-    }
-
-    // Mirror into the standalone tickets collection (KDS canonical source).
-    const tickets = offlineStore.getCollection('tickets') || [];
+    const tickets = Array.isArray(ctx.order.tickets) ? ctx.order.tickets : (ctx.order.data?.tickets || []);
     tickets.forEach(cancelInTicket);
-    offlineStore.setCollection('tickets', tickets);
+    ctx.order.tickets = tickets;
+    ctx.order.data = { ...(ctx.order.data || {}), tickets };
   }
 
   async _persistOrderContext(ctx) {
@@ -635,7 +629,7 @@ class CancellationModel {
       createdAt: now,
       updatedAt: now
     };
-    this._persistRequest(reversal, true);
+    await this._persistRequest(reversal, true);
 
     platformEventBus.publish('cancellation:reversed', { originalRequestId: request.id, reversal, tenantId: targetTenantId, timestamp: now });
     this._syncSessionProjection(request);
