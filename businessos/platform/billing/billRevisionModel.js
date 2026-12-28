@@ -456,26 +456,27 @@ class BillRevisionModel {
    * Update revision status upon payment settlement with explicit settlement verification.
    * Settled amount is verified against payable grand total before setting PAID.
    */
-  markRevisionComplimentary(sessionId, { reason, actorId, actorName, tenantId = null } = {}) {
+  async markRevisionComplimentary(sessionId, { reason, actorId, actorName, tenantId = null } = {}) {
     const targetTenantId = this._getTenantId(tenantId);
     const cleanReason = String(reason || '').trim();
     if (!sessionId || !cleanReason) throw new Error('A complimentary reason is required.');
     if (!actorId || !actorName) throw new Error('Cashier identity is required to record a complimentary bill.');
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) {
+      await dg.getCollection('bill_revisions', targetTenantId);
+      await dg.getCollection('table_sessions', targetTenantId);
+    }
     const latest = this.getLatestRevisionForSession(sessionId, targetTenantId);
     if (!latest) throw new Error('Bill revision not found.');
     if (String(latest.invoiceStatus || '').toUpperCase() !== 'ISSUED' || !(latest.invoiceNumber || latest.invoice_number)) {
       throw new Error('Issue the official invoice before marking this bill complimentary.');
     }
-    if (latest.paymentStatus === 'PAID' || latest.settlementType === 'COMPLIMENTARY') {
-      throw new Error('This bill is already settled.');
-    }
+    if (latest.paymentStatus === 'PAID' || latest.settlementType === 'COMPLIMENTARY') throw new Error('This bill is already settled.');
     const amount = Number(latest.grandTotal || latest.grand_total || 0);
     if (!Number.isFinite(amount) || amount <= 0) throw new Error('Complimentary bill value must be greater than zero.');
     const now = new Date().toISOString();
-    const all = offlineStore.getCollection('bill_revisions') || [];
-    const idx = all.findIndex(r => r.id === latest.id || r.revisionId === latest.id);
-    if (idx < 0) throw new Error('Bill revision could not be located for settlement.');
-    Object.assign(all[idx], {
+    const updatedRevision = {
+      ...latest,
       settlementType: 'COMPLIMENTARY', settlement_type: 'COMPLIMENTARY',
       complimentaryAmount: amount, complimentary_amount: amount,
       amountCollected: 0, amount_collected: 0,
@@ -485,99 +486,112 @@ class BillRevisionModel {
       complimentaryAt: now, complimentary_at: now,
       paymentStatus: 'PAID', payment_status: 'PAID',
       settledAmount: 0, settled_amount: 0, status: 'PAID', updatedAt: now
-    });
-    offlineStore.setCollection('bill_revisions', all);
-    const dg = this._getDataGateway();
-    if (dg) dg.update('bill_revisions', all[idx].id || all[idx].revisionId, all[idx])
-      .catch(e => console.warn('[billRevisionModel] Complimentary settlement sync error:', e.message));
-    const sessions = offlineStore.getCollection('table_sessions', targetTenantId) || offlineStore.getCollection('table_sessions') || [];
-    const sIdx = sessions.findIndex(s => s.id === sessionId || s.sessionId === sessionId);
-    if (sIdx >= 0) {
-      Object.assign(sessions[sIdx], {
-        billStatus: 'PAID', bill_status: 'PAID', paymentStatus: 'SETTLED',
+    };
+    if (dg?.authoritativeMode) {
+      const savedRevision = await dg.update('bill_revisions', latest.id || latest.revisionId, updatedRevision);
+      const session = await dg.getById('table_sessions', sessionId, targetTenantId);
+      if (!session) throw new Error('COMPLIMENTARY_REVISION_SAVED_BUT_SESSION_NOT_FOUND');
+      await dg.update('table_sessions', session.id || session.sessionId, {
+        ...session, billStatus: 'PAID', bill_status: 'PAID', paymentStatus: 'SETTLED',
         settlementType: 'COMPLIMENTARY', settlement_type: 'COMPLIMENTARY',
         complimentaryAmount: amount, amountCollected: 0, status: 'PAYMENT_RECEIVED', updatedAt: now
       });
+      platformEventBus.publish('complimentary:settled', { sessionId, revisionId: latest.id, amount, reason: cleanReason, actorId, actorName, timestamp: now, serverPersisted: true });
+      return savedRevision || updatedRevision;
+    }
+
+    const all = offlineStore.getCollection('bill_revisions') || [];
+    const idx = all.findIndex(row => row.id === latest.id || row.revisionId === latest.id);
+    if (idx < 0) throw new Error('Bill revision could not be located for settlement.');
+    all[idx] = updatedRevision;
+    offlineStore.setCollection('bill_revisions', all);
+    if (dg?.update) await dg.update('bill_revisions', latest.id || latest.revisionId, updatedRevision);
+    const sessions = offlineStore.getCollection('table_sessions', targetTenantId) || offlineStore.getCollection('table_sessions') || [];
+    const sIdx = sessions.findIndex(row => row.id === sessionId || row.sessionId === sessionId);
+    if (sIdx >= 0) {
+      sessions[sIdx] = { ...sessions[sIdx], billStatus: 'PAID', bill_status: 'PAID', paymentStatus: 'SETTLED', settlementType: 'COMPLIMENTARY', settlement_type: 'COMPLIMENTARY', complimentaryAmount: amount, amountCollected: 0, status: 'PAYMENT_RECEIVED', updatedAt: now };
       offlineStore.setCollection('table_sessions', sessions);
-      if (dg) dg.update('table_sessions', sessions[sIdx].id || sessions[sIdx].sessionId, sessions[sIdx])
-        .catch(e => console.warn('[billRevisionModel] Complimentary session sync error:', e.message));
+      if (dg?.update) await dg.update('table_sessions', sessions[sIdx].id || sessions[sIdx].sessionId, sessions[sIdx]);
     }
     platformEventBus.publish('complimentary:settled', { sessionId, revisionId: latest.id, amount, reason: cleanReason, actorId, actorName, timestamp: now });
-    return all[idx];
+    return updatedRevision;
   }
 
-  markRevisionPaid(sessionId, tenantId = null) {
+  async markRevisionPaid(sessionId, tenantId = null) {
     const targetTenantId = this._getTenantId(tenantId);
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) {
+      await dg.getCollection('payments', targetTenantId);
+      await dg.getCollection('commercial_waivers', targetTenantId);
+      await dg.getCollection('bill_revisions', targetTenantId);
+      await dg.getCollection('table_sessions', targetTenantId);
+    }
     const latest = this.getLatestRevisionForSession(sessionId, targetTenantId);
     if (!latest) return null;
 
-    // Verify settled amount against payable amount
-    const allPayments = (offlineStore.getCollection('payments', targetTenantId) || offlineStore.getCollection('payments') || []);
-    const sessionPayments = allPayments.filter(p => 
-      (p.sessionId === sessionId || p.session_id === sessionId) &&
-      (p.status === 'SETTLED' || p.paymentStatus === 'SETTLED')
+    const allPayments = offlineStore.getCollection('payments', targetTenantId) || offlineStore.getCollection('payments') || [];
+    const sessionPayments = allPayments.filter(payment =>
+      (payment.sessionId === sessionId || payment.session_id === sessionId)
+      && (payment.status === 'SETTLED' || payment.paymentStatus === 'SETTLED')
     );
-    const totalSettled = Math.round(sessionPayments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0) * 100) / 100;
+    const totalSettled = Math.round(sessionPayments.reduce((sum, payment) => sum + (parseFloat(payment.amount) || 0), 0) * 100) / 100;
     const allWaivers = offlineStore.getCollection('commercial_waivers') || [];
-    const sessionWaivers = allWaivers.filter(w =>
-      (w.sessionId === sessionId || w.session_id === sessionId)
-      && (w.tenantId || w.tenant_id) === targetTenantId
-      && String(w.status || 'RECORDED').toUpperCase() === 'RECORDED'
+    const sessionWaivers = allWaivers.filter(waiver =>
+      (waiver.sessionId === sessionId || waiver.session_id === sessionId)
+      && (waiver.tenantId || waiver.tenant_id) === targetTenantId
+      && String(waiver.status || 'RECORDED').toUpperCase() === 'RECORDED'
     );
-    const totalWaived = Math.round(sessionWaivers.reduce((sum, w) => sum + (parseFloat(w.amount) || 0), 0) * 100) / 100;
+    const totalWaived = Math.round(sessionWaivers.reduce((sum, waiver) => sum + (parseFloat(waiver.amount) || 0), 0) * 100) / 100;
     const payableAmount = Math.round(parseFloat(latest.grandTotal || latest.grand_total || 0) * 100) / 100;
     const isFullyPaid = (totalSettled + 0.01) >= payableAmount;
     const isSettledWithWaiver = !isFullyPaid && (totalSettled + totalWaived + 0.01) >= payableAmount && totalWaived > 0;
     const isFinanciallySettled = isFullyPaid || isSettledWithWaiver;
     const paymentStatus = isFullyPaid ? 'PAID' : (isSettledWithWaiver ? 'SETTLED_WITH_WAIVER' : (totalSettled > 0 ? 'PARTIALLY_PAID' : 'UNPAID'));
-
-    const all = offlineStore.getCollection('bill_revisions') || [];
-    const idx = all.findIndex(r => r.id === latest.id || r.revisionId === latest.id);
-    if (idx >= 0) {
-      all[idx].paymentStatus = paymentStatus;
-      all[idx].payment_status = paymentStatus;
-      all[idx].settledAmount = totalSettled;
-      all[idx].settled_amount = totalSettled;
-      all[idx].amountCollected = totalSettled;
-      all[idx].amount_collected = totalSettled;
-      all[idx].waivedAmount = totalWaived;
-      all[idx].waived_amount = totalWaived;
-      all[idx].outstandingAmount = Math.max(0, Math.round((payableAmount - totalSettled - totalWaived) * 100) / 100);
-      all[idx].settlementType = isSettledWithWaiver ? 'PARTIAL_PAYMENT_PLUS_WAIVER' : (isFullyPaid ? 'PAYMENT' : 'UNSETTLED');
-      all[idx].status = isFinanciallySettled ? 'PAID' : (totalSettled > 0 ? 'PARTIALLY_PAID' : 'UNPAID');
-      all[idx].updatedAt = new Date().toISOString();
-      offlineStore.setCollection('bill_revisions', all);
-
-      const dg = this._getDataGateway();
-      if (dg) {
-        dg.update('bill_revisions', all[idx].id || all[idx].revisionId, all[idx])
-          .catch(e => console.warn('[billRevisionModel] Cloud revision paid sync error:', e.message));
-      }
-
-      // If fully paid, transition session in lockstep
+    const now = new Date().toISOString();
+    const updatedRevision = {
+      ...latest,
+      paymentStatus, payment_status: paymentStatus,
+      settledAmount: totalSettled, settled_amount: totalSettled,
+      amountCollected: totalSettled, amount_collected: totalSettled,
+      waivedAmount: totalWaived, waived_amount: totalWaived,
+      outstandingAmount: Math.max(0, Math.round((payableAmount - totalSettled - totalWaived) * 100) / 100),
+      settlementType: isSettledWithWaiver ? 'PARTIAL_PAYMENT_PLUS_WAIVER' : (isFullyPaid ? 'PAYMENT' : 'UNSETTLED'),
+      status: isFinanciallySettled ? 'PAID' : (totalSettled > 0 ? 'PARTIALLY_PAID' : 'UNPAID'),
+      updatedAt: now
+    };
+    if (dg?.authoritativeMode) {
+      const savedRevision = await dg.update('bill_revisions', latest.id || latest.revisionId, updatedRevision);
       if (isFinanciallySettled) {
-        const sessions = offlineStore.getCollection('table_sessions', targetTenantId) || offlineStore.getCollection('table_sessions') || [];
-        const sIdx = sessions.findIndex(s => s.id === sessionId || s.sessionId === sessionId);
-        if (sIdx >= 0) {
-          sessions[sIdx].billStatus = 'PAID';
-          sessions[sIdx].bill_status = 'PAID';
-          sessions[sIdx].status = 'PAYMENT_RECEIVED';
-          sessions[sIdx].paymentStatus = isSettledWithWaiver ? 'SETTLED_WITH_WAIVER' : 'SETTLED';
-          sessions[sIdx].settlementType = all[idx].settlementType;
-          sessions[sIdx].amountCollected = totalSettled;
-          sessions[sIdx].waivedAmount = totalWaived;
-          sessions[sIdx].updatedAt = new Date().toISOString();
-          offlineStore.setCollection('table_sessions', sessions);
-          if (dg) {
-            dg.update('table_sessions', sessions[sIdx].id || sessions[sIdx].sessionId, sessions[sIdx])
-              .catch(e => console.warn('[billRevisionModel] Cloud session payment sync error:', e.message));
-          }
-        }
+        const session = await dg.getById('table_sessions', sessionId, targetTenantId);
+        if (!session) throw new Error('PAYMENT_RECORDED_BUT_SESSION_NOT_FOUND');
+        await dg.update('table_sessions', session.id || session.sessionId, {
+          ...session,
+          billStatus: 'PAID', bill_status: 'PAID',
+          status: 'PAYMENT_RECEIVED',
+          paymentStatus: isSettledWithWaiver ? 'SETTLED_WITH_WAIVER' : 'SETTLED',
+          settlementType: updatedRevision.settlementType,
+          amountCollected: totalSettled, waivedAmount: totalWaived, updatedAt: now
+        });
       }
-
-      return all[idx];
+      return savedRevision || updatedRevision;
     }
-    return null;
+
+    const all = (offlineStore.getCollection('bill_revisions') || []).map(row => ({ ...row }));
+    const idx = all.findIndex(row => row.id === latest.id || row.revisionId === latest.id);
+    if (idx < 0) return null;
+    all[idx] = updatedRevision;
+    offlineStore.setCollection('bill_revisions', all);
+    if (dg?.update) await dg.update('bill_revisions', all[idx].id || all[idx].revisionId, updatedRevision);
+    if (isFinanciallySettled) {
+      const sessions = (offlineStore.getCollection('table_sessions', targetTenantId) || offlineStore.getCollection('table_sessions') || []).map(row => ({ ...row }));
+      const sIdx = sessions.findIndex(row => row.id === sessionId || row.sessionId === sessionId);
+      if (sIdx >= 0) {
+        sessions[sIdx] = { ...sessions[sIdx], billStatus: 'PAID', bill_status: 'PAID', status: 'PAYMENT_RECEIVED', paymentStatus: isSettledWithWaiver ? 'SETTLED_WITH_WAIVER' : 'SETTLED', settlementType: updatedRevision.settlementType, amountCollected: totalSettled, waivedAmount: totalWaived, updatedAt: now };
+        offlineStore.setCollection('table_sessions', sessions);
+        if (dg?.update) await dg.update('table_sessions', sessions[sIdx].id || sessions[sIdx].sessionId, sessions[sIdx]);
+      }
+    }
+    return updatedRevision;
   }
 
   /**
