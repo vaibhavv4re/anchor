@@ -456,7 +456,7 @@ class BillRevisionModel {
    * Update revision status upon payment settlement with explicit settlement verification.
    * Settled amount is verified against payable grand total before setting PAID.
    */
-  async markRevisionComplimentary(sessionId, { reason, actorId, actorName, tenantId = null } = {}) {
+  async markRevisionComplimentary(sessionId, { reason, actorId, actorName, tenantId = null, operationId = null } = {}) {
     const targetTenantId = this._getTenantId(tenantId);
     const cleanReason = String(reason || '').trim();
     if (!sessionId || !cleanReason) throw new Error('A complimentary reason is required.');
@@ -474,6 +474,22 @@ class BillRevisionModel {
     if (latest.paymentStatus === 'PAID' || latest.settlementType === 'COMPLIMENTARY') throw new Error('This bill is already settled.');
     const amount = Number(latest.grandTotal || latest.grand_total || 0);
     if (!Number.isFinite(amount) || amount <= 0) throw new Error('Complimentary bill value must be greater than zero.');
+    if (dg?.authoritativeMode) {
+      const stableOperationId = operationId || `COMP-${sessionId}-${latest.id || latest.revisionId}`;
+      const response = await dg.rpc('rpc_anchor_settle_complimentary', {
+        p_tenant_id: targetTenantId, p_session_id: sessionId,
+        p_revision_id: latest.id || latest.revisionId,
+        p_operation_id: stableOperationId, p_amount: amount,
+        p_reason: cleanReason, p_actor_id: actorId, p_actor_name: actorName
+      });
+      const payload = response.data || {};
+      if (payload.success !== true || !payload.revision || !payload.session) throw new Error(payload.error || 'COMPLIMENTARY_SETTLEMENT_NOT_CONFIRMED');
+      await Promise.all([dg.getCollection('bill_revisions', targetTenantId), dg.getCollection('table_sessions', targetTenantId)]);
+      const saved = await dg.getById('bill_revisions', latest.id || latest.revisionId, targetTenantId);
+      if (!saved) throw new Error('COMPLIMENTARY_SETTLEMENT_COMMITTED_BUT_NOT_READABLE');
+      platformEventBus.publish('complimentary:settled', { sessionId, revisionId: latest.id, amount, reason: cleanReason, actorId, actorName, timestamp: new Date().toISOString(), serverPersisted: true });
+      return saved;
+    }
     const now = new Date().toISOString();
     const updatedRevision = {
       ...latest,
