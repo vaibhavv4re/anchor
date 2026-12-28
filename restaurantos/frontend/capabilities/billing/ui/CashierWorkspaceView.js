@@ -1690,7 +1690,7 @@ export class CashierWorkspaceView {
     // 1. Recall to Waiter Action (Guarded)
     const recallBtn = this.container.querySelector('#btn-cashier-recall');
     if (recallBtn) {
-      recallBtn.addEventListener('click', () => {
+      recallBtn.addEventListener('click', async () => {
         if (!this.selectedSessionId) return;
         const reason = prompt('Enter reason for recalling bill to Waiter:', 'Item order modification required');
         if (reason === null) return;
