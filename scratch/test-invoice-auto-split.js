@@ -77,7 +77,7 @@ const sessMixed = 'sess_auto_mixed';
 const mixedTax = taxConfigurationModel.computeBillTax({ items: mixedItems, discountRecords: [], isIntraState: true, tenantId: TENANT });
 seedRevision(sessMixed, 'rev_mixed_1', mixedTax, mixedItems);
 
-const anchor = invoiceModel.issueInvoice({ sessionId: sessMixed, cashierId: 'emp-cash', cashierName: 'Cashier' });
+const anchor = await invoiceModel.issueInvoice({ sessionId: sessMixed, cashierId: 'emp-cash', cashierName: 'Cashier' });
 const pair = invoiceModel.getAllInvoicesForSession(sessMixed);
 const foodRec = pair.find(i => i.billClass === 'FOOD');
 const barRec = pair.find(i => i.billClass === 'BAR');
@@ -102,7 +102,7 @@ check('revision marked ISSUED against the FOOD number',
 
 // =============== 2. Idempotency via the default path ===============
 const rowsBefore = invoiceModel.getAllInvoices(TENANT).length;
-const anchor2 = invoiceModel.issueInvoice({ sessionId: sessMixed, cashierId: 'emp-cash', cashierName: 'Cashier' });
+const anchor2 = await invoiceModel.issueInvoice({ sessionId: sessMixed, cashierId: 'emp-cash', cashierName: 'Cashier' });
 check('re-issue returns same anchor number, no new rows',
   anchor2.invoiceNumber === foodRec.invoiceNumber && invoiceModel.getAllInvoices(TENANT).length === rowsBefore);
 
@@ -120,7 +120,7 @@ const preexistingFood = {
   status: 'ISSUED', items: partialFoodSection.items
 };
 offlineStore.appendItem('invoices', preexistingFood);
-const recovered = invoiceModel.issueInvoice({ sessionId: sessPartial, cashierId: 'emp-cash', cashierName: 'Cashier' });
+const recovered = await invoiceModel.issueInvoice({ sessionId: sessPartial, cashierId: 'emp-cash', cashierName: 'Cashier' });
 const recoveredRows = invoiceModel.getAllInvoicesForSession(sessPartial);
 const recoveredFood = recoveredRows.find(i => i.billClass === 'FOOD');
 const recoveredBar = recoveredRows.find(i => i.billClass === 'BAR');
@@ -208,7 +208,7 @@ if (previousRpc === undefined) delete gateway.rpc; else gateway.rpc = previousRp
 const sessFood = 'sess_auto_food';
 const foodTax = taxConfigurationModel.computeBillTax({ items: mixedItems.slice(0, 2), discountRecords: [], isIntraState: true, tenantId: TENANT });
 seedRevision(sessFood, 'rev_food_1', foodTax, mixedItems.slice(0, 2));
-const foodAnchor = invoiceModel.issueInvoice({ sessionId: sessFood, cashierId: 'emp-cash', cashierName: 'Cashier' });
+const foodAnchor = await invoiceModel.issueInvoice({ sessionId: sessFood, cashierId: 'emp-cash', cashierName: 'Cashier' });
 const foodRows = invoiceModel.getAllInvoicesForSession(sessFood);
 check('food-only issues exactly 1 invoice (no split, no loop)', foodRows.length === 1 && !foodAnchor.split);
 check('food-only invoice carries the full bill grandTotal', approx(foodAnchor.grandTotal, foodTax.grandTotal));
@@ -217,7 +217,7 @@ check('food-only invoice carries the full bill grandTotal', approx(foodAnchor.gr
 const sessBar = 'sess_auto_bar';
 const barTax = taxConfigurationModel.computeBillTax({ items: mixedItems.slice(2), discountRecords: [], isIntraState: true, tenantId: TENANT });
 seedRevision(sessBar, 'rev_bar_1', barTax, mixedItems.slice(2));
-const barAnchor = invoiceModel.issueInvoice({ sessionId: sessBar, cashierId: 'emp-cash', cashierName: 'Cashier' });
+const barAnchor = await invoiceModel.issueInvoice({ sessionId: sessBar, cashierId: 'emp-cash', cashierName: 'Cashier' });
 const barRows = invoiceModel.getAllInvoicesForSession(sessBar);
 check('bar-only issues exactly 1 invoice (no split)', barRows.length === 1 && !barAnchor.split);
 
@@ -230,7 +230,7 @@ offlineStore.appendItem('bill_revisions', {
   items: mixedItems, grossSales: 1600, discountsTotal: 0, grandTotal: 1800,
   fiscalSections: [], status: 'FINALIZED'
 });
-const legacyAnchor = invoiceModel.issueInvoice({ sessionId: sessLegacy, cashierId: 'emp-cash', cashierName: 'Cashier' });
+const legacyAnchor = await invoiceModel.issueInvoice({ sessionId: sessLegacy, cashierId: 'emp-cash', cashierName: 'Cashier' });
 const legacyRows = invoiceModel.getAllInvoicesForSession(sessLegacy);
 check('legacy revision (no fiscalSections) issues 1 invoice, terminates', legacyRows.length === 1 && !legacyAnchor.split);
 
