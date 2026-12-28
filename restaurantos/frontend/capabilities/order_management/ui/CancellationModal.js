@@ -33,6 +33,7 @@ export class CancellationModal {
     this.onResult = onResult;
     this.quantity = this.maxQuantity;
     this.modalEl = null;
+    this.requestOperationId = 'CANCEL-' + orderId + '-' + orderLineId + '-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
   }
 
   /** Convenience: build + mount on document.body (tablet touch targets). */
@@ -120,8 +121,11 @@ export class CancellationModal {
 
     this.modalEl.querySelector('#btn-cxl-dismiss').addEventListener('click', () => this.close());
 
-    this.modalEl.querySelector('#btn-cxl-submit').addEventListener('click', () => {
-      const result = cancellationModel.requestCancellation({
+    this.modalEl.querySelector('#btn-cxl-submit').addEventListener('click', async () => {
+      const submit = this.modalEl.querySelector('#btn-cxl-submit');
+      submit.disabled = true;
+      let result;
+      try { result = await cancellationModel.requestCancellation({
         sessionId: this.sessionId,
         orderId: this.orderId,
         orderLineId: this.orderLineId,
@@ -129,10 +133,17 @@ export class CancellationModal {
         quantity: this.quantity,
         reasonCode: reasonSel.value,
         reasonText: this.modalEl.querySelector('#cxl-note')?.value || '',
-        autoApprove: false
-      });
+        autoApprove: false,
+        operationId: this.requestOperationId
+      }); }
+      catch (error) {
+        window.alert('Cancellation request was not saved to Supabase: ' + (error?.message || error));
+        submit.disabled = false;
+        return;
+      }
       if (this.onResult) this.onResult(result, { quantity: this.quantity, reasonCode: reasonSel.value });
       if (result.success) this.close();
+      else submit.disabled = false;
     });
   }
 
