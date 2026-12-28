@@ -462,6 +462,7 @@ export class BarWorkspaceView {
   // --- TAB 2: 🍹 MENU & 86 CONTROL ---
   renderMenuAnd86Tab(drinkItems, archivedDrinkItems = []) {
     // Process items & variants
+    const categories = [...new Set([...(drinkItems || []), ...(archivedDrinkItems || [])].map(item => String(item.category || '').trim().toUpperCase()).filter(Boolean))].sort();
     const items = drinkItems.map(item => {
       let variants = item.variants;
       if (!Array.isArray(variants) || variants.length === 0) {
@@ -532,7 +533,7 @@ export class BarWorkspaceView {
             </div>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
               <label>Item name<input id="bar-new-item-name" required maxlength="120" style="width:100%; margin-top:5px;"></label>
-              <label>Category<input id="bar-new-item-category" required maxlength="80" value="COCKTAILS" style="width:100%; margin-top:5px;"></label>
+              <label>Category<select id="bar-new-item-category" required style="width:100%; margin-top:5px;">${(categories.length ? categories : ['COCKTAILS']).map(category => `<option value="${category}">${category}</option>`).join('')}</select></label>
             </div>
             <div style="font-size:0.8rem; color:var(--text-muted);">Configure a base, AC and Non-AC price for every serving variant. Blank AC/Non-AC prices use the base price.</div>
             <div style="overflow-x:auto;">
@@ -542,7 +543,7 @@ export class BarWorkspaceView {
                   <tr class="bar-new-variant-row">
                     <td><input class="bar-new-variant-name" required value="30 ml"></td>
                     <td><input class="bar-new-variant-ml" type="number" min="1" value="30"></td>
-                    <td><input class="bar-new-variant-base" type="number" min="0" step="0.01" required value="0"></td>
+                    <td><input class="bar-new-variant-base" type="number" min="0.01" step="0.01" required value="1"></td>
                     <td><input class="bar-new-variant-ac" type="number" min="0" step="0.01" placeholder="Base"></td>
                     <td><input class="bar-new-variant-nonac" type="number" min="0" step="0.01" placeholder="Base"></td>
                     <td><button type="button" class="btn-remove-bar-variant">Remove</button></td>
@@ -2428,7 +2429,7 @@ export class BarWorkspaceView {
         row.innerHTML = `
           <td><input class="bar-new-variant-name" required value="Variant ${index}"></td>
           <td><input class="bar-new-variant-ml" type="number" min="1" value="60"></td>
-          <td><input class="bar-new-variant-base" type="number" min="0" step="0.01" required value="0"></td>
+          <td><input class="bar-new-variant-base" type="number" min="0.01" step="0.01" required value="1"></td>
           <td><input class="bar-new-variant-ac" type="number" min="0" step="0.01" placeholder="Base"></td>
           <td><input class="bar-new-variant-nonac" type="number" min="0" step="0.01" placeholder="Base"></td>
           <td><button type="button" class="btn-remove-bar-variant">Remove</button></td>`;
@@ -2460,7 +2461,7 @@ export class BarWorkspaceView {
           const base = Number(baseRaw);
           const acRaw = row.querySelector('.bar-new-variant-ac')?.value ?? '';
           const nonAcRaw = row.querySelector('.bar-new-variant-nonac')?.value ?? '';
-          if (!name || !Number.isFinite(base) || base < 0 || !Number.isFinite(servingSize) || servingSize <= 0) return;
+          if (!name || !Number.isFinite(base) || base <= 0 || !Number.isFinite(servingSize) || servingSize <= 0) return;
           variants.push({
             id: `bar-${Date.now()}-${index + 1}`,
             variantId: `bar-${Date.now()}-${index + 1}`,
