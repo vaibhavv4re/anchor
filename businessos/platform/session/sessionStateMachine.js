@@ -185,7 +185,10 @@ class SessionStateMachine {
    * Cashier Action: Recall bill snapshot to Waiter for order modifications.
    */
   async recallBill(sessionId, reason = 'Waiter Item Modification Required', actorId = 'CASHIER') {
-    const session = sessionModel.getSession(sessionId);
+    const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
+    let session;
+    try { session = dg?.authoritativeMode ? await dg.getById('table_sessions', sessionId, null) : sessionModel.getSession(sessionId); }
+    catch (error) { return { success: false, error: 'SUPABASE_SESSION_READ_FAILED: ' + error.message }; }
     if (!session) return { success: false, error: 'Session not found' };
     
     // 1. Mark the bill snapshot recalled using the session's authoritative tenant.
