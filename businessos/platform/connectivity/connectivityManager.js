@@ -196,7 +196,7 @@ export class ConnectivityManager {
 
   getDiagnostics() {
     const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
-    const tenantId = session.tenantId || 'tenant_h0qc7wf';
+    const tenantId = session.tenantId || null;
     const pendingJournal = offlineStore.getCollection('offline_journal') || [];
     // Authoritative retryable count: QUEUED (awaiting first send), PENDING
     // (mid-flight) and ERROR (backed-off, will retry) are all "pending" to the
