@@ -144,6 +144,9 @@ export class InventoryConsumptionService {
     const operationId = `cons_${tId}_${orderId}_${orderLineId}`;
     const corrId = correlationId || `corr_${orderId}_${orderLineId}`;
     const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) {
+      await Promise.all(['stock_balances','kitchen_menu_items','recipes','inventory_items','storage_locations'].map(collection => dg.getCollection(collection, tId)));
+    }
 
     // 1. Determine domain: Bar vs Kitchen
     const itemId = item.itemId || item.itemCode || item.id;
@@ -339,7 +342,7 @@ export class InventoryConsumptionService {
         };
 
         const rpcRes = await dg.rpc('rpc_record_sale_consumption', rpcPayload);
-        if (rpcRes && rpcRes.success && rpcRes.data) {
+        if (rpcRes && rpcRes.success && rpcRes.data && rpcRes.data.success !== false) {
           const resData = rpcRes.data;
           console.log(`[InventoryConsumptionService] PostgreSQL RPC rpc_record_sale_consumption success:`, resData);
 
@@ -359,17 +362,13 @@ export class InventoryConsumptionService {
           return resData;
         }
 
-        // If error is INSUFFICIENT_STOCK from Postgres, bubble up immediately
-        if (rpcRes && !rpcRes.success && rpcRes.error && rpcRes.error.includes('INSUFFICIENT_STOCK')) {
-          throw new Error(rpcRes.error);
-        }
-
-        console.warn(`[InventoryConsumptionService] RPC not available or failed (${rpcRes?.error || rpcRes?.status}). Executing resilient atomic client fallback...`);
+        const rpcError = rpcRes?.data?.error || rpcRes?.error || rpcRes?.data?.message || 'RPC_RECORD_SALE_CONSUMPTION_FAILED';
+        if (dg.authoritativeMode) throw new Error(rpcError);
+        if (String(rpcError).includes('INSUFFICIENT_STOCK')) throw new Error(rpcError);
+        console.warn(`[InventoryConsumptionService] RPC not available or failed (${rpcError}). Executing legacy client fallback...`);
       } catch (err) {
-        if (err.message && err.message.includes('INSUFFICIENT_STOCK')) {
-          throw err;
-        }
-        console.warn(`[InventoryConsumptionService] Caught error calling RPC: ${err.message}. Falling back to atomic client engine.`);
+        if (dg.authoritativeMode || (err.message && err.message.includes('INSUFFICIENT_STOCK'))) throw err;
+        console.warn(`[InventoryConsumptionService] Caught error calling RPC: ${err.message}. Falling back to legacy client engine.`);
       }
     }
 
@@ -458,6 +457,7 @@ export class InventoryConsumptionService {
     correlationId
   }) {
     const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) throw new Error('AUTHORITATIVE_INVENTORY_RPC_REQUIRED');
 
     // Step A: Operation-Level Idempotency Guard
     const existingOps = (await dg.getCollection('stock_operations', tenantId)) || [];
@@ -652,7 +652,7 @@ export class InventoryConsumptionService {
         };
 
         const rpcRes = await dg.rpc('rpc_reverse_sale_consumption', rpcPayload);
-        if (rpcRes && rpcRes.success && rpcRes.data) {
+        if (rpcRes && rpcRes.success && rpcRes.data && rpcRes.data.success !== false) {
           const resData = rpcRes.data;
           console.log(`[InventoryConsumptionService] PostgreSQL RPC rpc_reverse_sale_consumption success:`, resData);
 
@@ -685,10 +685,12 @@ export class InventoryConsumptionService {
           return resData;
         }
       } catch (err) {
+        if (dg.authoritativeMode) throw err;
         console.warn(`[InventoryConsumptionService] Caught error calling reverse RPC: ${err.message}. Falling back to client reversal.`);
       }
     }
 
+    if (dg?.authoritativeMode) throw new Error('AUTHORITATIVE_INVENTORY_REVERSAL_RPC_REQUIRED');
     // 2. Resilient Fallback Reversal
     return await this._executeFallbackReversal({
       tenantId: tId,
