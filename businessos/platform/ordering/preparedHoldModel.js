@@ -50,7 +50,7 @@ class PreparedHoldModel {
    * @param {'HOLD'|'DISCARD'} args.disposition  explicit station/manager choice or policy default
    * @param {Object} args.actor     { id, name }
    */
-  createHold({ request, consumedCost = 0, policy, disposition = 'HOLD', actor = {} }) {
+  async createHold({ request, consumedCost = 0, policy, disposition = 'HOLD', actor = {} }) {
     const targetTenantId = this._getTenantId(request && request.tenantId);
     const now = new Date().toISOString();
     const discarding = String(disposition).toUpperCase() === 'DISCARD';
@@ -96,15 +96,16 @@ class PreparedHoldModel {
       updatedAt: now
     };
 
-    offlineStore.appendItem('prepared_item_holds', hold);
     const dg = this._getDataGateway();
-    if (dg) {
-      dg.create('prepared_item_holds', hold).catch(e =>
-        console.warn('[preparedHoldModel] Cloud hold sync error:', e.message));
+    let saved = hold;
+    if (dg?.authoritativeMode) {
+      saved = await dg.create('prepared_item_holds', hold) || hold;
+    } else {
+      offlineStore.appendItem('prepared_item_holds', hold);
+      if (dg?.create) await dg.create('prepared_item_holds', hold);
     }
-
-    platformEventBus.publish(discarding ? 'hold:discarded' : 'hold:created', hold);
-    return hold;
+    platformEventBus.publish(discarding ? 'hold:discarded' : 'hold:created', { ...saved, serverPersisted: !!dg?.authoritativeMode });
+    return saved;
   }
 
   getHold(holdId, tenantId = null) {
@@ -153,7 +154,9 @@ class PreparedHoldModel {
    * The new line must be stamped with `fulfilledByHoldId` so the READY transition
    * skips a second BOM consumption (productionRoutingEngine enforces that guard).
    */
-  reuseHold(holdId, { orderId = null, orderLineId = null, ticketId = null, actor = {} } = {}, tenantId = null) {
+  async reuseHold(holdId, { orderId = null, orderLineId = null, ticketId = null, actor = {} } = {}, tenantId = null) {
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await dg.getCollection('prepared_item_holds', tenantId);
     const hold = this.getHold(holdId, tenantId);
     if (!hold) return { success: false, error: 'HOLD_NOT_FOUND' };
     if (hold.status !== 'HELD') return { success: false, error: `HOLD_NOT_AVAILABLE (${hold.status})` };
@@ -171,8 +174,7 @@ class PreparedHoldModel {
       wasteAmount: 0,
       updatedAt: now
     };
-    this._applyPatch(hold, patch);
-    const updated = { ...hold, ...patch };
+    const updated = await this._applyPatch(hold, patch);
 
     platformEventBus.publish('hold:reused', updated);
     return { success: true, hold: updated };
@@ -182,15 +184,19 @@ class PreparedHoldModel {
    * Mark READY for a line already stamped fulfilledByHoldId: guarantee the hold is
    * closed out even when the UI assigned the flag without calling reuseHold yet.
    */
-  confirmReuseOnReady(holdId, { orderId = null, orderLineId = null, ticketId = null, actor = {} } = {}, tenantId = null) {
+  async confirmReuseOnReady(holdId, { orderId = null, orderLineId = null, ticketId = null, actor = {} } = {}, tenantId = null) {
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await dg.getCollection('prepared_item_holds', tenantId);
     const hold = this.getHold(holdId, tenantId);
     if (!hold) return { success: false, error: 'HOLD_NOT_FOUND' };
     if (hold.status === 'REUSED') return { success: true, hold };
-    return this.reuseHold(holdId, { orderId, orderLineId, ticketId, actor }, tenantId);
+    return await this.reuseHold(holdId, { orderId, orderLineId, ticketId, actor }, tenantId);
   }
 
   /** Waste transition: recognises consumedCost as waste on this record only (no stock movement). */
-  discardHold(holdId, { actor = {}, reason = 'CANCELLED_ORDER' } = {}, tenantId = null) {
+  async discardHold(holdId, { actor = {}, reason = 'CANCELLED_ORDER' } = {}, tenantId = null) {
+    const dg = this._getDataGateway();
+    if (dg?.authoritativeMode) await dg.getCollection('prepared_item_holds', tenantId);
     const hold = this.getHold(holdId, tenantId);
     if (!hold) return { success: false, error: 'HOLD_NOT_FOUND' };
     if (hold.status === 'REUSED') return { success: false, error: 'HOLD_ALREADY_REUSED' };
@@ -207,24 +213,24 @@ class PreparedHoldModel {
       lineage: hold.lineage && hold.lineage.includes('HOLD') ? 'CANCEL -> HOLD -> DISCARDED' : 'CANCEL -> DISCARD',
       updatedAt: now
     };
-    this._applyPatch(hold, patch);
-    const updated = { ...hold, ...patch };
+    const updated = await this._applyPatch(hold, patch);
 
     platformEventBus.publish('hold:discarded', updated);
     return { success: true, hold: updated };
   }
 
-  _applyPatch(hold, patch) {
-    const list = offlineStore.getCollection('prepared_item_holds') || [];
-    const idx = list.findIndex(h => h.id === hold.id);
-    if (idx >= 0) list[idx] = { ...list[idx], ...patch };
-    offlineStore.setCollection('prepared_item_holds', list);
-
+  async _applyPatch(hold, patch) {
+    const updated = { ...hold, ...patch, data: { ...(hold.data || {}), ...patch } };
     const dg = this._getDataGateway();
-    if (dg) {
-      dg.update('prepared_item_holds', hold.id, { ...patch, data: { ...hold, ...patch } })
-        .catch(e => console.warn('[preparedHoldModel] Cloud hold update error:', e.message));
+    if (dg?.authoritativeMode) {
+      return await dg.update('prepared_item_holds', hold.id, updated) || updated;
     }
+    const list = (offlineStore.getCollection('prepared_item_holds') || []).map(row => ({ ...row }));
+    const idx = list.findIndex(row => row.id === hold.id);
+    if (idx >= 0) list[idx] = updated;
+    offlineStore.setCollection('prepared_item_holds', list);
+    if (dg?.update) await dg.update('prepared_item_holds', hold.id, updated);
+    return updated;
   }
 }
 
