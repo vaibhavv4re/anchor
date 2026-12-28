@@ -629,7 +629,7 @@ class InvoiceModel {
     };
 
     if (dg?.authoritativeMode) {
-      const response = await dg.rpc('rpc_issue_invoice', {
+      const response = await dg.rpc('rpc_anchor_issue_invoice', {
         p_tenant_id: targetTenantId,
         p_session_id: sessionId,
         p_series: invoiceRecord.invoiceSeries || 'POS',
@@ -643,7 +643,6 @@ class InvoiceModel {
       const savedInvoice = this.getAllInvoicesForSession(sessionId, targetTenantId)
         .find(invoice => (invoice.invoiceNumber || invoice.invoice_number) === data.invoiceNumber);
       if (!savedInvoice) throw new Error('INVOICE_COMMITTED_BUT_NOT_READABLE');
-      await billRevisionModel.markRevisionIssued(sessionId, data.invoiceNumber, targetTenantId);
       platformEventBus.publish('invoice:issued', {
         invoiceNumber: data.invoiceNumber, sessionId,
         tableNumber: savedInvoice.tableNumber, grandTotal: savedInvoice.grandTotal,
