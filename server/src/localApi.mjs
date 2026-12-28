@@ -658,11 +658,23 @@ export function createLocalApi(database, { realtime = null } = {}) {
         const nextStatus=body.status!==undefined?String(body.status).toUpperCase():prevStatus;
         const nextBillStatus=requestedBillStatus||prevBillStatus;
         if(role==="role-waiter"){
-          if(requestedBillStatus&&requestedBillStatus!==prevBillStatus&&!(requestedBillStatus==="GENERATED"&&nextStatus==="BILL_GENERATED"&&prevBillStatus!=="PAID")){
-            throw httpError(403,"FORBIDDEN");
+          const isBillGenerated = requestedBillStatus==="GENERATED" && nextStatus==="BILL_GENERATED" && prevBillStatus!=="PAID";
+          const isRecalledForWaiter = nextStatus==="WAITER_REVISION_REQUIRED"
+            && ["RECALLED","DRAFT"].includes(requestedBillStatus)
+            && ["GENERATED","RECALLED","DRAFT"].includes(prevBillStatus);
+          if(requestedBillStatus&&requestedBillStatus!==prevBillStatus&&!isBillGenerated&&!isRecalledForWaiter){
+            throw httpError(403,"TABLE_SESSION_FORBIDDEN");
           }
-          if(nextStatus!==prevStatus&&!["OPEN","SEATED","ACTIVE","BILL_GENERATED","CLOSED"].includes(nextStatus)){
-            throw httpError(403,"FORBIDDEN");
+          // Waiter /app advances the operational session milestones after an
+          // order is confirmed. These states are valid session states; rejecting
+          // them here caused a Local DB Update Failed toast even though the
+          // authoritative order + tickets had already committed successfully.
+          const waiterAllowedStatuses = [
+            "OPEN","SEATED","ACTIVE","ORDERS_STARTED","ORDERS_CONFIRMED",
+            "KITCHEN_UPDATES","BILL_GENERATED","WAITER_REVISION_REQUIRED","CLOSED"
+          ];
+          if(nextStatus!==prevStatus&&!waiterAllowedStatuses.includes(nextStatus)){
+            throw httpError(403,"TABLE_SESSION_FORBIDDEN");
           }
         }
         if(nextStatus==="CLOSED"&&prevBillStatus!=="PAID"){

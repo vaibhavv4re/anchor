@@ -9,6 +9,7 @@ import { platformEventBus } from '../events/platformEvents.js';
 import { productionRoutingEngine } from './productionRoutingEngine.js';
 import { cancellationModel, CANCELLATION_REASON_CODES } from './cancellationModel.js';
 import { tableMasterModel } from '../layout/tableMasterModel.js';
+import { runtimeConfig } from '../cloud/runtimeConfig.js';
 
 class OrderModel {
   constructor() {
@@ -226,20 +227,35 @@ class OrderModel {
     if (!dg) return { synced: false, offline: true, tickets: orderRecord.tickets || [] };
 
     try {
+      let persistedRecord = null;
       if (orderRecord._cloudCreatePromise) {
         try {
-          await orderRecord._cloudCreatePromise;
+          persistedRecord = await orderRecord._cloudCreatePromise;
         } catch (firstError) {
-          await dg.create('orders', orderRecord);
+          persistedRecord = await dg.create('orders', orderRecord);
         }
       } else {
-        await dg.create('orders', orderRecord);
+        persistedRecord = await dg.create('orders', orderRecord);
       }
 
-      // Routing is triggered by order:confirmed. Persist the final aggregate
-      // after that synchronous subscriber has embedded its KOT/BOT tickets.
+      // In LAN mode the local API is the sole order/ticket authority. Its
+      // POST /api/orders transaction creates the order and KOT/BOT rows
+      // atomically. Hydrate that canonical response locally; never run the
+      // browser production router or PATCH a second ticket aggregate.
+      if (runtimeConfig.isLanModeEnabled() && persistedRecord && typeof persistedRecord === 'object') {
+        Object.assign(orderRecord, persistedRecord);
+        const orders = this.getOrders(orderRecord.tenantId);
+        const index = orders.findIndex(item => item.id === orderRecord.id || item.orderId === orderRecord.orderId);
+        if (index >= 0) {
+          orders[index] = orderRecord;
+          offlineStore.setCollection('orders', orders);
+        }
+      }
+
+      // In cloud mode the synchronous order:confirmed subscriber generates
+      // tickets locally, then this final aggregate write persists them.
       const tickets = orderRecord.tickets || orderRecord.data?.tickets || [];
-      if (tickets.length > 0) {
+      if (!runtimeConfig.isLanModeEnabled() && tickets.length > 0) {
         await dg.update('orders', orderRecord.id, orderRecord);
       }
       return { synced: true, offline: false, tickets };

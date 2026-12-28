@@ -451,7 +451,7 @@ export class ActiveSessionView {
                 <span>🟢</span> <strong>PAYMENT CONFIRMED & SETTLED BY CASHIER</strong>
               </div>
               <div style="font-size:0.85rem; color:var(--text-primary); margin-top:4px;">
-                Payment of <strong>₹${(projection.grandTotal || 0).toFixed(2)}</strong> for Table ${projection.tableNumber} is settled. Waiter can now close the table session.
+                Payment of <strong>₹${(projection.grandTotal || 0).toFixed(2)}</strong> for Table ${projection.tableCode || projection.tableNumber} is settled. Waiter can now close the table session.
               </div>
             </div>
           </div>
@@ -464,7 +464,7 @@ export class ActiveSessionView {
                 <span>💳</span> <strong>BILL FINALISED & SENT TO CASHIER (PAYMENT PENDING)</strong>
               </div>
               <div style="font-size:0.85rem; color:var(--text-primary); margin-top:4px;">
-                Table ${projection.tableNumber} is locked awaiting Cashier payment settlement of <strong>₹${(projection.grandTotal || 0).toFixed(2)}</strong>. Items cannot be added unless Cashier re-opens the bill.
+                Table ${projection.tableCode || projection.tableNumber} is locked awaiting Cashier payment settlement of <strong>₹${(projection.grandTotal || 0).toFixed(2)}</strong>. Items cannot be added unless Cashier re-opens the bill.
               </div>
             </div>
             <div>
@@ -493,7 +493,7 @@ export class ActiveSessionView {
         <div style="display:flex; gap:10px;">
           ${(projection.status === SessionMilestones.PAYMENT_RECEIVED || projection.billStatus === 'PAID') ? `
             <button class="btn-primary" id="btn-close-session-settled-banner" style="background:#10b981; border-color:#10b981; font-weight:800; font-size:0.95rem; padding:10px 20px;">
-              ✨ Close Session (Table ${projection.tableNumber} Paid)
+              ✨ Close Session (Table ${projection.tableCode || projection.tableNumber} Paid)
             </button>
           ` : (canCloseEmptySession ? `
             <button class="btn-secondary" id="btn-close-empty-session" style="font-weight:800; font-size:0.9rem; padding:10px 18px; border-color:var(--status-warning); color:var(--status-warning);">
@@ -774,7 +774,7 @@ export class ActiveSessionView {
           sessionId: this.sessionId
         });
 
-        alert(`🧾 Bill for Table ${projection.tableNumber} (Revision ${rev.revisionNumber} - Total: ₹${(rev.grandTotal || 0).toFixed(2)}) finalised and sent to Cashier! Table status updated to PAYMENT PENDING.`);
+        alert(`🧾 Bill for Table ${projection.tableCode || projection.tableNumber} (Revision ${rev.revisionNumber} - Total: ₹${(rev.grandTotal || 0).toFixed(2)}) finalised and sent to Cashier! Table status updated to PAYMENT PENDING.`);
         this.updateContent();
         this.openRunningBillModal();
       });
@@ -798,7 +798,7 @@ export class ActiveSessionView {
           newState: PhysicalTableStates.AVAILABLE,
           sessionId: this.sessionId
         });
-        alert(`Empty session closed. Table ${projection.tableNumber} is available again.`);
+        alert(`Empty session closed. Table ${projection.tableCode || projection.tableNumber} is available again.`);
         if (this.onClose) this.onClose();
         else { this.sessionId = null; this.updateContent(); }
       });
@@ -813,7 +813,7 @@ export class ActiveSessionView {
           tableNumber: projection.tableNumber,
           newState: PhysicalTableStates.CLEANING
         });
-        alert(`✨ Session closed for Table ${projection.tableNumber}! Table status set to NEEDS CLEANING.`);
+        alert(`✨ Session closed for Table ${projection.tableCode || projection.tableNumber}! Table status set to NEEDS CLEANING.`);
         if (this.onClose) {
           this.onClose();
         } else {
@@ -866,7 +866,7 @@ export class ActiveSessionView {
             return `
               <div class="card btn-select-browser-session" data-session-id="${s.id}" style="background:var(--bg-surface-1); border:1px solid var(--border-subtle); padding:16px; border-radius:8px; cursor:pointer;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                  <span style="font-weight:800; font-size:1.1rem; color:var(--text-main);">🍽️ Table ${s.tableNumber}</span>
+                  <span style="font-weight:800; font-size:1.1rem; color:var(--text-main);">🍽️ Table ${s.tableCode || s.table_code || s.tableNumber}</span>
                   ${readyCount > 0 ? `<span class="badge" style="background:#10b981; color:#fff; font-size:0.7rem; font-weight:800;">${readyCount} READY</span>` : `<span class="badge badge-info" style="font-size:0.7rem;">${s.status}</span>`}
                 </div>
                 <div style="font-size:0.85rem; color:var(--text-secondary);">

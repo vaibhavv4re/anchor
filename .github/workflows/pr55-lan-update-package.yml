@@ -1,0 +1,58 @@
+name: PR55 LAN update package
+
+on:
+  pull_request:
+    branches: [integration/releases-1-6]
+    paths:
+      - "businessos/platform/connectivity/connectivityComponent.js"
+      - "businessos/platform/connectivity/connectivityManager.js"
+      - "businessos/platform/ordering/orderModel.js"
+      - "businessos/platform/ordering/productionRoutingEngine.js"
+      - "server/src/localApi.mjs"
+      - "restaurantos/frontend/capabilities/guest_service/ui/ActiveSessionView.js"
+      - "restaurantos/frontend/capabilities/order_management/ui/ActiveOrdersWidget.js"
+      - "restaurantos/frontend/capabilities/kitchen/ui/KitchenDisplaySystemView.js"
+      - "restaurantos/frontend/capabilities/bar/ui/BarDisplaySystemView.js"
+      - "restaurantos/frontend/shared/printing/standardPrint.js"
+      - "tools/install-pr55-lan-authority-update.ps1"
+      - "tools/PR55-LAN-UPDATE-README.md"
+      - ".github/workflows/pr55-lan-update-package.yml"
+  workflow_dispatch:
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage update package
+        run: |
+          set -euo pipefail
+          ROOT="AnchorLAN-PR55-LAN-Authority"
+          mkdir -p "$ROOT/businessos/platform/connectivity"
+          mkdir -p "$ROOT/businessos/platform/ordering"
+          mkdir -p "$ROOT/server/src"
+          mkdir -p "$ROOT/restaurantos/frontend/capabilities/guest_service/ui"
+          mkdir -p "$ROOT/restaurantos/frontend/capabilities/order_management/ui"
+          mkdir -p "$ROOT/restaurantos/frontend/capabilities/kitchen/ui"
+          mkdir -p "$ROOT/restaurantos/frontend/capabilities/bar/ui"
+          mkdir -p "$ROOT/restaurantos/frontend/shared/printing"
+          mkdir -p "$ROOT/tools"
+          cp businessos/platform/connectivity/connectivityComponent.js "$ROOT/businessos/platform/connectivity/"
+          cp businessos/platform/connectivity/connectivityManager.js "$ROOT/businessos/platform/connectivity/"
+          cp businessos/platform/ordering/orderModel.js "$ROOT/businessos/platform/ordering/"
+          cp businessos/platform/ordering/productionRoutingEngine.js "$ROOT/businessos/platform/ordering/"
+          cp server/src/localApi.mjs "$ROOT/server/src/"
+          cp restaurantos/frontend/capabilities/guest_service/ui/ActiveSessionView.js "$ROOT/restaurantos/frontend/capabilities/guest_service/ui/"
+          cp restaurantos/frontend/capabilities/order_management/ui/ActiveOrdersWidget.js "$ROOT/restaurantos/frontend/capabilities/order_management/ui/"
+          cp restaurantos/frontend/capabilities/kitchen/ui/KitchenDisplaySystemView.js "$ROOT/restaurantos/frontend/capabilities/kitchen/ui/"
+          cp restaurantos/frontend/capabilities/bar/ui/BarDisplaySystemView.js "$ROOT/restaurantos/frontend/capabilities/bar/ui/"
+          cp restaurantos/frontend/shared/printing/standardPrint.js "$ROOT/restaurantos/frontend/shared/printing/"
+          cp tools/install-pr55-lan-authority-update.ps1 "$ROOT/tools/"
+          cp tools/PR55-LAN-UPDATE-README.md "$ROOT/README.md"
+          (cd "$ROOT" && find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnchorLAN-PR55-LAN-Authority
+          path: AnchorLAN-PR55-LAN-Authority/
+          if-no-files-found: error
+          retention-days: 14

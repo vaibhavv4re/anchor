@@ -237,8 +237,13 @@ export class ConnectivityManager {
   }
 
   notifySyncStart() {
+    // LAN mode has no operational cloud-sync phase: PostgreSQL on the Anchor
+    // server is authoritative. Background replication/status events must not
+    // replace the LAN reachability signal.
+    if (runtimeConfig.isLanModeEnabled()) return;
     if (this.networkState === NetworkStates.ONLINE) {
       this.syncState = SyncStates.SYNCING;
+      this.dataSource = DataSources.SUPABASE;
       this._notifyListeners(PlatformEventTypes.SYNC_STATUS_CHANGED);
     }
   }
@@ -246,15 +251,24 @@ export class ConnectivityManager {
   notifySyncComplete(opts = {}) {
     const { success = true, timestamp = null, pendingCount = 0 } = opts;
 
+    if (runtimeConfig.isLanModeEnabled()) {
+      // A cloud replication result is not the health of the authoritative LAN
+      // database. Keep the source tied to the LAN probe and suppress cloud
+      // sync state from the operational connectivity contract.
+      this.syncState = SyncStates.IDLE;
+      this.dataSource = this.networkState === NetworkStates.ONLINE ? 'LOCAL_PG' : DataSources.LOCAL_CACHE;
+      this.pendingSyncCount = 0;
+      this._notifyListeners();
+      return;
+    }
+
     if (this.networkState === NetworkStates.OFFLINE) {
       this.syncState = SyncStates.IDLE;
       this.dataSource = DataSources.LOCAL_CACHE;
     } else if (success) {
       this.syncState = SyncStates.IDLE;
       this.dataSource = DataSources.SUPABASE;
-      if (timestamp) {
-        this.lastCloudSyncTimestamp = timestamp;
-      }
+      if (timestamp) this.lastCloudSyncTimestamp = timestamp;
     } else {
       this.syncState = SyncStates.SYNC_ATTENTION;
       this.dataSource = DataSources.SUPABASE;
@@ -265,7 +279,9 @@ export class ConnectivityManager {
   }
 
   notifySyncError(err = null) {
+    if (runtimeConfig.isLanModeEnabled()) return;
     this.syncState = SyncStates.SYNC_ATTENTION;
+    this.dataSource = DataSources.SUPABASE;
     this._notifyListeners(PlatformEventTypes.SYNC_STATUS_CHANGED);
   }
 

@@ -435,7 +435,7 @@ export class KitchenDisplaySystemView {
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; border-bottom:1px solid #1e293b; padding-bottom:8px;">
                       <div>
                         <div style="font-size:1.2rem; font-weight:800; color:#ffffff;">
-                          🍽️ ${t.tableCode || ('Table ' + (t.tableNumber || 1))}
+                          🍽️ ${t.tableCode || t.table_code || ('Table ' + (t.tableNumber || t.table_number || 1))}
                         </div>
                         <div style="font-size:0.7rem; color:#94a3b8; font-family:monospace; margin-top:2px;">
                           KOT: ${t.ticketId || t.id} • Order #${t.orderNumber || t.orderId}
