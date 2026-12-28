@@ -548,7 +548,11 @@ class KitchenMenuModel {
    */
   async restoreItemAndSync(id) {
     const current = offlineStore.getCollection('kitchen_menu_items') || [];
-    const previous = [...current];
+    const previous = current.map(entry => ({
+      ...entry,
+      ...(entry.data && typeof entry.data === 'object' ? { data: { ...entry.data } } : {}),
+      ...(Array.isArray(entry.variants) ? { variants: entry.variants.map(variant => ({ ...variant })) } : {})
+    }));
     const item = current.find(i => i.id === id || i.itemCode === id || i.item_code === id);
     if (!item) return null;
     item.lifecycleStatus = 'ACTIVE';
