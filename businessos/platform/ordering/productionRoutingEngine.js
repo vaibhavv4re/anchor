@@ -29,7 +29,9 @@ class ProductionRoutingEngine {
     // Intercept confirmed orders for automatic ticket splitting & routing
     platformEventBus.subscribe('order:confirmed', (envelope) => {
       const payload = envelope.payload || envelope;
-      this.routeOrderToProduction(payload.orderId || payload.order?.id, payload.tenantId || payload.order?.tenantId);
+      if (payload.serverPersisted) return;
+      this.routeOrderToProduction(payload.orderId || payload.order?.id, payload.tenantId || payload.order?.tenantId)
+        .catch(error => console.error('[productionRoutingEngine] Realtime order routing failed:', error));
     });
   }
 
@@ -40,10 +42,12 @@ class ProductionRoutingEngine {
    * @param {string|null} tenantId
    * @returns {Array<Object>} Created tickets
    */
-  routeOrderToProduction(orderId, tenantId = null) {
+  async routeOrderToProduction(orderId, tenantId = null) {
     const targetTenantId = tenantId || (typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}').tenantId : null);
-    const order = orderModel.getOrder(orderId, targetTenantId);
-    if (!order) return [];
+    const dg = this._getDataGateway();
+    if (!dg) throw new Error('SUPABASE_REQUIRED: data gateway is unavailable.');
+    const order = await dg.getById('orders', orderId, targetTenantId);
+    if (!order) throw new Error(`ORDER_NOT_FOUND:${orderId}`);
 
     // Idempotency guard: 'order:confirmed' can be re-fired (retries, cross-screen sync,
     // or an explicit re-route). Never dispatch a second KOT/BOT for an order that has
@@ -99,7 +103,7 @@ class ProductionRoutingEngine {
 
     // 1. Dispatch KOT (Kitchen Order Ticket) if kitchen items exist
     if (kitchenItems.length > 0) {
-      const kotId = `KOT-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const kotId = `KOT-${order.id || order.orderId}`;
       const kotTicket = {
         id: kotId,
         ticketId: kotId,
@@ -120,13 +124,11 @@ class ProductionRoutingEngine {
       };
 
       createdTickets.push(kotTicket);
-      offlineStore.appendItem('tickets', kotTicket);
-      platformEventBus.publish('kot:dispatched', kotTicket);
     }
 
     // 2. Dispatch BOT (Bar Order Ticket) if bar items exist
     if (barItems.length > 0) {
-      const botId = `BOT-${now.getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const botId = `BOT-${order.id || order.orderId}`;
       const botTicket = {
         id: botId,
         ticketId: botId,
@@ -147,8 +149,6 @@ class ProductionRoutingEngine {
       };
 
       createdTickets.push(botTicket);
-      offlineStore.appendItem('tickets', botTicket);
-      platformEventBus.publish('bot:dispatched', botTicket);
     }
 
     // 3. Persist complete tickets array inside the order payload in Supabase
@@ -158,19 +158,13 @@ class ProductionRoutingEngine {
       order.data = { ...(order.data || {}), tickets: order.tickets };
       order.updatedAt = now.toISOString();
 
-      // Update offline store orders collection
-      const orders = offlineStore.getCollection('orders', targetTenantId) || [];
-      const ordIdx = orders.findIndex(o => o.id === order.id || o.orderId === order.orderId);
-      if (ordIdx >= 0) {
-        orders[ordIdx] = order;
-        offlineStore.setCollection('orders', orders);
-      }
-
-      // Sync updated order with tickets to Supabase
-      const dg = this._getDataGateway();
-      if (dg) {
-        dg.update('orders', order.id, order).catch(e => console.warn('[productionRoutingEngine] Cloud order tickets sync error:', e.message));
-      }
+      // Commit the complete ticket aggregate before exposing it to production screens.
+      await dg.update('orders', order.id || order.orderId, order);
+      const localTickets = offlineStore.getCollection('tickets', targetTenantId) || [];
+      const knownTicketIds = new Set(localTickets.map(ticket => ticket.ticketId || ticket.id));
+      createdTickets.forEach(ticket => { if (!knownTicketIds.has(ticket.ticketId || ticket.id)) localTickets.push(ticket); });
+      offlineStore.setCollection('tickets', localTickets);
+      createdTickets.forEach(ticket => platformEventBus.publish(ticket.ticketType === 'BOT' ? 'bot:dispatched' : 'kot:dispatched', ticket));
 
       // 4. Model B Architecture: Stock deduction does NOT occur on order:confirmed.
       // Items remain QUEUED. Consumption is triggered when Chef marks KOT items READY in KDS.
@@ -342,190 +336,49 @@ class ProductionRoutingEngine {
    * @param {string|null} tenantId
    * @returns {Object|null} { ticket, item }
    */
-  updateTicketItemStatus(ticketId, lineItemIdOrIndex, newStatus, tenantId = null) {
+  async updateTicketItemStatus(ticketId, lineItemIdOrIndex, newStatus, tenantId = null) {
     const targetTenantId = tenantId || (typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}').tenantId : null);
+    const dg = this._getDataGateway();
+    if (!dg) throw new Error('SUPABASE_REQUIRED: data gateway is unavailable.');
+    const orders = await dg.getCollection('orders', targetTenantId);
+    const parent = orders.find(order => (Array.isArray(order.tickets) ? order.tickets : (order.data?.tickets || [])).some(t => (t.ticketId || t.id) === ticketId));
+    if (!parent) throw new Error(`TICKET_NOT_FOUND:${ticketId}`);
+    const order = JSON.parse(JSON.stringify(parent));
+    const tickets = Array.isArray(order.tickets) ? order.tickets : (order.data?.tickets || []);
+    const ticket = tickets.find(t => (t.ticketId || t.id) === ticketId);
+    const index = (ticket.items || []).findIndex((it, i) => it.lineItemId === lineItemIdOrIndex || it.itemId === lineItemIdOrIndex || i === lineItemIdOrIndex || String(i) === String(lineItemIdOrIndex));
+    if (index < 0) throw new Error(`TICKET_ITEM_NOT_FOUND:${lineItemIdOrIndex}`);
+    const item = ticket.items[index];
+    if (this._isRemovedItem(item)) return { ticket: null, item: null, rejected: 'LINE_REMOVED' };
     const now = new Date().toISOString();
+    const prevStatus = item.itemStatus || item.status || 'QUEUED';
+    item.itemStatus = newStatus; item.status = newStatus;
+    if (newStatus === 'READY') item.readyAt = now;
+    if (newStatus === 'SERVED') item.servedAt = now;
+    ticket.status = this._computeTicketStatus(ticket); ticket.updatedAt = now;
+    const orderLine = (order.items || []).find(line => line.lineItemId && line.lineItemId === item.lineItemId);
+    if (orderLine && !this._isRemovedItem(orderLine)) { orderLine.itemStatus = newStatus; orderLine.status = newStatus; }
+    order.tickets = tickets; order.status = this._computeOrderStatus(order); order.orderStatus = order.status;
+    order.data = { ...(order.data || {}), tickets, items: order.items, status: order.status, orderStatus: order.status };
+    order.updatedAt = now;
+    await dg.update('orders', order.id || order.orderId, order);
 
-    // 1. Update in offlineStore tickets collection
-    const tickets = offlineStore.getCollection('tickets', targetTenantId) || [];
-    const tIdx = tickets.findIndex(t => t.ticketId === ticketId || t.id === ticketId);
-    let updatedTicket = null;
-    let updatedItem = null;
-
-    if (tIdx >= 0) {
-      const ticket = tickets[tIdx];
-      const items = ticket.items || [];
-      const item = items.find((it, idx) => it.lineItemId === lineItemIdOrIndex || it.itemId === lineItemIdOrIndex || idx === lineItemIdOrIndex || String(idx) === String(lineItemIdOrIndex));
-      if (item) {
-        // Station transitions are rejected on cancelled/voided lines (cancellation workflow).
-        if (this._isRemovedItem(item)) {
-          console.warn('[productionRoutingEngine] Transition rejected on removed line:', item.lineItemId, item.itemStatus || item.status);
-          return { ticket: null, item: null, rejected: 'LINE_REMOVED' };
-        }
-        const prevStatus = item.itemStatus || item.status;
-        item.itemStatus = newStatus;
-        item.status = newStatus;
-        if (newStatus === 'READY') item.readyAt = now;
-        if (newStatus === 'SERVED') item.servedAt = now;
-        updatedItem = { ...item, prevStatus };
+    const updatedItem = { ...item, prevStatus };
+    const isBar = ticket.ticketType === 'BOT' || ticket.destination === 'BAR';
+    const actor = isBar ? 'Bartender' : 'Chef';
+    if ((newStatus === 'READY' || newStatus === 'SERVED') && prevStatus !== 'READY' && prevStatus !== 'SERVED') {
+      if (item.fulfilledByHoldId) {
+        await preparedHoldModel.confirmReuseOnReady(item.fulfilledByHoldId, { orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, ticketId, actor: { id: actor } }, targetTenantId);
+      } else {
+        await inventoryConsumptionService.consumeForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, item: updatedItem, occurredAt: now, performedBy: actor });
       }
-      ticket.status = this._computeTicketStatus(ticket);
-      ticket.updatedAt = now;
-      updatedTicket = ticket;
-      offlineStore.setCollection('tickets', tickets);
+    } else if (newStatus === 'PREPARING' && prevStatus === 'READY') {
+      await inventoryConsumptionService.reverseConsumptionForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, reason: isBar ? 'BDS_UNDO_READY' : 'KDS_UNDO_READY', occurredAt: now, performedBy: actor });
     }
-
-    // 2. Update embedded ticket in parent order
-    const orders = orderModel.getOrders(targetTenantId);
-    const targetOrderId = updatedTicket?.orderId || ticketId;
-    const targetOrderNum = updatedTicket?.orderNumber;
-
-    let targetOrder = orders.find(o => 
-      (targetOrderId && (o.id === targetOrderId || o.orderId === targetOrderId)) ||
-      (targetOrderNum && (o.orderNumber === targetOrderNum || o.order_number === targetOrderNum))
-    );
-
-    if (!targetOrder) {
-      targetOrder = orders.find(o => {
-        const oTickets = Array.isArray(o.tickets) ? o.tickets : (o.data?.tickets || []);
-        return oTickets.some(t => t.ticketId === ticketId || t.id === ticketId);
-      });
-    }
-
-    if (targetOrder) {
-      const orderTickets = Array.isArray(targetOrder.tickets) ? [...targetOrder.tickets] : [...(targetOrder.data?.tickets || [])];
-      const matchIdx = orderTickets.findIndex(t => t.ticketId === ticketId || t.id === ticketId);
-
-      if (matchIdx >= 0) {
-        const ticket = orderTickets[matchIdx];
-        const items = ticket.items || [];
-        const item = items.find((it, idx) => it.lineItemId === lineItemIdOrIndex || it.itemId === lineItemIdOrIndex || idx === lineItemIdOrIndex || String(idx) === String(lineItemIdOrIndex));
-        if (item && !this._isRemovedItem(item)) {
-          const prevStatus = item.itemStatus || item.status;
-          item.itemStatus = newStatus;
-          item.status = newStatus;
-          if (newStatus === 'READY') item.readyAt = now;
-          if (newStatus === 'SERVED') item.servedAt = now;
-          if (!updatedItem) updatedItem = { ...item, prevStatus };
-        }
-        ticket.status = this._computeTicketStatus(ticket);
-        ticket.updatedAt = now;
-        if (!updatedTicket) updatedTicket = ticket;
-      } else if (updatedTicket) {
-        orderTickets.push(updatedTicket);
-      }
-
-      // Synchronize matching item in order.items
-      const orderItem = (targetOrder.items || []).find(i => 
-        (updatedItem && updatedItem.lineItemId && i.lineItemId === updatedItem.lineItemId) ||
-        (updatedItem && (updatedItem.itemId || updatedItem.itemCode) && (i.itemId === (updatedItem.itemId || updatedItem.itemCode) || i.itemCode === (updatedItem.itemId || updatedItem.itemCode))) ||
-        (i.lineItemId === lineItemIdOrIndex || i.itemId === lineItemIdOrIndex)
-      );
-      if (orderItem && !this._isRemovedItem(orderItem)) {
-        orderItem.itemStatus = newStatus;
-        orderItem.status = newStatus;
-      }
-
-      const sId = targetOrder.sessionId || targetOrder.session_id || targetOrder.data?.sessionId || targetOrder.data?.session_id || updatedTicket?.sessionId;
-      if (sId) {
-        targetOrder.sessionId = sId;
-        targetOrder.session_id = sId;
-      }
-      targetOrder.tickets = orderTickets;
-      targetOrder.status = this._computeOrderStatus(targetOrder);
-      targetOrder.orderStatus = targetOrder.status;
-      targetOrder.data = {
-        ...(targetOrder.data || {}),
-        sessionId: sId,
-        session_id: sId,
-        tableNumber: targetOrder.tableNumber || targetOrder.table_number || targetOrder.data?.tableNumber,
-        table_number: targetOrder.tableNumber || targetOrder.table_number || targetOrder.data?.table_number,
-        tableCode: targetOrder.tableCode || targetOrder.table_code || targetOrder.data?.tableCode,
-        table_code: targetOrder.tableCode || targetOrder.table_code || targetOrder.data?.table_code,
-        tableId: targetOrder.tableId || targetOrder.table_id || targetOrder.data?.tableId,
-        table_id: targetOrder.tableId || targetOrder.table_id || targetOrder.data?.table_id,
-        waiterId: targetOrder.waiterId || targetOrder.waiter_id || targetOrder.data?.waiterId,
-        orderNumber: targetOrder.orderNumber || targetOrder.order_number || targetOrder.data?.orderNumber,
-        order_number: targetOrder.orderNumber || targetOrder.order_number || targetOrder.data?.order_number,
-        tickets: orderTickets,
-        items: targetOrder.items,
-        status: targetOrder.status,
-        orderStatus: targetOrder.status
-      };
-      targetOrder.updatedAt = now;
-
-      offlineStore.setCollection('orders', orders);
-
-      const dg = this._getDataGateway();
-      if (dg) {
-        dg.update('orders', targetOrder.id || targetOrder.orderId, targetOrder).catch(e => console.warn('[productionRoutingEngine] Item status cloud sync error:', e.message));
-      }
-    }
-
-    if (updatedTicket) {
-      if (updatedItem) {
-        const isBarTicket = updatedTicket.ticketType === 'BOT' || updatedTicket.destination === 'BAR';
-        const actor = isBarTicket ? 'Bartender' : 'Chef';
-
-        const prevItemStatus = updatedItem.prevStatus;
-
-        // Deduct on READY (normal flow) and also on a direct SERVED transition (waiter serve-all without
-        // bartender READY). Operation-id idempotency in the consumption service prevents double deduction.
-        if ((newStatus === 'READY' || newStatus === 'SERVED') && prevItemStatus !== 'READY' && prevItemStatus !== 'SERVED') {
-          if (updatedItem.fulfilledByHoldId) {
-            // Reuse path (Model B): the line is fulfilled by a HELD prepared item, so the
-            // BOM was already consumed at the original READY - skip a second consumption
-            // and close out the hold instead.
-            preparedHoldModel.confirmReuseOnReady(updatedItem.fulfilledByHoldId, {
-              orderId: updatedTicket.orderId || updatedTicket.id,
-              orderLineId: updatedItem.lineItemId || updatedItem.itemId || lineItemIdOrIndex,
-              ticketId,
-              actor: { id: actor }
-            }, targetTenantId);
-          } else {
-            inventoryConsumptionService.consumeForOrderLine({
-              tenantId: targetTenantId,
-              orderId: updatedTicket.orderId || updatedTicket.id,
-              orderLineId: updatedItem.lineItemId || updatedItem.itemId || lineItemIdOrIndex,
-              item: updatedItem,
-              occurredAt: now,
-              performedBy: actor
-            }).catch(err => {
-              console.error('[productionRoutingEngine] Error during sale consumption for item READY:', err);
-            });
-          }
-        } else if (newStatus === 'PREPARING' && prevItemStatus === 'READY') {
-          inventoryConsumptionService.reverseConsumptionForOrderLine({
-            tenantId: targetTenantId,
-            orderId: updatedTicket.orderId || updatedTicket.id,
-            orderLineId: updatedItem.lineItemId || updatedItem.itemId || lineItemIdOrIndex,
-            reason: isBarTicket ? 'BDS_UNDO_READY' : 'KDS_UNDO_READY',
-            occurredAt: now,
-            performedBy: actor
-          }).catch(err => {
-            console.error('[productionRoutingEngine] Error during sale reversal on Undo:', err);
-          });
-        }
-      }
-
-      this._broadcastChange('TICKET_ITEM_UPDATE', updatedTicket);
-
-      platformEventBus.publish('ticket:item_status_changed', {
-        ticketId,
-        lineItemId: lineItemIdOrIndex,
-        itemStatus: newStatus,
-        item: updatedItem,
-        ticket: updatedTicket
-      });
-
-      platformEventBus.publish('ticket:status_changed', {
-        ticketId,
-        status: updatedTicket.status,
-        ticket: updatedTicket
-      });
-    }
-
-    return { ticket: updatedTicket, item: updatedItem };
+    this._broadcastChange('TICKET_ITEM_UPDATE', ticket);
+    platformEventBus.publish('ticket:item_status_changed', { ticketId, lineItemId: lineItemIdOrIndex, itemStatus: newStatus, item: updatedItem, ticket });
+    platformEventBus.publish('ticket:status_changed', { ticketId, status: ticket.status, ticket });
+    return { ticket, item: updatedItem };
   }
 
   /**
@@ -536,187 +389,45 @@ class ProductionRoutingEngine {
    * @param {string|null} tenantId
    * @returns {Object|null}
    */
-  updateTicketStatus(ticketId, newStatus, tenantId = null) {
+  async updateTicketStatus(ticketId, newStatus, tenantId = null) {
     const targetTenantId = tenantId || (typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}').tenantId : null);
+    const dg = this._getDataGateway();
+    if (!dg) throw new Error('SUPABASE_REQUIRED: data gateway is unavailable.');
+    const orders = await dg.getCollection('orders', targetTenantId);
+    const parent = orders.find(order => (Array.isArray(order.tickets) ? order.tickets : (order.data?.tickets || [])).some(t => (t.ticketId || t.id) === ticketId));
+    if (!parent) throw new Error(`TICKET_NOT_FOUND:${ticketId}`);
+    const order = JSON.parse(JSON.stringify(parent));
+    const tickets = Array.isArray(order.tickets) ? order.tickets : (order.data?.tickets || []);
+    const ticket = tickets.find(t => (t.ticketId || t.id) === ticketId);
     const now = new Date().toISOString();
+    const toDeduct = [], toReverse = [], toReuse = [];
+    (ticket.items || []).forEach(item => {
+      if (this._isRemovedItem(item)) return;
+      const previous = item.itemStatus || item.status || 'QUEUED';
+      item.itemStatus = newStatus; item.status = newStatus;
+      if (newStatus === 'READY') item.readyAt = now;
+      if (newStatus === 'SERVED') item.servedAt = now;
+      if ((newStatus === 'READY' || newStatus === 'SERVED') && previous !== 'READY' && previous !== 'SERVED') (item.fulfilledByHoldId ? toReuse : toDeduct).push({ ...item });
+      if (newStatus === 'PREPARING' && previous === 'READY') toReverse.push({ ...item });
+    });
+    ticket.status = this._computeTicketStatus(ticket); ticket.updatedAt = now;
+    (order.items || []).forEach(line => {
+      const ticketLine = (ticket.items || []).find(item => item.lineItemId && item.lineItemId === line.lineItemId);
+      if (ticketLine && !this._isRemovedItem(line)) { line.itemStatus = newStatus; line.status = newStatus; }
+    });
+    order.tickets = tickets; order.status = this._computeOrderStatus(order); order.orderStatus = order.status;
+    order.data = { ...(order.data || {}), tickets, items: order.items, status: order.status, orderStatus: order.status };
+    order.updatedAt = now;
+    await dg.update('orders', order.id || order.orderId, order);
 
-    // 1. Update in offlineStore tickets collection
-    const tickets = offlineStore.getCollection('tickets', targetTenantId) || [];
-    const tIdx = tickets.findIndex(t => t.ticketId === ticketId || t.id === ticketId);
-    let updatedTicket = null;
-
-    let itemsToDeduct = [];
-    let itemsToReverse = [];
-    let itemsToReuseHold = [];
-    if (tIdx >= 0) {
-      tickets[tIdx].status = newStatus;
-      tickets[tIdx].updatedAt = now;
-      (tickets[tIdx].items || []).forEach(it => {
-        if (this._isRemovedItem(it)) return; // cancelled lines drop out of the cascade
-        const prevItemStatus = it.itemStatus || it.status;
-        it.itemStatus = newStatus;
-        it.status = newStatus;
-        if (newStatus === 'READY') it.readyAt = now;
-        if (newStatus === 'SERVED') it.servedAt = now;
-        // Deduct on first entry into READY or SERVED (direct SERVED must not escape consumption)
-        if ((newStatus === 'READY' || newStatus === 'SERVED') && prevItemStatus !== 'READY' && prevItemStatus !== 'SERVED') {
-          if (it.fulfilledByHoldId) itemsToReuseHold.push(it);
-          else itemsToDeduct.push(it);
-        }
-        if (newStatus === 'PREPARING' && prevItemStatus === 'READY') {
-          itemsToReverse.push(it);
-        }
-      });
-      updatedTicket = tickets[tIdx];
-      offlineStore.setCollection('tickets', tickets);
-    }
-
-    // 2. Update embedded ticket in parent order
-    const orders = orderModel.getOrders(targetTenantId);
-    const targetOrderId = updatedTicket?.orderId || ticketId;
-    const targetOrderNum = updatedTicket?.orderNumber;
-
-    let targetOrder = orders.find(o => 
-      (targetOrderId && (o.id === targetOrderId || o.orderId === targetOrderId)) ||
-      (targetOrderNum && (o.orderNumber === targetOrderNum || o.order_number === targetOrderNum))
-    );
-
-    if (!targetOrder) {
-      targetOrder = orders.find(o => {
-        const oTickets = Array.isArray(o.tickets) ? o.tickets : (o.data?.tickets || []);
-        return oTickets.some(t => t.ticketId === ticketId || t.id === ticketId);
-      });
-    }
-
-    if (targetOrder) {
-      const orderTickets = Array.isArray(targetOrder.tickets) ? [...targetOrder.tickets] : [...(targetOrder.data?.tickets || [])];
-      const matchIdx = orderTickets.findIndex(t => t.ticketId === ticketId || t.id === ticketId);
-
-      if (matchIdx >= 0) {
-        orderTickets[matchIdx].status = newStatus;
-        orderTickets[matchIdx].updatedAt = now;
-        (orderTickets[matchIdx].items || []).forEach(it => {
-          if (this._isRemovedItem(it)) return; // cancelled lines drop out of the cascade
-          const prevItemStatus = it.itemStatus || it.status;
-          it.itemStatus = newStatus;
-          it.status = newStatus;
-          if (newStatus === 'READY') it.readyAt = now;
-          if (newStatus === 'SERVED') it.servedAt = now;
-          if ((newStatus === 'READY' || newStatus === 'SERVED') && prevItemStatus !== 'READY' && prevItemStatus !== 'SERVED' && !itemsToDeduct.some(x => (x.lineItemId || x.itemId) === (it.lineItemId || it.itemId)) && !itemsToReuseHold.some(x => (x.lineItemId || x.itemId) === (it.lineItemId || it.itemId))) {
-            if (it.fulfilledByHoldId) itemsToReuseHold.push(it);
-            else itemsToDeduct.push(it);
-          }
-          if (newStatus === 'PREPARING' && prevItemStatus === 'READY' && !itemsToReverse.some(x => (x.lineItemId || x.itemId) === (it.lineItemId || it.itemId))) {
-            itemsToReverse.push(it);
-          }
-        });
-        if (!updatedTicket) updatedTicket = orderTickets[matchIdx];
-      } else if (updatedTicket) {
-        orderTickets.push(updatedTicket);
-      }
-
-      // Synchronize matching items in targetOrder.items
-      (updatedTicket?.items || []).forEach(it => {
-        const orderItem = (targetOrder.items || []).find(i => 
-          (it.lineItemId && i.lineItemId === it.lineItemId) ||
-          ((it.itemId || it.itemCode) && (i.itemId === (it.itemId || it.itemCode) || i.itemCode === (it.itemId || it.itemCode)))
-        );
-        if (orderItem && !this._isRemovedItem(orderItem)) {
-          orderItem.itemStatus = newStatus;
-          orderItem.status = newStatus;
-        }
-      });
-
-      const sId2 = targetOrder.sessionId || targetOrder.session_id || targetOrder.data?.sessionId || targetOrder.data?.session_id || updatedTicket?.sessionId;
-      if (sId2) {
-        targetOrder.sessionId = sId2;
-        targetOrder.session_id = sId2;
-      }
-      targetOrder.tickets = orderTickets;
-      targetOrder.status = this._computeOrderStatus(targetOrder);
-      targetOrder.orderStatus = targetOrder.status;
-      targetOrder.data = {
-        ...(targetOrder.data || {}),
-        sessionId: sId2,
-        session_id: sId2,
-        tableNumber: targetOrder.tableNumber || targetOrder.table_number || targetOrder.data?.tableNumber,
-        table_number: targetOrder.tableNumber || targetOrder.table_number || targetOrder.data?.table_number,
-        tableCode: targetOrder.tableCode || targetOrder.table_code || targetOrder.data?.tableCode,
-        table_code: targetOrder.tableCode || targetOrder.table_code || targetOrder.data?.table_code,
-        tableId: targetOrder.tableId || targetOrder.table_id || targetOrder.data?.tableId,
-        table_id: targetOrder.tableId || targetOrder.table_id || targetOrder.data?.table_id,
-        waiterId: targetOrder.waiterId || targetOrder.waiter_id || targetOrder.data?.waiterId,
-        orderNumber: targetOrder.orderNumber || targetOrder.order_number || targetOrder.data?.orderNumber,
-        order_number: targetOrder.orderNumber || targetOrder.order_number || targetOrder.data?.order_number,
-        tickets: orderTickets,
-        items: targetOrder.items,
-        status: targetOrder.status,
-        orderStatus: targetOrder.status
-      };
-      targetOrder.updatedAt = now;
-
-      offlineStore.setCollection('orders', orders);
-
-      const dg = this._getDataGateway();
-      if (dg) {
-        dg.update('orders', targetOrder.id || targetOrder.orderId, targetOrder).catch(e => console.warn('[productionRoutingEngine] Ticket status cloud sync error:', e.message));
-      }
-    }
-
-    if (updatedTicket) {
-      const isBarTicket = updatedTicket.ticketType === 'BOT' || updatedTicket.destination === 'BAR';
-      const actor = isBarTicket ? 'Bartender' : 'Chef';
-
-      if (itemsToDeduct.length > 0) {
-        itemsToDeduct.forEach(it => {
-          inventoryConsumptionService.consumeForOrderLine({
-            tenantId: targetTenantId,
-            orderId: updatedTicket.orderId || updatedTicket.id,
-            orderLineId: it.lineItemId || it.itemId,
-            item: it,
-            occurredAt: now,
-            performedBy: actor
-          }).catch(err => {
-            console.error('[productionRoutingEngine] Error during ticket sale consumption:', err);
-          });
-        });
-      }
-
-      // Hold-fulfilled lines skip a second BOM consumption; just close out the hold.
-      itemsToReuseHold.forEach(it => {
-        preparedHoldModel.confirmReuseOnReady(it.fulfilledByHoldId, {
-          orderId: updatedTicket.orderId || updatedTicket.id,
-          orderLineId: it.lineItemId || it.itemId,
-          ticketId,
-          actor: { id: actor }
-        }, targetTenantId);
-      });
-
-      if (itemsToReverse.length > 0) {
-        itemsToReverse.forEach(it => {
-          inventoryConsumptionService.reverseConsumptionForOrderLine({
-            tenantId: targetTenantId,
-            orderId: updatedTicket.orderId || updatedTicket.id,
-            orderLineId: it.lineItemId || it.itemId,
-            reason: isBarTicket ? 'BDS_UNDO_READY' : 'KDS_UNDO_READY',
-            occurredAt: now,
-            performedBy: actor
-          }).catch(err => {
-            console.error('[productionRoutingEngine] Error during ticket sale reversal:', err);
-          });
-        });
-      }
-
-      this._broadcastChange('TICKET_ITEM_UPDATE', updatedTicket);
-
-      platformEventBus.publish('ticket:status_changed', {
-        ticketId,
-        status: newStatus,
-        ticket: updatedTicket
-      });
-    }
-
-    return updatedTicket;
+    const isBar = ticket.ticketType === 'BOT' || ticket.destination === 'BAR';
+    const actor = isBar ? 'Bartender' : 'Chef';
+    for (const item of toDeduct) await inventoryConsumptionService.consumeForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, item, occurredAt: now, performedBy: actor });
+    for (const item of toReuse) await preparedHoldModel.confirmReuseOnReady(item.fulfilledByHoldId, { orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, ticketId, actor: { id: actor } }, targetTenantId);
+    for (const item of toReverse) await inventoryConsumptionService.reverseConsumptionForOrderLine({ tenantId: targetTenantId, orderId: ticket.orderId || order.id, orderLineId: item.lineItemId || item.itemId, reason: isBar ? 'BDS_UNDO_READY' : 'KDS_UNDO_READY', occurredAt: now, performedBy: actor });
+    this._broadcastChange('TICKET_ITEM_UPDATE', ticket);
+    platformEventBus.publish('ticket:status_changed', { ticketId, status: ticket.status, ticket });
+    return ticket;
   }
 
   // NOTE: _computeTicketStatus is defined once (above, ~line 303) and enforces the
