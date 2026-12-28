@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { listCollection } from "../server/src/services/collectionRouter.mjs";
 import { computeSessionBillPreview } from "../server/src/services/billingService.mjs";
 import { LanDataAdapter } from "../businessos/platform/data/adapters/lanDataAdapter.js";
+import { kitchenMenuModel } from "../businessos/platform/kitchen/kitchenMenuModel.js";
+import { offlineStore } from "../businessos/platform/offline_store/offlineStore.js";
 
 test("LAN collection reads honour bounded page size and offset", async () => {
   let captured;
@@ -80,4 +82,28 @@ test("LAN adapter drains all pages for a collection read", async () => {
   const rows = await adapter.list("attendance");
   assert.deepEqual(rows.map(row => row.id), ["one", "two"]);
   assert.equal(requested.length, 2);
+});
+
+test("menu item reactivation preserves variant pricing and related metadata", () => {
+  const item = {
+    id: "bar-item-1",
+    itemCode: "BAR-ITEM-1",
+    itemName: "Test Spirit",
+    category: "WHISKY",
+    tenantId: "tenant-a",
+    lifecycleStatus: "ARCHIVED",
+    availabilityStatus: "PAUSED",
+    routing: "BAR",
+    taxProfile: "BAR_LIQUOR",
+    variants: [{ id: "v30", name: "30 ml", sellingPrice: 120, sellingPriceAC: 125, sellingPriceNonAC: 115 }]
+  };
+  offlineStore.setCollection("kitchen_menu_items", [item]);
+  const restored = kitchenMenuModel.restoreItem("bar-item-1");
+  assert.equal(restored.lifecycleStatus, "ACTIVE");
+  assert.equal(restored.data.lifecycleStatus, "ACTIVE");
+  assert.equal(restored.availabilityStatus, "PAUSED");
+  assert.equal(restored.variants[0].sellingPrice, 120);
+  assert.equal(restored.variants[0].sellingPriceAC, 125);
+  assert.equal(restored.variants[0].sellingPriceNonAC, 115);
+  assert.equal(restored.taxProfile, "BAR_LIQUOR");
 });
