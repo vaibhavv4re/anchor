@@ -480,9 +480,31 @@ class KitchenMenuModel {
     if (!item) return null;
 
     item.lifecycleStatus = 'ARCHIVED';
+    item.lifecycle_status = 'ARCHIVED';
+    item.data = { ...(item.data || {}), lifecycleStatus: 'ARCHIVED', lifecycle_status: 'ARCHIVED' };
     item.updatedAt = new Date().toISOString();
     offlineStore.setCollection('kitchen_menu_items', list);
     this._syncToCloud('update', item);
+    return item;
+  }
+
+  /**
+   * Reactivate an archived item without changing its code, variants, prices,
+   * recipe/inventory links, tax profile, routing or operational availability.
+   */
+  restoreItem(id) {
+    const list = offlineStore.getCollection('kitchen_menu_items') || [];
+    const item = list.find(i => i.id === id || i.itemCode === id || i.item_code === id);
+    if (!item) return null;
+    item.lifecycleStatus = 'ACTIVE';
+    item.lifecycle_status = 'ACTIVE';
+    item.data = { ...(item.data || {}), lifecycleStatus: 'ACTIVE', lifecycle_status: 'ACTIVE' };
+    item.updatedAt = new Date().toISOString();
+    offlineStore.setCollection('kitchen_menu_items', list);
+    this._syncToCloud('update', item);
+    if (typeof platformEventBus !== 'undefined') {
+      platformEventBus.publish('data:changed', { collection: 'kitchen_menu_items', item });
+    }
     return item;
   }
 
