@@ -145,11 +145,16 @@ export class ConnectivityManager {
       if (timer) clearTimeout(timer);
       // Received an HTTP response => reachable.
       this._probeFailures = 0;
-      this._applyProbeResult(true, resp && resp.status);
+      const status = resp && resp.status;
+      if (resp && resp.ok) this.notifySupabaseApiStatus('CONNECTED');
+      else if (status === 401 || status === 403) this.notifySupabaseApiStatus('AUTH_ERROR', `HTTP ${status}`);
+      else this.notifySupabaseApiStatus('DEGRADED', `HTTP ${status || 'unknown'}`);
+      this._applyProbeResult(!!(resp && (resp.ok || status === 401 || status === 403)), status);
     } catch (_) {
       // OS still reports an interface: do not blank the app on a transient miss.
       // Only degrade to OFFLINE after sustained consecutive misses.
       this._probeFailures = (this._probeFailures || 0) + 1;
+      this.notifySupabaseApiStatus('DISCONNECTED', _);
       if (this._probeFailures >= this.PROBE_OFFLINE_THRESHOLD) {
         this._applyProbeResult(false);
       } else {
