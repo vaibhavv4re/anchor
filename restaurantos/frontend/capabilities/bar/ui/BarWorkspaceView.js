@@ -2430,8 +2430,8 @@ export class BarWorkspaceView {
           <td><input class="bar-new-variant-name" required value="Variant ${index}"></td>
           <td><input class="bar-new-variant-ml" type="number" min="1" value="60"></td>
           <td><input class="bar-new-variant-base" type="number" min="0.01" step="0.01" required value="1"></td>
-          <td><input class="bar-new-variant-ac" type="number" min="0" step="0.01" placeholder="Base"></td>
-          <td><input class="bar-new-variant-nonac" type="number" min="0" step="0.01" placeholder="Base"></td>
+          <td><input class="bar-new-variant-ac" type="number" min="0.01" step="0.01" placeholder="Base"></td>
+          <td><input class="bar-new-variant-nonac" type="number" min="0.01" step="0.01" placeholder="Base"></td>
           <td><button type="button" class="btn-remove-bar-variant">Remove</button></td>`;
         tbody.appendChild(row);
       });
