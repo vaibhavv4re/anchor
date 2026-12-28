@@ -466,3 +466,120 @@ grant execute on function public.rpc_anchor_settle_payment(text, text, text, num
 -- tenant checks remain in place; this removes accidental anonymous execution.
 revoke all on function public.rpc_record_payment(text, text, text, numeric, text, text, jsonb) from public, anon;
 grant execute on function public.rpc_record_payment(text, text, text, numeric, text, text, jsonb) to authenticated;
+
+
+-- Server-owned session creation and optimistic lifecycle transitions.
+alter table public.table_sessions
+  add column if not exists operation_id text,
+  add column if not exists version integer not null default 1;
+
+create unique index if not exists table_sessions_tenant_operation_id_uq
+  on public.table_sessions (tenant_id, operation_id)
+  where operation_id is not null;
+
+create or replace function public.rpc_anchor_create_session(
+  p_tenant_id text,
+  p_session jsonb,
+  p_operation_id text
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_id text;
+  v_existing public.table_sessions%rowtype;
+  v_row public.table_sessions%rowtype;
+  v_fingerprint text;
+  v_data jsonb;
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then
+    raise exception 'TENANT_SCOPE_MISMATCH';
+  end if;
+  if p_session is null or pg_catalog.jsonb_typeof(p_session) <> 'object'
+     or p_operation_id is null or p_operation_id = '' then
+    raise exception 'INVALID_SESSION_CREATE_REQUEST';
+  end if;
+  v_fingerprint := pg_catalog.md5(p_session::text);
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_tenant || ':' || p_operation_id, 0));
+  select s.* into v_existing from public.table_sessions s
+  where s.tenant_id = v_tenant and s.operation_id = p_operation_id limit 1;
+  if found then
+    if v_existing.data ->> '_operationFingerprint' is distinct from v_fingerprint then
+      raise exception 'SESSION_IDEMPOTENCY_KEY_REUSED';
+    end if;
+    return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',true,'session',pg_catalog.to_jsonb(v_existing));
+  end if;
+
+  v_id := coalesce(nullif(p_session ->> 'id',''), 'sess_' || pg_catalog.replace(pg_catalog.gen_random_uuid()::text,'-',''));
+  v_data := coalesce(p_session -> 'data','{}'::jsonb) || p_session
+    || pg_catalog.jsonb_build_object('id',v_id,'sessionId',v_id,'tenantId',v_tenant,'tenant_id',v_tenant,'operationId',p_operation_id,'version',1,'_operationFingerprint',v_fingerprint);
+
+  insert into public.table_sessions (
+    id, tenant_id, table_number, table_code, status, bill_status,
+    data, operation_id, version, created_at, updated_at
+  ) values (
+    v_id, v_tenant,
+    nullif(coalesce(p_session ->> 'tableNumber', p_session ->> 'table_number'),'')::integer,
+    coalesce(nullif(p_session ->> 'tableCode',''), nullif(p_session ->> 'table_code','')),
+    coalesce(nullif(p_session ->> 'status',''),'GUESTS_SEATED'),
+    coalesce(nullif(p_session ->> 'billStatus',''),nullif(p_session ->> 'bill_status',''),'UNBILLED'),
+    v_data, p_operation_id, 1,
+    coalesce(nullif(p_session ->> 'createdAt','')::timestamptz,pg_catalog.now()),
+    pg_catalog.now()
+  ) returning * into v_row;
+
+  return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',false,'session',pg_catalog.to_jsonb(v_row));
+end;
+$function$;
+
+create or replace function public.rpc_anchor_update_session(
+  p_tenant_id text,
+  p_session_id text,
+  p_expected_version integer,
+  p_session jsonb
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_row public.table_sessions%rowtype;
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then
+    raise exception 'TENANT_SCOPE_MISMATCH';
+  end if;
+  if p_session_id is null or p_expected_version is null or p_session is null then
+    raise exception 'INVALID_SESSION_UPDATE_REQUEST';
+  end if;
+
+  select s.* into v_row from public.table_sessions s
+  where s.id = p_session_id and s.tenant_id = v_tenant for update;
+  if not found then raise exception 'SESSION_NOT_FOUND'; end if;
+  if v_row.version <> p_expected_version then
+    raise exception 'SESSION_VERSION_CONFLICT: expected %, current %', p_expected_version, v_row.version;
+  end if;
+
+  update public.table_sessions s
+  set status = coalesce(nullif(p_session ->> 'status',''),s.status),
+      bill_status = coalesce(nullif(p_session ->> 'billStatus',''),nullif(p_session ->> 'bill_status',''),s.bill_status),
+      table_number = coalesce(nullif(coalesce(p_session ->> 'tableNumber',p_session ->> 'table_number'),'')::integer,s.table_number),
+      table_code = coalesce(nullif(p_session ->> 'tableCode',''),nullif(p_session ->> 'table_code',''),s.table_code),
+      data = coalesce(p_session -> 'data',s.data) || pg_catalog.jsonb_build_object('version',v_row.version + 1),
+      version = v_row.version + 1,
+      updated_at = pg_catalog.now()
+  where s.id = p_session_id and s.tenant_id = v_tenant
+  returning * into v_row;
+
+  return pg_catalog.jsonb_build_object('success',true,'session',pg_catalog.to_jsonb(v_row));
+end;
+$function$;
+
+revoke all on function public.rpc_anchor_create_session(text,jsonb,text) from public, anon;
+revoke all on function public.rpc_anchor_update_session(text,text,integer,jsonb) from public, anon;
+grant execute on function public.rpc_anchor_create_session(text,jsonb,text) to authenticated;
+grant execute on function public.rpc_anchor_update_session(text,text,integer,jsonb) to authenticated;
