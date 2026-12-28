@@ -42,7 +42,7 @@ test('records a partial-payment balance waiver without changing invoice value', 
   assert.equal(waiver.status, 'RECORDED');
   assert.equal(commercialWaiverModel.getTotalForSession(sessionId, tenantId), 362.09);
 
-  const revision = billRevisionModel.markRevisionPaid(sessionId, tenantId);
+  const revision = await billRevisionModel.markRevisionPaid(sessionId, tenantId);
   assert.equal(revision.paymentStatus, 'SETTLED_WITH_WAIVER');
   assert.equal(revision.amountCollected, 1500);
   assert.equal(revision.waivedAmount, 362.09);
