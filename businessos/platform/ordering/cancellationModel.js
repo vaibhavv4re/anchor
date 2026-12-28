@@ -589,7 +589,7 @@ class CancellationModel {
     // Only the spawned split child carries the `__cxl_` line-id suffix. A full-line cancel
     // marks the PARENT CANCELLED (and stamps cancelledByRequestId on it too), so matching on
     // that field here would wrongly strip the parent instead of restoring it.
-    const childOfRequest = (x) => x && String(x.lineItemId || '').startsWith(`${request.orderLineId}__cxl_`);
+    const childOfRequest = (x) => x && String(x.lineItemId || '').startsWith(`${request.orderLineId}__cxl_${request.id}`);
 
     // Remove the cancelled child line(s) and restore parent quantity.
     let removedQty = 0;
@@ -625,6 +625,9 @@ class CancellationModel {
     ctx.line.cancellationRequestIds = (ctx.line.cancellationRequestIds || []).filter(id => id !== request.id);
 
     await this._persistOrderContext(ctx);
+    for (const hold of linkedHolds) {
+      if (hold.status === 'HOLD') await preparedHoldModel.discardHold(hold.id, { actor: finalActor, reason: 'CANCELLATION_REVERSED' }, targetTenantId);
+    }
 
     // New immutable audit record; the original request is left untouched.
     const reversal = {
