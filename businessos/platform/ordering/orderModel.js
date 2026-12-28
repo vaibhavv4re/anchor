@@ -168,7 +168,7 @@ class OrderModel {
       });
       const payload = rpcResult.data || {};
       if (payload.success !== true || !payload.order) throw new Error(payload.error || 'ORDER_CREATE_NOT_CONFIRMED');
-      const savedOrder = await dg.getById('orders', orderId, targetTenantId);
+      const savedOrder = await dg.getById('orders', payload.order.id || payload.order.orderId || orderId, targetTenantId);
       if (!savedOrder) throw new Error('ORDER_CREATE_COMMITTED_BUT_NOT_READABLE');
       return savedOrder;
     }
