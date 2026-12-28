@@ -1018,7 +1018,7 @@ export class CashierWorkspaceView {
           tenantId,
           reason: existingCorrection.reason
         });
-        sessionModel.updateSession(sessionId, {
+        await sessionModel.updateSession(sessionId, {
           correctedBillTotal: existingCorrection.correctedGrandTotal,
           amountCollected: actualPaidAmount,
           correctionId: existingCorrection.id,
@@ -1709,7 +1709,7 @@ export class CashierWorkspaceView {
     // CA Flagged Discrepancy: Cashier Settle Banner Button
     const btnSettleFlagged = this.container.querySelector('.btn-cashier-settle-flagged');
     if (btnSettleFlagged) {
-      btnSettleFlagged.addEventListener('click', () => {
+      btnSettleFlagged.addEventListener('click', async () => {
         const excId = btnSettleFlagged.dataset.excId;
         const invNumber = btnSettleFlagged.dataset.invNumber;
         const sessId = btnSettleFlagged.dataset.sessId;
@@ -1722,7 +1722,7 @@ export class CashierWorkspaceView {
         const refNo = prompt(`Enter Transaction Reference Number (e.g. UPI/984271039 or Cash Receipt Ref):`, `REF-${Math.floor(100000 + Math.random() * 900000)}`);
         if (!refNo) return;
 
-        paymentModel.recordPayment({
+        await paymentModel.recordPayment({
           sessionId: sessId,
           invoiceNumber: invNumber,
           amount: pAmt,
@@ -1787,7 +1787,7 @@ export class CashierWorkspaceView {
     // Keep the service-charge decision on the bill-review screen.
     const reviewServiceChargeToggle = this.container.querySelector('#toggle-review-service-charge');
     if (reviewServiceChargeToggle) {
-      reviewServiceChargeToggle.addEventListener('change', () => {
+      reviewServiceChargeToggle.addEventListener('change', async () => {
         const sessionId = this.selectedSessionId;
         const latest = billRevisionModel.getLatestRevisionForSession(sessionId);
         if (!latest) {
@@ -1798,7 +1798,7 @@ export class CashierWorkspaceView {
         try {
           // Snapshot the customer's approved bill version immediately so the
           // provisional print copy and later invoice use exactly the same totals.
-          billRevisionModel.createRevision({
+          await billRevisionModel.createRevision({
             sessionId,
             tableNumber: latest.tableNumber,
             tableCode: latest.tableCode,
@@ -1825,7 +1825,7 @@ export class CashierWorkspaceView {
     // against original gross pre-tax sales (not the already-discounted balance).
     const applyCashierDiscountBtn = this.container.querySelector('#btn-apply-cashier-discount');
     if (applyCashierDiscountBtn) {
-      applyCashierDiscountBtn.addEventListener('click', () => {
+      applyCashierDiscountBtn.addEventListener('click', async () => {
         const sessionId = this.selectedSessionId;
         const latest = billRevisionModel.getLatestRevisionForSession(sessionId);
         if (!latest) return alert('Bill revision not found. Please refresh and try again.');
@@ -1878,7 +1878,7 @@ export class CashierWorkspaceView {
     // Generate the official invoice only after customer approval of the reviewed bill.
     const issueInvBtn = this.container.querySelector('#btn-cashier-issue-inv');
     if (issueInvBtn) {
-      issueInvBtn.addEventListener('click', () => {
+      issueInvBtn.addEventListener('click', async () => {
         if (!this.selectedSessionId) return;
         if (this.hasCriticalBillingReadError()) {
           alert('Bill data could not be verified against the server. Refresh the Cashier workspace and confirm the staff login before issuing an invoice.');
@@ -1896,7 +1896,7 @@ export class CashierWorkspaceView {
           if (!Array.isArray(latest.items) || latest.items.length === 0) {
             throw new Error('This bill revision has no item lines. Refresh the Cashier workspace; do not issue a ₹0 invoice.');
           }
-          const issued = invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, revisionId: latest.id, cashierId, cashierName });
+          const issued = await invoiceModel.issueInvoice({ sessionId: this.selectedSessionId, revisionId: latest.id, cashierId, cashierName });
           alert(issued && issued.split
             ? `Official invoices generated: Food GST ${issued.invoiceNumber} + Bar VAT ${issued.barInvoiceNumber}. Combined payable ₹${Number(issued.combinedGrandTotal || 0).toFixed(2)}.`
             : `Official tax invoice ${issued.invoiceNumber} generated. Payable ₹${Number(issued.grandTotal || 0).toFixed(2)}.`);
@@ -2202,7 +2202,7 @@ export class CashierWorkspaceView {
       if (compOther) compOther.style.display = compReason.value === 'Other' ? 'block' : 'none';
     });
     const compBtn = modalEl.querySelector('#btn-confirm-complimentary');
-    if (compBtn) compBtn.addEventListener('click', () => {
+    if (compBtn) compBtn.addEventListener('click', async () => {
       let reason = compReason && compReason.value;
       if (!reason) return alert('Select a complimentary reason.');
       if (reason === 'Other') reason = (compOther && compOther.value || '').trim();
@@ -2213,7 +2213,7 @@ export class CashierWorkspaceView {
       if (!actorId || !actorName) return alert('A signed-in cashier identity is required.');
       try {
         const tenant = tenantModel.getPrimaryTenant() || {};
-        const settled = billRevisionModel.markRevisionComplimentary(sessionId, { reason, actorId, actorName, tenantId: tenant.tenantId });
+        const settled = await billRevisionModel.markRevisionComplimentary(sessionId, { reason, actorId, actorName, tenantId: tenant.tenantId });
         sessionAuditModel.logEvent({
           sessionId, tableNumber: tableNo, eventType: 'COMPLIMENTARY_SETTLED',
           actorId, actorName, actorRole: 'CASHIER',
@@ -2221,7 +2221,7 @@ export class CashierWorkspaceView {
           metadata: { reason, amount: Number(settled.complimentaryAmount || amount), invoiceNumber: invoiceNo },
           tenantId: tenant.tenantId
         });
-        sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
+        await sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
         sessionModel.updateSession(sessionId, { billStatus: 'PAID', paymentStatus: 'SETTLED', settlementType: 'COMPLIMENTARY', complimentaryAmount: amount, amountCollected: 0 });
         tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
         platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
@@ -2238,7 +2238,7 @@ export class CashierWorkspaceView {
 
     const confirmBtn = modalEl.querySelector('#btn-confirm-payment-final');
     if (confirmBtn) {
-      confirmBtn.addEventListener('click', () => {
+      confirmBtn.addEventListener('click', async () => {
         const refNo = splitMode ? '' : modalEl.querySelector('#input-pay-ref').value;
         const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
         const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
@@ -2273,8 +2273,8 @@ export class CashierWorkspaceView {
             });
           }
           paymentRecords = splitMode
-            ? paymentModel.recordPaymentBatch({ sessionId, invoiceNumber: invoiceNo, expectedAmount: amount, entries: splitEntries, receivedBy: cashierId, receivedByName: cashierName })
-            : [paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount: collectedNow, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName })];
+            ? await paymentModel.recordPaymentBatch({ sessionId, invoiceNumber: invoiceNo, expectedAmount: amount, entries: splitEntries, receivedBy: cashierId, receivedByName: cashierName })
+            : [await paymentModel.recordPayment({ sessionId, invoiceNumber: invoiceNo, amount: collectedNow, paymentMethod: selectedMethod, referenceNo: refNo, receivedBy: cashierId, receivedByName: cashierName })];
           if (waiveRemaining) {
             const tenant = tenantModel.getPrimaryTenant() || {};
             commercialWaiverModel.recordWaiver({
@@ -2284,7 +2284,7 @@ export class CashierWorkspaceView {
               cashierId, cashierName, tenantId: tenant.tenantId,
               operationId: 'WVR-' + sessionId + '-' + Date.now()
             });
-            billRevisionModel.markRevisionPaid(sessionId, tenant.tenantId);
+            await billRevisionModel.markRevisionPaid(sessionId, tenant.tenantId);
             sessionAuditModel.logEvent({
               sessionId, tableNumber: tableNo, eventType: 'COMMERCIAL_WAIVER_RECORDED',
               actorId: cashierId, actorName: cashierName, actorRole: 'CASHIER',
@@ -2303,7 +2303,7 @@ export class CashierWorkspaceView {
         const remainingBalance = Math.max(0, Math.round((billTotal - totalCollected - totalWaived) * 100) / 100);
         const financiallySettled = remainingBalance <= 0.01;
         if (financiallySettled) {
-          sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
+          await sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
           tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
           platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
         }
