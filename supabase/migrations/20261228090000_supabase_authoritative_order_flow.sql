@@ -583,3 +583,97 @@ revoke all on function public.rpc_anchor_create_session(text,jsonb,text) from pu
 revoke all on function public.rpc_anchor_update_session(text,text,integer,jsonb) from public, anon;
 grant execute on function public.rpc_anchor_create_session(text,jsonb,text) to authenticated;
 grant execute on function public.rpc_anchor_update_session(text,text,integer,jsonb) to authenticated;
+
+
+-- Idempotency ledger for atomic cross-order item transfers.
+create table if not exists public.order_transfers (
+  tenant_id text not null,
+  transfer_id text not null,
+  source_order_id text not null,
+  destination_order_id text not null,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default pg_catalog.now(),
+  primary key (tenant_id, transfer_id)
+);
+alter table public.order_transfers enable row level security;
+drop policy if exists tenant_isolation_order_transfers on public.order_transfers;
+create policy tenant_isolation_order_transfers
+  on public.order_transfers for all to authenticated
+  using (tenant_id = public.jwt_tenant_id())
+  with check (tenant_id = public.jwt_tenant_id());
+revoke all on table public.order_transfers from public, anon;
+grant select, insert, update on table public.order_transfers to authenticated;
+
+create or replace function public.rpc_anchor_transfer_order_line(
+  p_tenant_id text,
+  p_transfer_id text,
+  p_source_order_id text,
+  p_source_expected_version integer,
+  p_source_order jsonb,
+  p_destination_order jsonb
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_existing public.order_transfers%rowtype;
+  v_source_result jsonb;
+  v_destination_result jsonb;
+  v_source_order jsonb;
+  v_destination_order jsonb;
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then
+    raise exception 'TENANT_SCOPE_MISMATCH';
+  end if;
+  if p_transfer_id is null or p_transfer_id = '' or p_source_order_id is null
+     or p_source_order is null or p_destination_order is null then
+    raise exception 'INVALID_ORDER_TRANSFER_REQUEST';
+  end if;
+  if p_source_order_id = p_destination_order ->> 'id' then raise exception 'SOURCE_AND_DESTINATION_ORDER_MATCH'; end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_tenant || ':' || p_transfer_id, 0));
+  select t.* into v_existing from public.order_transfers t
+  where t.tenant_id = v_tenant and t.transfer_id = p_transfer_id;
+  if found then
+    return pg_catalog.jsonb_build_object(
+      'success',true,'idempotentReplay',true,
+      'sourceOrder',v_existing.data -> 'sourceOrder',
+      'destinationOrder',v_existing.data -> 'destinationOrder'
+    );
+  end if;
+
+  v_destination_result := public.rpc_anchor_create_order(v_tenant, p_destination_order, p_transfer_id);
+  if coalesce((v_destination_result ->> 'success')::boolean,false) is not true then
+    raise exception 'DESTINATION_ORDER_CREATE_FAILED';
+  end if;
+
+  v_source_result := public.rpc_anchor_update_order(
+    v_tenant, p_source_order_id, p_source_expected_version, p_source_order
+  );
+  if coalesce((v_source_result ->> 'success')::boolean,false) is not true then
+    raise exception 'SOURCE_ORDER_UPDATE_FAILED';
+  end if;
+
+  v_source_order := v_source_result -> 'order';
+  v_destination_order := v_destination_result -> 'order';
+
+  insert into public.order_transfers (
+    tenant_id, transfer_id, source_order_id, destination_order_id, data
+  ) values (
+    v_tenant, p_transfer_id, p_source_order_id,
+    v_destination_order ->> 'id',
+    pg_catalog.jsonb_build_object('sourceOrder',v_source_order,'destinationOrder',v_destination_order)
+  );
+
+  return pg_catalog.jsonb_build_object(
+    'success',true,'idempotentReplay',false,
+    'sourceOrder',v_source_order,'destinationOrder',v_destination_order
+  );
+end;
+$function$;
+
+revoke all on function public.rpc_anchor_transfer_order_line(text,text,text,integer,jsonb,jsonb) from public, anon;
+grant execute on function public.rpc_anchor_transfer_order_line(text,text,text,integer,jsonb,jsonb) to authenticated;
