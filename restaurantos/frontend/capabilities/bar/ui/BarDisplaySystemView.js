@@ -490,7 +490,7 @@ export class BarDisplaySystemView {
     }
 
     // Authoritative ticket update through orderModel -> productionRoutingEngine
-    try { await orderModel.updateTicketStatus(ticketId, targetStatus, tenantId); this.broadcastTicketChange(ticketId, targetStatus); }
+    try { const result = await orderModel.updateTicketStatus(ticketId, targetStatus, tenantId); this.broadcastTicketChange(ticketId, targetStatus); if (result?.inventoryErrors?.length) window.alert('Bar ticket status was saved to Supabase, but inventory follow-up needs attention: ' + result.inventoryErrors.join('; ')); }
     catch (error) { window.alert('BDS ticket update was not saved to Supabase: ' + (error?.message || error)); return; }
 
     if (targetStatus === 'READY') {
