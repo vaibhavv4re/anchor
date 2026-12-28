@@ -120,16 +120,20 @@ class CommercialWaiverModel {
     };
     let saved = record;
     if (dg?.authoritativeMode) {
-      try {
-        saved = await dg.create('commercial_waivers', record) || record;
-      } catch (error) {
-        // A lost response may follow a committed insert; the database operation
-        // index is the final idempotency barrier.
-        await dg.getCollection('commercial_waivers', tenant);
-        const committed = this.getAll(tenant).find(row => row.operationId === record.operationId || row.data?.operationId === record.operationId);
-        if (committed) saved = committed;
-        else throw error;
+      const response = await dg.rpc('rpc_anchor_record_commercial_waiver', {
+        p_tenant_id: tenant, p_session_id: sessionId,
+        p_operation_id: record.operationId, p_payload: record
+      });
+      const payload = response.data || {};
+      if (payload.success !== true || !payload.waiver || !payload.revision || !payload.session) {
+        throw new Error(payload.error || 'COMMERCIAL_WAIVER_NOT_CONFIRMED');
       }
+      await Promise.all([
+        dg.getCollection('commercial_waivers', tenant),
+        dg.getCollection('bill_revisions', tenant),
+        dg.getCollection('table_sessions', tenant)
+      ]);
+      saved = this.getAll(tenant).find(row => row.id === payload.waiver.id || row.operationId === record.operationId || row.data?.operationId === record.operationId) || payload.waiver;
     } else {
       offlineStore.appendItem('commercial_waivers', record);
       if (dg?.create) await dg.create('commercial_waivers', record);
