@@ -92,12 +92,11 @@ class BillRevisionModel {
     const existingMatch = existingRevisions.find(r => r.correlationId === cid || r.operationId === opId);
     if (existingMatch) return existingMatch;
     
-    const dg = this._getDataGateway();
-    if (dg && typeof dg.isOperationProcessed === 'function' && dg.isOperationProcessed(opId)) {
+    if (!dg?.authoritativeMode && dg && typeof dg.isOperationProcessed === 'function' && dg.isOperationProcessed(opId)) {
       const match = existingRevisions.find(r => r.correlationId === cid || r.operationId === opId);
       if (match) return match;
     }
-    if (dg && typeof dg.markOperationProcessed === 'function') {
+    if (!dg?.authoritativeMode && dg && typeof dg.markOperationProcessed === 'function') {
       dg.markOperationProcessed(opId);
     }
     
