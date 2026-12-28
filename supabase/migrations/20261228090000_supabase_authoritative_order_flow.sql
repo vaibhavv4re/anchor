@@ -1026,3 +1026,254 @@ $function$;
 
 revoke all on function public.rpc_anchor_record_commercial_waiver(text,text,text,jsonb) from public, anon;
 grant execute on function public.rpc_anchor_record_commercial_waiver(text,text,text,jsonb) to authenticated;
+
+
+-- Cash drawer shift lifecycle is server-owned; one open shift per tenant/register.
+alter table public.cash_registers add column if not exists operation_id text;
+create unique index if not exists cash_registers_tenant_operation_id_uq
+  on public.cash_registers(tenant_id,operation_id) where operation_id is not null;
+create unique index if not exists cash_registers_one_open_shift_uq
+  on public.cash_registers(tenant_id,register_id,business_unit) where status = 'OPEN';
+
+create or replace function public.rpc_anchor_open_register(
+  p_tenant_id text,
+  p_operation_id text,
+  p_payload jsonb
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_existing public.cash_registers%rowtype;
+  v_open public.cash_registers%rowtype;
+  v_row public.cash_registers%rowtype;
+  v_id text;
+  v_register_id text;
+  v_business_unit text;
+  v_fingerprint text;
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then raise exception 'TENANT_SCOPE_MISMATCH'; end if;
+  if p_operation_id is null or p_operation_id = '' or p_payload is null then raise exception 'INVALID_REGISTER_OPEN_REQUEST'; end if;
+  v_register_id := coalesce(nullif(p_payload ->> 'registerId',''), 'CASHIER-01');
+  v_business_unit := coalesce(nullif(p_payload ->> 'businessUnit',''), 'RESTAURANT');
+  v_fingerprint := pg_catalog.md5((p_payload - 'id' - 'openedAt' - 'opened_at' - 'createdAt' - 'operationId')::text);
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(v_tenant || ':' || v_business_unit || ':' || v_register_id,0));
+
+  select r.* into v_existing from public.cash_registers r
+  where r.tenant_id = v_tenant and r.operation_id = p_operation_id limit 1;
+  if found then
+    if v_existing.data ->> '_operationFingerprint' is distinct from v_fingerprint then raise exception 'REGISTER_OPEN_IDEMPOTENCY_KEY_REUSED'; end if;
+    return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',true,'register',pg_catalog.to_jsonb(v_existing));
+  end if;
+
+  select r.* into v_open from public.cash_registers r
+  where r.tenant_id = v_tenant and r.register_id = v_register_id
+    and r.business_unit = v_business_unit and r.status = 'OPEN'
+  for update;
+  if found then return pg_catalog.jsonb_build_object('success',false,'error','OPEN_REGISTER_ALREADY_EXISTS','register',pg_catalog.to_jsonb(v_open)); end if;
+
+  v_id := coalesce(nullif(p_payload ->> 'id',''),'cr-' || pg_catalog.replace(pg_catalog.gen_random_uuid()::text,'-',''));
+  insert into public.cash_registers(
+    id,tenant_id,register_id,business_unit,status,operator_name,opening_balance,
+    cash_in,cash_out,refunds,expected_closing,physical_closing,data,opened_at,closed_at,created_at,operation_id
+  ) values (
+    v_id,v_tenant,v_register_id,v_business_unit,'OPEN',
+    coalesce(nullif(p_payload ->> 'operatorName',''),'Operator'),
+    coalesce(nullif(p_payload ->> 'openingBalance','')::numeric,0),
+    0,0,0,0,0,
+    p_payload || pg_catalog.jsonb_build_object('id',v_id,'tenantId',v_tenant,'tenant_id',v_tenant,'registerId',v_register_id,'businessUnit',v_business_unit,'status','OPEN','operationId',p_operation_id,'_operationFingerprint',v_fingerprint),
+    coalesce(nullif(p_payload ->> 'openedAt','')::timestamptz,pg_catalog.now()),
+    null,pg_catalog.now(),p_operation_id
+  ) returning * into v_row;
+  return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',false,'register',pg_catalog.to_jsonb(v_row));
+end;
+$function$;
+
+create or replace function public.rpc_anchor_record_register_transaction(
+  p_tenant_id text,
+  p_register_id text,
+  p_business_unit text,
+  p_transaction_type text,
+  p_amount numeric,
+  p_payment_method text,
+  p_reference_type text,
+  p_reference_id text,
+  p_correlation_id text,
+  p_performed_by text,
+  p_note text default '',
+  p_payload jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_register public.cash_registers%rowtype;
+  v_existing public.register_transactions%rowtype;
+  v_txn public.register_transactions%rowtype;
+  v_type text := pg_catalog.upper(coalesce(p_transaction_type,''));
+  v_method text := pg_catalog.upper(coalesce(p_payment_method,'CASH'));
+  v_amount numeric(14,2) := round(coalesce(p_amount,0),2);
+  v_now timestamptz := pg_catalog.now();
+  v_id text;
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then raise exception 'TENANT_SCOPE_MISMATCH'; end if;
+  if p_correlation_id is null or p_correlation_id = '' then raise exception 'REGISTER_TRANSACTION_IDEMPOTENCY_REQUIRED'; end if;
+  if v_type not in ('CASH_IN','CASH_OUT','CORRECTION_ADJUSTMENT') then raise exception 'INVALID_REGISTER_TRANSACTION_TYPE'; end if;
+  if v_amount = 0 then raise exception 'REGISTER_TRANSACTION_AMOUNT_REQUIRED'; end if;
+  if v_method not in ('CASH','UPI','CARD') then raise exception 'INVALID_REGISTER_PAYMENT_METHOD'; end if;
+
+  select t.* into v_existing from public.register_transactions t
+  where t.tenant_id = v_tenant and t.correlation_id = p_correlation_id
+    and t.register_id = p_register_id and t.transaction_type = v_type limit 1;
+  if found then return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',true,'transaction',pg_catalog.to_jsonb(v_existing)); end if;
+
+  select r.* into v_register from public.cash_registers r
+  where r.tenant_id = v_tenant and r.register_id = p_register_id
+    and r.business_unit = p_business_unit and r.status = 'OPEN'
+  for update;
+  if not found then raise exception 'NO_OPEN_REGISTER'; end if;
+
+  v_id := coalesce(nullif(p_payload ->> 'id',''),'rt-' || pg_catalog.replace(pg_catalog.gen_random_uuid()::text,'-',''));
+  insert into public.register_transactions(
+    id,tenant_id,register_id,business_unit,transaction_type,payment_method,amount,
+    reference_type,reference_id,correlation_id,performed_by,note,occurred_at,created_at,data
+  ) values (
+    v_id,v_tenant,p_register_id,p_business_unit,v_type,v_method,v_amount,
+    coalesce(p_reference_type,'REGISTER'),coalesce(p_reference_id,''),
+    p_correlation_id,coalesce(p_performed_by,'Operator'),coalesce(p_note,''),
+    v_now,v_now,
+    p_payload || pg_catalog.jsonb_build_object('id',v_id,'tenantId',v_tenant,'registerId',p_register_id,'businessUnit',p_business_unit,'transactionType',v_type,'paymentMethod',v_method,'amount',v_amount,'correlationId',p_correlation_id,'occurredAt',v_now)
+  ) returning * into v_txn;
+
+  if v_type = 'CASH_IN' then
+    update public.cash_registers r
+    set cash_in = coalesce(r.cash_in,0) + v_amount,
+        data = coalesce(r.data,'{}'::jsonb) || pg_catalog.jsonb_build_object('cashIn',coalesce(r.cash_in,0)+v_amount,'cash_in',coalesce(r.cash_in,0)+v_amount)
+    where r.id = v_register.id and r.tenant_id = v_tenant;
+  elsif v_type = 'CASH_OUT' then
+    update public.cash_registers r
+    set cash_out = coalesce(r.cash_out,0) + v_amount,
+        data = coalesce(r.data,'{}'::jsonb) || pg_catalog.jsonb_build_object('cashOut',coalesce(r.cash_out,0)+v_amount,'cash_out',coalesce(r.cash_out,0)+v_amount)
+    where r.id = v_register.id and r.tenant_id = v_tenant;
+  end if;
+  return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',false,'transaction',pg_catalog.to_jsonb(v_txn));
+end;
+$function$;
+
+create or replace function public.rpc_anchor_close_register(
+  p_tenant_id text,
+  p_register_id text,
+  p_business_unit text,
+  p_physical_closing numeric,
+  p_operator_name text,
+  p_variance_reason text,
+  p_enforce_variance_reason boolean,
+  p_unsettled_count integer,
+  p_operation_id text
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_register public.cash_registers%rowtype;
+  v_existing_operation text;
+  v_now timestamptz := pg_catalog.now();
+  v_cash_sales numeric(14,2);
+  v_digital_sales numeric(14,2);
+  v_total_sales numeric(14,2);
+  v_cash_refunds numeric(14,2);
+  v_digital_refunds numeric(14,2);
+  v_total_refunds numeric(14,2);
+  v_cash_adjustments numeric(14,2);
+  v_digital_adjustments numeric(14,2);
+  v_total_adjustments numeric(14,2);
+  v_cash_in numeric(14,2);
+  v_cash_out numeric(14,2);
+  v_expected_cash numeric(14,2);
+  v_physical numeric(14,2);
+  v_variance numeric(14,2);
+  v_summary jsonb;
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then raise exception 'TENANT_SCOPE_MISMATCH'; end if;
+  if p_operation_id is null or p_operation_id = '' then raise exception 'REGISTER_CLOSE_IDEMPOTENCY_REQUIRED'; end if;
+  if coalesce(p_unsettled_count,0) > 0 then raise exception 'PENDING_BILLS'; end if;
+
+  select r.* into v_register from public.cash_registers r
+  where r.tenant_id = v_tenant and r.register_id = p_register_id
+    and r.business_unit = p_business_unit
+  for update;
+  if not found then raise exception 'NO_OPEN_REGISTER'; end if;
+  v_existing_operation := v_register.data ->> 'closeOperationId';
+  if v_register.status = 'CLOSED' then
+    if v_existing_operation = p_operation_id then return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',true,'register',pg_catalog.to_jsonb(v_register),'summary',v_register.data -> 'summary'); end if;
+    raise exception 'REGISTER_ALREADY_CLOSED';
+  end if;
+
+  select
+    coalesce(sum(amount) filter (where transaction_type='SALE' and payment_method='CASH'),0),
+    coalesce(sum(amount) filter (where transaction_type='SALE' and payment_method<>'CASH'),0),
+    coalesce(sum(amount) filter (where transaction_type='SALE'),0),
+    coalesce(sum(amount) filter (where transaction_type='REFUND' and payment_method='CASH'),0),
+    coalesce(sum(amount) filter (where transaction_type='REFUND' and payment_method<>'CASH'),0),
+    coalesce(sum(amount) filter (where transaction_type='REFUND'),0),
+    coalesce(sum(amount) filter (where transaction_type='CORRECTION_ADJUSTMENT' and payment_method='CASH'),0),
+    coalesce(sum(amount) filter (where transaction_type='CORRECTION_ADJUSTMENT' and payment_method<>'CASH'),0),
+    coalesce(sum(amount) filter (where transaction_type='CORRECTION_ADJUSTMENT'),0),
+    coalesce(sum(amount) filter (where transaction_type='CASH_IN'),0),
+    coalesce(sum(amount) filter (where transaction_type='CASH_OUT'),0)
+  into v_cash_sales,v_digital_sales,v_total_sales,v_cash_refunds,v_digital_refunds,v_total_refunds,
+       v_cash_adjustments,v_digital_adjustments,v_total_adjustments,v_cash_in,v_cash_out
+  from public.register_transactions t
+  where t.tenant_id = v_tenant and t.register_id = p_register_id and t.business_unit = p_business_unit
+    and t.occurred_at >= v_register.opened_at and t.occurred_at <= v_now;
+
+  v_expected_cash := round(coalesce(v_register.opening_balance,0)+v_cash_sales-v_cash_refunds+v_cash_adjustments+v_cash_in-v_cash_out,2);
+  v_physical := round(coalesce(p_physical_closing,0),2);
+  v_variance := round(v_physical-v_expected_cash,2);
+  if coalesce(p_enforce_variance_reason,false) and v_variance <> 0 and coalesce(pg_catalog.btrim(p_variance_reason),'') = '' then
+    raise exception 'VARIANCE_REASON_REQUIRED';
+  end if;
+
+  v_summary := pg_catalog.jsonb_build_object(
+    'registerId',p_register_id,'businessUnit',p_business_unit,'status','CLOSED',
+    'openingBalance',v_register.opening_balance,'expectedOpening',coalesce(v_register.data -> 'expectedOpening','0'::jsonb),
+    'totalSales',v_total_sales,'cashSales',v_cash_sales,'digitalSales',v_digital_sales,
+    'totalRefunds',v_total_refunds,'cashRefunds',v_cash_refunds,'digitalRefunds',v_digital_refunds,
+    'totalCorrectionAdjustments',v_total_adjustments,'cashCorrectionAdjustments',v_cash_adjustments,'digitalCorrectionAdjustments',v_digital_adjustments,
+    'cashIn',v_cash_in,'cashOut',v_cash_out,'netCollections',v_total_sales-v_total_refunds+v_total_adjustments,
+    'expectedCash',v_expected_cash
+  );
+
+  update public.cash_registers r
+  set status='CLOSED',cash_in=v_cash_in,cash_out=v_cash_out,refunds=v_total_refunds,
+      expected_closing=v_expected_cash,physical_closing=v_physical,closed_at=v_now,
+      data=coalesce(r.data,'{}'::jsonb) || pg_catalog.jsonb_build_object(
+        'status','CLOSED','operatorName',coalesce(p_operator_name,r.operator_name),
+        'cashIn',v_cash_in,'cashOut',v_cash_out,'refunds',v_total_refunds,
+        'expectedClosing',v_expected_cash,'physicalClosing',v_physical,'closingBalance',v_physical,
+        'variance',v_variance,'varianceReason',coalesce(p_variance_reason,''),
+        'varianceBy',coalesce(p_operator_name,r.operator_name),'varianceAt',v_now,
+        'summary',v_summary,'closedAt',v_now,'closed_at',v_now,'closeOperationId',p_operation_id
+      )
+  where r.id=v_register.id and r.tenant_id=v_tenant
+  returning * into v_register;
+
+  return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',false,'register',pg_catalog.to_jsonb(v_register),'summary',v_summary,'physicalClosing',v_physical,'variance',v_variance,'balanced',v_variance=0);
+end;
+$function$;
+
+revoke all on function public.rpc_anchor_open_register(text,text,jsonb) from public, anon;
+revoke all on function public.rpc_anchor_record_register_transaction(text,text,text,text,numeric,text,text,text,text,text,text,jsonb) from public, anon;
+revoke all on function public.rpc_anchor_close_register(text,text,text,numeric,text,text,boolean,integer,text) from public, anon;
+grant execute on function public.rpc_anchor_open_register(text,text,jsonb) to authenticated;
+grant execute on function public.rpc_anchor_record_register_transaction(text,text,text,text,numeric,text,text,text,text,text,text,jsonb) to authenticated;
+grant execute on function public.rpc_anchor_close_register(text,text,text,numeric,text,text,boolean,integer,text) to authenticated;
