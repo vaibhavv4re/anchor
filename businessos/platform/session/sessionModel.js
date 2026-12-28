@@ -42,7 +42,7 @@ class SessionModel {
    * @param {Object} params { tableNumber, guestCount, assignedWaiterId, guestNotes, dietaryTags, celebrationFlag, tenantId }
    * @returns {Object} Created session
    */
-  createSession({ tableNumber, guestCount = 2, assignedWaiterId, guestNotes = '', dietaryTags = [], celebrationFlag = null, tenantId = null }) {
+  async createSession({ tableNumber, guestCount = 2, assignedWaiterId, guestNotes = '', dietaryTags = [], celebrationFlag = null, tenantId = null }) {
     const targetTenantId = this._getTenantId(tenantId);
     const correlationId = 'CID-' + Math.floor(10000 + Math.random() * 90000);
     const strVal = String(tableNumber || '').trim();
@@ -50,7 +50,8 @@ class SessionModel {
     const master = tableMasterModel.getTableMaster(tableNumber);
     const tableNum = digitsOnly.length > 0 ? parseInt(digitsOnly, 10) : (master ? master.tableNumber : (typeof tableNumber === 'number' ? tableNumber : 1));
     const tableCode = master ? master.tableCode : (strVal.includes('-') ? strVal : `T-${String(tableNum).padStart(2, '0')}`);
-    const sessionId = 'sess_' + Math.random().toString(36).substring(2, 9);
+    const randomId = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') ? crypto.randomUUID().replace(/-/g, '') : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+    const sessionId = `sess_${randomId}`;
     const now = new Date().toISOString();
 
     const newSession = {
@@ -71,30 +72,25 @@ class SessionModel {
       correlationId
     };
 
-    // Single write path (Stage 3): DataGateway.create writes the local store via
-    // its adapter, syncs to the cloud for cross-device replication, and queues a
-    // genuine offline_journal job on failure. The old hand-written fake
-    // sync_state='SYNCED' journal row (a second notion of truth) is removed; we
-    // only persist locally when no gateway is available.
+    // Supabase acknowledgement is required before the session is considered open.
     const dg = this._getDataGateway();
-    if (dg && typeof dg.create === 'function') {
-      dg.create('table_sessions', newSession).catch(e => console.warn('[sessionModel] Cloud table_sessions sync error:', e.message));
-    } else {
-      offlineStore.appendItem('table_sessions', newSession);
-    }
+    if (!dg || typeof dg.create !== 'function') throw new Error('SUPABASE_REQUIRED: data gateway is unavailable.');
+    const savedSession = await dg.create('table_sessions', newSession);
+    const confirmedSession = savedSession || newSession;
 
     // Publish platform event
     platformEventBus.publish('session:created', {
-      sessionId: newSession.id,
-      tableNumber: newSession.tableNumber,
-      guestCount: newSession.guestCount,
-      assignedWaiterId: newSession.assignedWaiterId,
-      tenantId: newSession.tenantId,
-      correlationId: newSession.correlationId,
-      timestamp: newSession.createdAt
+      sessionId: confirmedSession.id || confirmedSession.sessionId,
+      tableNumber: confirmedSession.tableNumber,
+      guestCount: confirmedSession.guestCount,
+      assignedWaiterId: confirmedSession.assignedWaiterId,
+      tenantId: confirmedSession.tenantId,
+      correlationId: confirmedSession.correlationId,
+      timestamp: confirmedSession.createdAt,
+      serverPersisted: true
     });
 
-    return newSession;
+    return confirmedSession;
   }
 
   /**
