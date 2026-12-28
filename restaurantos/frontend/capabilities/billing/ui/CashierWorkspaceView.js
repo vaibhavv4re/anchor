@@ -1808,7 +1808,8 @@ export class CashierWorkspaceView {
             waiterId: latest.waiterId,
             waiterName: latest.waiterName,
             tenantId: latest.tenantId || latest.tenant_id,
-            correlationId: `SC-REVIEW-${sessionId}-${Date.now()}`,
+            correlationId: `SC-REVIEW-${sessionId}-${latest.id}-${includeServiceCharge}`,
+            operationId: `SC-REVIEW-${sessionId}-${latest.id}-${includeServiceCharge}`,
             includeServiceCharge,
             billingSource: 'CASHIER'
           });
@@ -1862,7 +1863,8 @@ export class CashierWorkspaceView {
             items: latest.items || [], subtotal: gross, discountRecords: records,
             waiterId: latest.waiterId, waiterName: latest.waiterName,
             tenantId: latest.tenantId || latest.tenant_id,
-            correlationId: `CASHIER-DISCOUNT-${sessionId}-${Date.now()}`,
+            correlationId: `CASHIER-DISCOUNT-${sessionId}-${latest.id}-${percent}-${cashierAmount}`,
+            operationId: `CASHIER-DISCOUNT-${sessionId}-${latest.id}-${percent}-${cashierAmount}`,
             includeServiceCharge: this._serviceChargeChoices.has(sessionId)
               ? this._serviceChargeChoices.get(sessionId)
               : (latest.billingSource === 'CASHIER' ? latest.serviceChargeApplied !== false : true),
