@@ -1245,7 +1245,7 @@ export class CashierWorkspaceView {
           originalPayments, actualEntries: settlementAmount > 0 ? [{ paymentMethod: settlementMethod, amount: settlementAmount }] : [],
           receivedBy: actorId, receivedByName: actorName, tenantId, reason: correction.reason
         });
-        sessionModel.updateSession(sessionId, {
+        await sessionModel.updateSession(sessionId, {
           correctedBillTotal: correction.correctedGrandTotal,
           amountCollected: settlementAmount,
           correctionId: correction.id,
@@ -1695,7 +1695,7 @@ export class CashierWorkspaceView {
         const reason = prompt('Enter reason for recalling bill to Waiter:', 'Item order modification required');
         if (reason === null) return;
 
-        const res = sessionStateMachine.recallBill(this.selectedSessionId, reason, 'CASHIER');
+        const res = await sessionStateMachine.recallBill(this.selectedSessionId, reason, 'CASHIER');
         if (res && res.success) {
           alert(`↩ Bill for Session ${this.selectedSessionId} recalled to Waiter console! Session state updated to WAITER_REVISION_REQUIRED.`);
           const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
@@ -1857,7 +1857,7 @@ export class CashierWorkspaceView {
           });
         }
         try {
-          billRevisionModel.createRevision({
+          await billRevisionModel.createRevision({
             sessionId, tableNumber: latest.tableNumber, tableCode: latest.tableCode,
             items: latest.items || [], subtotal: gross, discountRecords: records,
             waiterId: latest.waiterId, waiterName: latest.waiterName,
@@ -2222,7 +2222,7 @@ export class CashierWorkspaceView {
           tenantId: tenant.tenantId
         });
         await sessionStateMachine.transitionMilestone(sessionId, SessionMilestones.PAYMENT_RECEIVED);
-        sessionModel.updateSession(sessionId, { billStatus: 'PAID', paymentStatus: 'SETTLED', settlementType: 'COMPLIMENTARY', complimentaryAmount: amount, amountCollected: 0 });
+        await sessionModel.updateSession(sessionId, { billStatus: 'PAID', paymentStatus: 'SETTLED', settlementType: 'COMPLIMENTARY', complimentaryAmount: amount, amountCollected: 0 });
         tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
         platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
         alert('Complimentary settlement recorded. The invoice value is preserved; no payment was recorded.');
@@ -2307,7 +2307,7 @@ export class CashierWorkspaceView {
           tableStateMachine.transitionTableState(tableNo, PhysicalTableStates.PAID_CLEARING);
           platformEventBus.publish('table:state:changed', { tableNumber: tableNo, newState: PhysicalTableStates.PAID_CLEARING, sessionId });
         }
-        sessionModel.updateSession(sessionId, {
+        await sessionModel.updateSession(sessionId, {
           billStatus: financiallySettled ? 'PAID' : 'PARTIALLY_PAID',
           paymentStatus: totalWaived > 0 && financiallySettled ? 'SETTLED_WITH_WAIVER' : (financiallySettled ? 'SETTLED' : 'PARTIALLY_PAID'),
           amountCollected: totalCollected, waivedAmount: totalWaived, outstandingAmount: remainingBalance
