@@ -307,3 +307,155 @@ $function$;
 
 revoke all on function public.rpc_anchor_create_bill_revision(text, text, text, jsonb) from public, anon;
 grant execute on function public.rpc_anchor_create_bill_revision(text, text, text, jsonb) to authenticated;
+
+
+-- One transaction for tender, payment-to-invoice links, bill revision status,
+-- session settlement status, and an open cashier register sale posting.
+create or replace function public.rpc_anchor_settle_payment(
+  p_tenant_id text,
+  p_session_id text,
+  p_invoice_number text,
+  p_amount numeric,
+  p_payment_method text default 'CASH',
+  p_correlation_id text default null,
+  p_payload jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_payment jsonb;
+  v_revision public.bill_revisions%rowtype;
+  v_session public.table_sessions%rowtype;
+  v_revision_id text := nullif(p_payload ->> 'revisionId', '');
+  v_total_paid numeric(14,2);
+  v_total_waived numeric(14,2);
+  v_payable numeric(14,2);
+  v_status text;
+  v_settlement_type text;
+  v_outstanding numeric(14,2);
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then
+    raise exception 'TENANT_SCOPE_MISMATCH';
+  end if;
+  if p_session_id is null or p_session_id = '' or v_revision_id is null then
+    raise exception 'PAYMENT_SESSION_AND_REVISION_REQUIRED';
+  end if;
+  if coalesce(p_amount, 0) <= 0 then raise exception 'PAYMENT_AMOUNT_MUST_BE_POSITIVE'; end if;
+
+  -- This existing RPC enforces tenant scope and payment correlation idempotency.
+  v_payment := public.rpc_record_payment(
+    p_tenant_id, p_session_id, p_invoice_number, p_amount,
+    p_payment_method, p_correlation_id, p_payload
+  );
+
+  select r.* into v_revision
+  from public.bill_revisions r
+  where r.id = v_revision_id and r.tenant_id = v_tenant and r.session_id = p_session_id
+  for update;
+  if not found then raise exception 'PAYMENT_BILL_REVISION_NOT_FOUND'; end if;
+
+  select coalesce(sum(p.amount), 0)::numeric(14,2)
+    into v_total_paid
+  from public.payments p
+  where p.tenant_id = v_tenant and p.session_id = p_session_id and p.status = 'SETTLED';
+
+  select coalesce(sum(w.amount), 0)::numeric(14,2)
+    into v_total_waived
+  from public.commercial_waivers w
+  where w.tenant_id = v_tenant and w.session_id = p_session_id and w.waiver_status = 'RECORDED';
+
+  v_payable := round(coalesce(v_revision.grand_total, 0), 2);
+  v_outstanding := greatest(0, round(v_payable - v_total_paid - v_total_waived, 2));
+  if v_total_paid + 0.01 >= v_payable then
+    v_status := 'PAID';
+    v_settlement_type := 'PAYMENT';
+  elsif v_total_paid + v_total_waived + 0.01 >= v_payable and v_total_waived > 0 then
+    v_status := 'SETTLED_WITH_WAIVER';
+    v_settlement_type := 'PARTIAL_PAYMENT_PLUS_WAIVER';
+  elsif v_total_paid > 0 then
+    v_status := 'PARTIALLY_PAID';
+    v_settlement_type := 'UNSETTLED';
+  else
+    v_status := 'UNPAID';
+    v_settlement_type := 'UNSETTLED';
+  end if;
+
+  update public.bill_revisions r
+  set payment_status = v_status,
+      data = coalesce(r.data, '{}'::jsonb) || pg_catalog.jsonb_build_object(
+        'paymentStatus', v_status,
+        'payment_status', v_status,
+        'settledAmount', v_total_paid,
+        'settled_amount', v_total_paid,
+        'amountCollected', v_total_paid,
+        'amount_collected', v_total_paid,
+        'waivedAmount', v_total_waived,
+        'waived_amount', v_total_waived,
+        'outstandingAmount', v_outstanding,
+        'settlementType', v_settlement_type,
+        'status', case when v_status in ('PAID','SETTLED_WITH_WAIVER') then 'PAID' else v_status end
+      ),
+      updated_at = pg_catalog.now()
+  where r.id = v_revision_id and r.tenant_id = v_tenant;
+
+  select s.* into v_session
+  from public.table_sessions s
+  where s.id = p_session_id and s.tenant_id = v_tenant
+  for update;
+  if not found then raise exception 'PAYMENT_TABLE_SESSION_NOT_FOUND'; end if;
+
+  update public.table_sessions s
+  set bill_status = case when v_status in ('PAID','SETTLED_WITH_WAIVER') then 'PAID' else 'PARTIALLY_PAID' end,
+      status = case when v_status in ('PAID','SETTLED_WITH_WAIVER') then 'PAYMENT_RECEIVED' else s.status end,
+      data = coalesce(s.data, '{}'::jsonb) || pg_catalog.jsonb_build_object(
+        'billStatus', case when v_status in ('PAID','SETTLED_WITH_WAIVER') then 'PAID' else 'PARTIALLY_PAID' end,
+        'paymentStatus', v_status,
+        'settlementType', v_settlement_type,
+        'amountCollected', v_total_paid,
+        'waivedAmount', v_total_waived,
+        'outstandingAmount', v_outstanding
+      ),
+      updated_at = pg_catalog.now()
+  where s.id = p_session_id and s.tenant_id = v_tenant
+  returning * into v_session;
+
+  -- Mirror the same idempotent sale into CASHIER-01 when a restaurant drawer is open.
+  insert into public.register_transactions (
+    id, tenant_id, register_id, business_unit, transaction_type,
+    payment_method, amount, reference_type, reference_id,
+    correlation_id, performed_by, occurred_at, data
+  )
+  select
+    'rt_' || pg_catalog.replace(pg_catalog.gen_random_uuid()::text, '-', ''),
+    v_tenant, cr.register_id, 'RESTAURANT', 'SALE',
+    pg_catalog.upper(coalesce(nullif(p_payment_method, ''), 'CASH')),
+    p_amount, 'INVOICE', coalesce(nullif(p_invoice_number, ''), ''),
+    p_correlation_id, coalesce(nullif(p_payload ->> 'receivedByName', ''), 'Cashier'),
+    pg_catalog.now(),
+    p_payload || pg_catalog.jsonb_build_object('transactionType','SALE','correlationId',p_correlation_id,'referenceId',p_invoice_number)
+  from public.cash_registers cr
+  where cr.tenant_id = v_tenant and cr.register_id = 'CASHIER-01'
+    and cr.business_unit = 'RESTAURANT' and cr.status = 'OPEN'
+    and p_correlation_id is not null and p_correlation_id <> ''
+  on conflict (tenant_id, correlation_id, register_id, transaction_type) do nothing;
+
+  return pg_catalog.jsonb_build_object(
+    'success', true,
+    'payment', v_payment,
+    'revision', pg_catalog.to_jsonb(v_revision),
+    'session', pg_catalog.to_jsonb(v_session),
+    'paymentStatus', v_status,
+    'settlementType', v_settlement_type,
+    'settledAmount', v_total_paid,
+    'waivedAmount', v_total_waived,
+    'outstandingAmount', v_outstanding
+  );
+end;
+$function$;
+
+revoke all on function public.rpc_anchor_settle_payment(text, text, text, numeric, text, text, jsonb) from public, anon;
+grant execute on function public.rpc_anchor_settle_payment(text, text, text, numeric, text, text, jsonb) to authenticated;
