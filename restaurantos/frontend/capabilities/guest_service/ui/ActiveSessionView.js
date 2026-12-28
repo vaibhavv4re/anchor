@@ -331,7 +331,9 @@ export class ActiveSessionView {
             ticketId: btn.dataset.ticketId,
             destinationSessionId,
             reason,
-            tenantId
+            tenantId,
+            operationId: billOperationId,
+            correlationId: billOperationId
           });
           close();
           if (!result || !result.success) {
@@ -719,6 +721,10 @@ export class ActiveSessionView {
         }
 
         let rev;
+        const billOperationKey = `anchor:pending-bill-revision:${this.sessionId}`;
+        const billOperationId = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(billOperationKey))
+          || ('BILLREV-' + this.sessionId + '-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)));
+        if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(billOperationKey, billOperationId);
         try {
           rev = await billRevisionModel.createRevision({
             sessionId: this.sessionId,
@@ -734,6 +740,7 @@ export class ActiveSessionView {
           return;
         }
 
+        if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(billOperationKey);
         const milestone = await sessionStateMachine.transitionMilestone(this.sessionId, SessionMilestones.BILL_GENERATED);
         if (!milestone?.success) { alert(milestone?.error || 'Session status was not saved to Supabase. Refresh and verify before continuing.'); return; }
         tableStateMachine.transitionTableState(projection.tableNumber, PhysicalTableStates.PAYMENT_PENDING);
