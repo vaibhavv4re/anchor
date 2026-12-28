@@ -308,6 +308,55 @@ class CashRegisterModel {
     return txn;
   }
 
+  async registerSaleAuthoritative(opts = {}, session = null) {
+    const dg = typeof window !== 'undefined' ? window.__APP__?.platform?.dataGateway : null;
+    if (!dg?.authoritativeMode) throw new Error('AUTHORITATIVE_DATA_GATEWAY_REQUIRED');
+    const tenantId = this._getTenantId(opts.tenantId || (session && session.tenantId));
+    await dg.getCollection('cash_registers', tenantId);
+    await dg.getCollection('register_transactions', tenantId);
+    const { businessUnit, registerId } = this._ctx(opts, session);
+    const open = this.getCurrentRegister(tenantId, registerId, businessUnit);
+    if (!open) return null;
+    const amount = Math.abs(parseFloat(opts.amount) || 0);
+    if (amount <= 0) return null;
+    const correlationId = opts.correlationId || opts.correlation_id;
+    if (!correlationId) throw new Error('REGISTER_SALE_CORRELATION_REQUIRED');
+    const duplicate = this._txns(tenantId, registerId, businessUnit).find(row =>
+      String(this._field(row, 'correlationId', 'correlation_id') || '') === String(correlationId)
+      && String(this._field(row, 'transactionType', 'transaction_type') || '').toUpperCase() === 'SALE');
+    if (duplicate) return duplicate;
+    const paymentMethod = String(opts.paymentMethod || opts.payment_method || 'CASH').toUpperCase();
+    const operatorName = opts.performedBy || opts.operatorName || (session && (session.employeeName || session.name)) || open.operatorName || 'Operator';
+    const referenceId = opts.referenceId || opts.invoiceNumber || opts.invoice_number || '';
+    const occurredAt = new Date().toISOString();
+    const txn = {
+      id: 'rt-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : Math.random().toString(36).slice(2)),
+      tenantId, tenant_id: tenantId, registerId, register_id: registerId,
+      businessUnit, business_unit: businessUnit,
+      transactionType: 'SALE', transaction_type: 'SALE',
+      paymentMethod, payment_method: paymentMethod, amount,
+      referenceType: opts.referenceType || 'INVOICE', reference_type: opts.referenceType || 'INVOICE',
+      referenceId, reference_id: referenceId,
+      correlationId, correlation_id: correlationId,
+      performedBy: operatorName, performed_by: operatorName,
+      occurredAt, occurred_at: occurredAt, createdAt: occurredAt
+    };
+    try {
+      const saved = await dg.create('register_transactions', txn);
+      platformEventBus.publish('register:cash', { businessUnit, registerId, direction: 'SALE', amount, paymentMethod, timestamp: occurredAt, serverPersisted: true });
+      return saved || txn;
+    } catch (error) {
+      // Unique DB key (tenant, correlation, register, type) is the final
+      // idempotency barrier when the server committed but the response was lost.
+      await dg.getCollection('register_transactions', tenantId);
+      const committed = this._txns(tenantId, registerId, businessUnit).find(row =>
+        String(this._field(row, 'correlationId', 'correlation_id') || '') === String(correlationId)
+        && String(this._field(row, 'transactionType', 'transaction_type') || '').toUpperCase() === 'SALE');
+      if (committed) return committed;
+      throw error;
+    }
+  }
+
   /**
    * Append a signed till adjustment when an issued invoice's payment ledger is
    * corrected. Positive adds to takings; negative removes the overstated tender.
