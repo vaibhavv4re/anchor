@@ -285,13 +285,15 @@ export function createLocalApi(database, { realtime = null } = {}) {
     if(request.method==="GET"&&url.pathname==="/api/me")
       return send(response,200,{staff:{id:actor.staff_id,name:actor.name,roleId:actor.role_id,workspace:actor.workspace},tenantId:actor.tenant_id});
     if(request.method==="GET"&&url.pathname==="/api/floor"){
+      const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
+      const pageSize = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("pageSize") || "200", 10) || 200));
       const [areas,tables,sessions,allSessions]=await Promise.all([
         database.query("SELECT id,area_code,area_name,area_type,pricing_mode FROM anchor_local_dining_areas WHERE tenant_id=$1 AND status='ACTIVE' ORDER BY sort_order,area_name",[actor.tenant_id]),
         database.query("SELECT id,area_id,table_code,table_number,seats,shape FROM anchor_local_tables WHERE tenant_id=$1 AND status='ACTIVE' ORDER BY area_id,sort_order,table_code",[actor.tenant_id]),
         database.query("SELECT id,table_id,table_code,table_number,status,bill_status,pricing_mode,waiter_id,waiter_name,guest_count,data,opened_at FROM anchor_local_table_sessions WHERE tenant_id=$1 AND status NOT IN ('CLOSED','CANCELLED','ARCHIVED') ORDER BY opened_at",[actor.tenant_id]),
-        database.query("SELECT id,table_id,table_code,table_number,status,bill_status,pricing_mode,waiter_id,waiter_name,guest_count,data,opened_at,closed_at FROM anchor_local_table_sessions WHERE tenant_id=$1 ORDER BY opened_at DESC LIMIT 300",[actor.tenant_id])
+        database.query("SELECT id,table_id,table_code,table_number,status,bill_status,pricing_mode,waiter_id,waiter_name,guest_count,data,opened_at,closed_at FROM anchor_local_table_sessions WHERE tenant_id=$1 ORDER BY opened_at DESC,id DESC LIMIT $2 OFFSET $3",[actor.tenant_id,pageSize+1,(page-1)*pageSize])
       ]);
-      return send(response,200,{areas:areas.rows,tables:tables.rows,sessions:sessions.rows,allSessions:allSessions.rows});
+      return send(response,200,{areas:areas.rows,tables:tables.rows,sessions:sessions.rows,allSessions:allSessions.rows.slice(0,pageSize),page,pageSize,hasMore:{allSessions:allSessions.rows.length>pageSize}});
     }
     if(request.method==="GET"&&url.pathname==="/api/menu"){
       const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
