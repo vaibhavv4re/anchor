@@ -366,7 +366,10 @@ export class BarDisplaySystemView {
         botTickets.push({
           ...t,
           ticketId: t.ticketId || t.id,
-          tableNumber: t.tableNumber || t.tableCode || 'Bar Counter',
+          // BDS is a user-facing surface: show the configured table code,
+          // never the internal/global numeric tableNumber when both exist.
+          tableCode: t.tableCode || t.table_code || null,
+          tableNumber: t.tableCode || t.table_code || t.tableNumber || t.table_number || 'Bar Counter',
           timeElapsedMin: mins,
           agingTier: this.getAgingTier(mins)
         });
@@ -522,7 +525,7 @@ export class BarDisplaySystemView {
     const bumpRecord = {
       ticketId: ticket.ticketId || ticket.id,
       orderNumber: ticket.orderNumber || ticket.orderId || ticket.id,
-      tableNumber: ticket.tableNumber || 'Bar Counter',
+      tableNumber: ticket.tableCode || ticket.table_code || ticket.tableNumber || ticket.table_number || 'Bar Counter',
       items: (ticket.items || []).map(i => ({ name: i.name || i.itemName, quantity: i.quantity || 1 })),
       servedAt: new Date().toISOString()
     };
