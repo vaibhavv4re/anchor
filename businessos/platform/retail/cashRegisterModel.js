@@ -212,6 +212,7 @@ class CashRegisterModel {
       await dg.getCollection('cash_registers', tenantId);
       persisted = await dg.getById('cash_registers', payload.register.id, tenantId);
       if (!persisted) throw new Error('REGISTER_OPEN_COMMITTED_BUT_NOT_READABLE');
+      persisted.idempotentReplay = payload.idempotentReplay === true;
       this._clearOperationId(operationKey);
     } else {
       offlineStore.appendItem('cash_registers', rec);
