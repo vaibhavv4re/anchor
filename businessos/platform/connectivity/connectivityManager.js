@@ -283,6 +283,9 @@ export class ConnectivityManager {
   }
 
   notifySyncStart() {
+    // Offline replay is disabled in the authoritative branch; a live Supabase
+    // read is connectivity, not a queued background sync operation.
+    return;
     if (this.networkState === NetworkStates.ONLINE) {
       this.syncState = SyncStates.SYNCING;
       this._notifyListeners(PlatformEventTypes.SYNC_STATUS_CHANGED);
@@ -291,6 +294,12 @@ export class ConnectivityManager {
 
   notifySyncComplete(opts = {}) {
     const { success = true, timestamp = null, pendingCount = 0 } = opts;
+    this.syncState = SyncStates.IDLE;
+    this.dataSource = this.networkState === NetworkStates.ONLINE ? DataSources.SUPABASE : DataSources.LOCAL_CACHE;
+    this.pendingSyncCount = 0;
+    if (timestamp) this.lastCloudSyncTimestamp = timestamp;
+    this._notifyListeners();
+    return;
 
     if (this.networkState === NetworkStates.OFFLINE) {
       this.syncState = SyncStates.IDLE;
@@ -311,8 +320,11 @@ export class ConnectivityManager {
   }
 
   notifySyncError(err = null) {
-    this.syncState = SyncStates.SYNC_ATTENTION;
-    this._notifyListeners(PlatformEventTypes.SYNC_STATUS_CHANGED);
+    this.supabaseApiState = 'DEGRADED';
+    this.lastOperationError = String(err?.message || err || 'Supabase request failed').slice(0, 300);
+    this.lastOperationAt = new Date().toISOString();
+    this.syncState = SyncStates.IDLE;
+    this._notifyListeners(PlatformEventTypes.CONNECTIVITY_CHANGED);
   }
 
   setPendingSyncCount(count) {
