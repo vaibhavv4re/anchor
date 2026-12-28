@@ -50,6 +50,8 @@ export class CashierEmergencyBillModal {
     this.onClose = onClose;
     this.onCreated = onCreated;
     this.root = null;
+    this.sessionOperationId = 'CASHIER-EMERGENCY-' + (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
+    this.sessionId = null;
     this.items = [];
     this.domain = 'FOOD';
     this.category = 'ALL';
@@ -196,11 +198,20 @@ export class CashierEmergencyBillModal {
       const table=tables.find(t=>t.id===this.selectedTableId);
       const employee=employees.find(e=>e.id===this.selectedEmployeeId);
       if(!table||!employee) throw new Error('The selected table or employee is no longer available. Refresh and retry.');
-      const existing=sessionModel.getActiveSessionForTable(table.id);
-      if(existing) throw new Error(`Table ${table.tableCode} already has an active session (${existing.id}). Use Edit Bill or Recall Bill for that session; emergency billing will not overwrite it.`);
       const tenant=tenantModel.getPrimaryTenant()||{};
       const tenantId=tenant.tenantId||tenant.tenant_id||null;
-      const session=await sessionModel.createSession({tableNumber:table.tableNumber,guestCount:1,assignedWaiterId:employee.id,tenantId,guestNotes:'Cashier emergency/manual bill; no waiter order or kitchen ticket.'});
+      const dg=typeof window!=='undefined'?window.__APP__?.platform?.dataGateway:null;
+      let session=this.sessionId&&dg?.authoritativeMode?await dg.getById('table_sessions',this.sessionId,tenantId):null;
+      if(!session&&dg?.authoritativeMode){
+        await dg.getCollection('table_sessions',tenantId);
+        session=(offlineStore.getCollection('table_sessions')||[]).find(row=>(row.operationId||row.operation_id)===this.sessionOperationId)||null;
+      }
+      if(!session){
+        const existing=sessionModel.getActiveSessionForTable(table.id,tenantId);
+        if(existing) throw new Error(`Table ${table.tableCode} already has an active session (${existing.id}). Use Edit Bill or Recall Bill for that session; emergency billing will not overwrite it.`);
+        session=await sessionModel.createSession({tableNumber:table.tableNumber,guestCount:1,assignedWaiterId:employee.id,tenantId,guestNotes:'Cashier emergency/manual bill; no waiter order or kitchen ticket.',operationId:this.sessionOperationId});
+      }
+      this.sessionId=session.id||session.sessionId;
       await sessionModel.updateSession(session.id,{assignedWaiterName:employee.name,createdByRole:'CASHIER',billingSource:'CASHIER_EMERGENCY',noKitchenProduction:true,noInventoryConsumption:true},tenantId);
       const items=this.items.map(i=>({...i,lineTotal:Math.round(i.price*i.quantity*100)/100,priceOverride:i.price!==i.originalPrice?{originalPrice:i.originalPrice,overriddenPrice:i.price,overriddenByRole:'CASHIER',overriddenAt:new Date().toISOString()}:null}));
       const revision=await billRevisionModel.createRevision({sessionId:session.id,tableNumber:table.tableNumber,tableCode:table.tableCode,items,subtotal:items.reduce((s,i)=>s+i.lineTotal,0),waiterId:employee.id,waiterName:employee.name,tenantId,billingSource:'CASHIER_EMERGENCY',createdByRole:'CASHIER',createdById:this.selectedEmployeeId,createdByName:employee.name,operationId:this.sessionOperationId+'-BILL',correlationId:this.sessionOperationId+'-BILL'});
