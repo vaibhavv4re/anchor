@@ -60,7 +60,7 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
 
   assert.match(m019, /CREATE TABLE IF NOT EXISTS anchor_local_offers\b/);
   assert.match(m019, /trg_anchor_sync_outbox ON anchor_local_offers/);
-  for (const table of ["anchor_local_orders", "anchor_local_tickets", "anchor_local_bill_revisions", "anchor_local_payments", "anchor_local_invoices", "anchor_local_operational_records", "anchor_local_table_sessions"]) {
+  for (const table of ["anchor_local_orders", "anchor_local_tickets", "anchor_local_bill_revisions", "anchor_local_payments", "anchor_local_invoices", "anchor_local_operational_records", "anchor_local_table_sessions", "anchor_local_menu_items"]) {
     assert.match(m020, new RegExp(`ON\\s+${table}\\b`));
   }
 });
