@@ -219,18 +219,9 @@ export class LanDataAdapter {
       case 'bill_revisions': return this._listAllPages('/api/orders', 'billRevisions', 'billRevisions');
       case 'payments': return this._listAllPages('/api/orders', 'payments', 'payments');
       case 'invoices': return this._listAllPages('/api/invoices', 'invoices', 'invoices');
-      case 'cash_registers': {
-        const data = await this._request('GET', '/api/registers');
-        return data.cashRegisters || [];
-      }
-      case 'register_transactions': {
-        const data = await this._request('GET', '/api/registers');
-        return data.registerTransactions || [];
-      }
-      case 'session_audit_logs': {
-        const data = await this._request('GET', '/api/session-audit-logs');
-        return data.logs || [];
-      }
+      case 'cash_registers': return this._listAllPages('/api/registers', 'cashRegisters', 'cashRegisters');
+      case 'register_transactions': return this._listAllPages('/api/registers', 'registerTransactions', 'registerTransactions');
+      case 'session_audit_logs': return this._listAllPages('/api/session-audit-logs', 'logs', 'logs');
       case 'sessions':
       case 'menu_catalog':
         return [];
