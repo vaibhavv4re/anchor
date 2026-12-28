@@ -626,7 +626,7 @@ export class WaiterWorkspaceView {
     const drawerMount = mount.querySelector('#waiter-pos-menu-drawer-mount');
     const select = mount.querySelector('#pos-menu-table-select');
     if (select) {
-      select.addEventListener('change', () => {
+      select.addEventListener('change', async () => {
         const value = select.value;
         if (!value) {
           this.posMenuSessionId = null;
@@ -650,10 +650,9 @@ export class WaiterWorkspaceView {
             return;
           }
           const guestCount = Math.max(1, Math.min(50, parseInt(guestInput, 10) || 2));
-          const created = sessionModel.createSession({
-            tableNumber: table.tableNumber, guestCount,
-            assignedWaiterId: waiterId, tenantId
-          });
+          let created;
+          try { created = await sessionModel.createSession({ tableNumber: table.tableNumber, guestCount, assignedWaiterId: waiterId, tenantId }); }
+          catch (error) { this.toastManager.showToast({ type: 'error', title: 'Session not saved', message: error?.message || String(error) }); return; }
           this.posMenuSessionId = created.id || created.sessionId;
           this.posMenuDraftItems = [];
         }
@@ -692,7 +691,7 @@ export class WaiterWorkspaceView {
         const close = () => overlay.remove();
         dialog.querySelector('#pos-new-session-cancel').addEventListener('click', close);
         overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
-        dialog.querySelector('#pos-new-session-confirm').addEventListener('click', () => {
+        dialog.querySelector('#pos-new-session-confirm').addEventListener('click', async () => {
           const table = tableMasterModel.getTableMaster(dialog.querySelector('#pos-new-session-table').value);
           const guests = Math.max(1, Math.min(50, parseInt(dialog.querySelector('#pos-new-session-guests').value, 10) || 2));
           if (!table || sessionModel.getActiveSessionForTable(table.id, tenantId)
@@ -702,7 +701,9 @@ export class WaiterWorkspaceView {
             this.renderPosMenuView(mount, waiterName, waiterId, tenantId, session);
             return;
           }
-          const created = sessionModel.createSession({ tableNumber: table.tableNumber, guestCount: guests, assignedWaiterId: waiterId, tenantId });
+          let created;
+          try { created = await sessionModel.createSession({ tableNumber: table.tableNumber, guestCount: guests, assignedWaiterId: waiterId, tenantId }); }
+          catch (error) { this.toastManager.showToast({ type: 'error', title: 'Session not saved', message: error?.message || String(error) }); return; }
           this.posMenuSessionId = created.id || created.sessionId;
           this.posMenuDraftItems = [];
           close();
