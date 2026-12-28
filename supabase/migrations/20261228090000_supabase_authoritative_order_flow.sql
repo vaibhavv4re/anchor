@@ -791,3 +791,235 @@ revoke all on function public.rpc_issue_invoice(text,text,text,text,jsonb) from 
 grant execute on function public.rpc_issue_invoice(text,text,text,text,jsonb) to authenticated;
 revoke all on function public.rpc_issue_split_invoices(text,text,text,jsonb,jsonb) from public, anon;
 grant execute on function public.rpc_issue_split_invoices(text,text,text,jsonb,jsonb) to authenticated;
+
+
+-- Atomic invoice issuance + bill revision status.
+create or replace function public.rpc_anchor_issue_invoice(
+  p_tenant_id text,
+  p_session_id text,
+  p_series text,
+  p_financial_year text,
+  p_payload jsonb
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_result jsonb;
+  v_invoice_number text;
+  v_revision_id text := nullif(p_payload ->> 'revisionId','');
+  v_revision public.bill_revisions%rowtype;
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then raise exception 'TENANT_SCOPE_MISMATCH'; end if;
+  if p_session_id is null or p_session_id = '' then raise exception 'INVOICE_SESSION_REQUIRED'; end if;
+
+  v_result := public.rpc_issue_invoice(p_tenant_id,p_session_id,p_series,p_financial_year,p_payload);
+  if coalesce((v_result ->> 'success')::boolean,false) is not true then raise exception 'INVOICE_ISSUE_FAILED'; end if;
+  v_invoice_number := coalesce(v_result ->> 'invoiceNumber',v_result ->> 'invoice_number');
+  if v_invoice_number is null then raise exception 'INVOICE_NUMBER_MISSING_FROM_RPC'; end if;
+
+  if v_revision_id is null then
+    select r.id into v_revision_id from public.bill_revisions r
+    where r.tenant_id = v_tenant and r.session_id = p_session_id
+    order by r.revision_number desc limit 1;
+  end if;
+  if v_revision_id is not null then
+    update public.bill_revisions r
+    set revision_status = 'ACCEPTED',
+        invoice_status = 'ISSUED',
+        data = coalesce(r.data,'{}'::jsonb) || pg_catalog.jsonb_build_object(
+          'revisionStatus','ACCEPTED','invoiceStatus','ISSUED','invoiceNumber',v_invoice_number,
+          'invoice_number',v_invoice_number,'status','ISSUED'
+        ),
+        updated_at = pg_catalog.now()
+    where r.id = v_revision_id and r.tenant_id = v_tenant and r.session_id = p_session_id
+    returning * into v_revision;
+    if not found then raise exception 'INVOICE_BILL_REVISION_NOT_FOUND'; end if;
+  end if;
+  return pg_catalog.jsonb_build_object('success',true,'invoiceNumber',v_invoice_number,'invoiceId',v_result ->> 'id','invoice',v_result,'revision',pg_catalog.to_jsonb(v_revision));
+end;
+$function$;
+
+revoke all on function public.rpc_anchor_issue_invoice(text,text,text,text,jsonb) from public, anon;
+grant execute on function public.rpc_anchor_issue_invoice(text,text,text,text,jsonb) to authenticated;
+
+-- Atomic complimentary settlement, with an idempotency key separate from the
+-- immutable revision-creation operation key.
+alter table public.bill_revisions add column if not exists settlement_operation_id text;
+create unique index if not exists bill_revisions_tenant_settlement_operation_uq
+  on public.bill_revisions(tenant_id,settlement_operation_id)
+  where settlement_operation_id is not null;
+
+create or replace function public.rpc_anchor_settle_complimentary(
+  p_tenant_id text,
+  p_session_id text,
+  p_revision_id text,
+  p_operation_id text,
+  p_amount numeric,
+  p_reason text,
+  p_actor_id text,
+  p_actor_name text
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_revision public.bill_revisions%rowtype;
+  v_session public.table_sessions%rowtype;
+  v_now timestamptz := pg_catalog.now();
+  v_fingerprint text := pg_catalog.md5(pg_catalog.concat_ws('|',p_revision_id,p_amount,p_reason,p_actor_id,p_actor_name));
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then raise exception 'TENANT_SCOPE_MISMATCH'; end if;
+  if p_operation_id is null or p_operation_id = '' or p_reason is null or pg_catalog.btrim(p_reason) = '' then raise exception 'COMPLIMENTARY_REASON_AND_IDEMPOTENCY_REQUIRED'; end if;
+
+  select r.* into v_revision from public.bill_revisions r
+  where r.id = p_revision_id and r.tenant_id = v_tenant and r.session_id = p_session_id for update;
+  if not found then raise exception 'BILL_REVISION_NOT_FOUND'; end if;
+  if v_revision.settlement_operation_id = p_operation_id then
+    if v_revision.data ->> 'complimentaryOperationFingerprint' is distinct from v_fingerprint then raise exception 'COMPLIMENTARY_IDEMPOTENCY_KEY_REUSED'; end if;
+    select s.* into v_session from public.table_sessions s where s.id = p_session_id and s.tenant_id = v_tenant;
+    return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',true,'revision',pg_catalog.to_jsonb(v_revision),'session',pg_catalog.to_jsonb(v_session));
+  end if;
+  if v_revision.invoice_status <> 'ISSUED' then raise exception 'OFFICIAL_INVOICE_REQUIRED'; end if;
+  if v_revision.payment_status in ('PAID','SETTLED_WITH_WAIVER') then raise exception 'BILL_ALREADY_SETTLED'; end if;
+  if p_amount is null or p_amount <= 0 or round(p_amount,2) <> round(v_revision.grand_total,2) then raise exception 'COMPLIMENTARY_AMOUNT_MUST_MATCH_BILL_TOTAL'; end if;
+
+  update public.bill_revisions r
+  set settlement_operation_id = p_operation_id,
+      payment_status = 'PAID',
+      data = coalesce(r.data,'{}'::jsonb) || pg_catalog.jsonb_build_object(
+        'settlementOperationId',p_operation_id,'complimentaryOperationFingerprint',v_fingerprint,
+        'settlementType','COMPLIMENTARY','settlement_type','COMPLIMENTARY',
+        'complimentaryAmount',p_amount,'complimentary_amount',p_amount,
+        'amountCollected',0,'amount_collected',0,
+        'complimentaryReason',p_reason,'complimentary_reason',p_reason,
+        'complimentaryById',p_actor_id,'complimentary_by_id',p_actor_id,
+        'complimentaryByName',p_actor_name,'complimentary_by_name',p_actor_name,
+        'complimentaryAt',v_now,'complimentary_at',v_now,
+        'paymentStatus','PAID','status','PAID'
+      ),
+      updated_at = v_now
+  where r.id = p_revision_id and r.tenant_id = v_tenant returning * into v_revision;
+
+  update public.table_sessions s
+  set bill_status = 'PAID', status = 'PAYMENT_RECEIVED',
+      data = coalesce(s.data,'{}'::jsonb) || pg_catalog.jsonb_build_object(
+        'billStatus','PAID','paymentStatus','SETTLED','settlementType','COMPLIMENTARY',
+        'complimentaryAmount',p_amount,'amountCollected',0
+      ),
+      version = s.version + 1, updated_at = v_now
+  where s.id = p_session_id and s.tenant_id = v_tenant returning * into v_session;
+  if not found then raise exception 'TABLE_SESSION_NOT_FOUND'; end if;
+  return pg_catalog.jsonb_build_object('success',true,'idempotentReplay',false,'revision',pg_catalog.to_jsonb(v_revision),'session',pg_catalog.to_jsonb(v_session));
+end;
+$function$;
+
+revoke all on function public.rpc_anchor_settle_complimentary(text,text,text,text,numeric,text,text,text) from public, anon;
+grant execute on function public.rpc_anchor_settle_complimentary(text,text,text,text,numeric,text,text,text) to authenticated;
+
+-- Commercial waiver insertion and settlement projection in one transaction.
+create unique index if not exists commercial_waivers_tenant_operation_id_uq
+  on public.commercial_waivers(tenant_id, (data ->> 'operationId'))
+  where data ->> 'operationId' is not null;
+
+create or replace function public.rpc_anchor_record_commercial_waiver(
+  p_tenant_id text,
+  p_session_id text,
+  p_operation_id text,
+  p_payload jsonb
+)
+returns jsonb
+language plpgsql
+security invoker
+set search_path = ''
+as $function$
+declare
+  v_tenant text := public.jwt_tenant_id();
+  v_existing public.commercial_waivers%rowtype;
+  v_waiver public.commercial_waivers%rowtype;
+  v_revision public.bill_revisions%rowtype;
+  v_session public.table_sessions%rowtype;
+  v_paid numeric(14,2);
+  v_waived numeric(14,2);
+  v_amount numeric(14,2);
+  v_total numeric(14,2);
+  v_status text;
+  v_now timestamptz := pg_catalog.now();
+  v_id text;
+begin
+  if v_tenant is null or v_tenant = '' or p_tenant_id is distinct from v_tenant then raise exception 'TENANT_SCOPE_MISMATCH'; end if;
+  if p_session_id is null or p_operation_id is null or p_operation_id = '' or p_payload is null then raise exception 'INVALID_COMMERCIAL_WAIVER_REQUEST'; end if;
+  v_amount := round(coalesce(nullif(p_payload ->> 'amount','')::numeric,0),2);
+  if v_amount <= 0 then raise exception 'WAIVER_AMOUNT_MUST_BE_POSITIVE'; end if;
+
+  select r.* into v_revision from public.bill_revisions r
+  where r.tenant_id = v_tenant and r.session_id = p_session_id
+  order by r.revision_number desc limit 1 for update;
+  if not found or v_revision.invoice_status <> 'ISSUED' then raise exception 'ISSUED_BILL_REVISION_REQUIRED'; end if;
+
+  select w.* into v_existing from public.commercial_waivers w
+  where w.tenant_id = v_tenant and w.data ->> 'operationId' = p_operation_id limit 1;
+  if found then
+    v_waiver := v_existing;
+  else
+    select coalesce(sum(p.amount),0)::numeric(14,2) into v_paid
+    from public.payments p where p.tenant_id = v_tenant and p.session_id = p_session_id and p.status = 'SETTLED';
+    select coalesce(sum(w.amount),0)::numeric(14,2) into v_waived
+    from public.commercial_waivers w where w.tenant_id = v_tenant and w.session_id = p_session_id and w.waiver_status = 'RECORDED';
+    if v_paid + v_waived + v_amount > round(v_revision.grand_total,2) + 0.01 then raise exception 'WAIVER_EXCEEDS_OUTSTANDING_BALANCE'; end if;
+
+    v_id := coalesce(nullif(p_payload ->> 'id',''),'waiver_' || pg_catalog.replace(pg_catalog.gen_random_uuid()::text,'-',''));
+    insert into public.commercial_waivers(
+      id,tenant_id,session_id,bill_number,invoice_numbers,amount,reason,cashier_id,cashier_name,waiver_status,data,created_at
+    ) values (
+      v_id,v_tenant,p_session_id,nullif(p_payload ->> 'billNumber',''),
+      case when pg_catalog.jsonb_typeof(p_payload -> 'invoiceNumbers') = 'array' then array(select jsonb_array_elements_text(p_payload -> 'invoiceNumbers')) else '{}'::text[] end,
+      v_amount,coalesce(p_payload ->> 'reason',''),nullif(p_payload ->> 'cashierId',''),coalesce(nullif(p_payload ->> 'cashierName',''),'Cashier'),
+      'RECORDED',
+      p_payload || pg_catalog.jsonb_build_object('id',v_id,'tenantId',v_tenant,'tenant_id',v_tenant,'sessionId',p_session_id,'operationId',p_operation_id,'status','RECORDED'),
+      v_now
+    ) on conflict do nothing;
+
+    select w.* into v_waiver from public.commercial_waivers w
+    where w.tenant_id = v_tenant and w.data ->> 'operationId' = p_operation_id limit 1;
+  end if;
+
+  select coalesce(sum(p.amount),0)::numeric(14,2) into v_paid
+  from public.payments p where p.tenant_id = v_tenant and p.session_id = p_session_id and p.status = 'SETTLED';
+  select coalesce(sum(w.amount),0)::numeric(14,2) into v_waived
+  from public.commercial_waivers w where w.tenant_id = v_tenant and w.session_id = p_session_id and w.waiver_status = 'RECORDED';
+  v_total := round(v_revision.grand_total,2);
+  v_status := case when v_paid + 0.01 >= v_total then 'PAID'
+                   when v_paid + v_waived + 0.01 >= v_total then 'SETTLED_WITH_WAIVER'
+                   when v_paid > 0 then 'PARTIALLY_PAID' else 'UNPAID' end;
+
+  update public.bill_revisions r
+  set payment_status = v_status,
+      data = coalesce(r.data,'{}'::jsonb) || pg_catalog.jsonb_build_object(
+        'paymentStatus',v_status,'settledAmount',v_paid,'amountCollected',v_paid,
+        'waivedAmount',v_waived,'outstandingAmount',greatest(0,round(v_total-v_paid-v_waived,2)),
+        'settlementType',case when v_status = 'SETTLED_WITH_WAIVER' then 'PARTIAL_PAYMENT_PLUS_WAIVER' else 'UNSETTLED' end,
+        'status',case when v_status in ('PAID','SETTLED_WITH_WAIVER') then 'PAID' else v_status end
+      ),
+      updated_at = v_now
+  where r.id = v_revision.id and r.tenant_id = v_tenant returning * into v_revision;
+
+  update public.table_sessions s
+  set bill_status = case when v_status in ('PAID','SETTLED_WITH_WAIVER') then 'PAID' else 'PARTIALLY_PAID' end,
+      status = case when v_status in ('PAID','SETTLED_WITH_WAIVER') then 'PAYMENT_RECEIVED' else s.status end,
+      data = coalesce(s.data,'{}'::jsonb) || pg_catalog.jsonb_build_object('billStatus',case when v_status in ('PAID','SETTLED_WITH_WAIVER') then 'PAID' else 'PARTIALLY_PAID' end,'paymentStatus',v_status,'amountCollected',v_paid,'waivedAmount',v_waived,'outstandingAmount',greatest(0,round(v_total-v_paid-v_waived,2))),
+      version = s.version + 1, updated_at = v_now
+  where s.id = p_session_id and s.tenant_id = v_tenant returning * into v_session;
+
+  return pg_catalog.jsonb_build_object('success',true,'waiver',pg_catalog.to_jsonb(v_waiver),'revision',pg_catalog.to_jsonb(v_revision),'session',pg_catalog.to_jsonb(v_session),'paymentStatus',v_status,'settledAmount',v_paid,'waivedAmount',v_waived,'outstandingAmount',greatest(0,round(v_total-v_paid-v_waived,2)));
+end;
+$function$;
+
+revoke all on function public.rpc_anchor_record_commercial_waiver(text,text,text,jsonb) from public, anon;
+grant execute on function public.rpc_anchor_record_commercial_waiver(text,text,text,jsonb) to authenticated;
