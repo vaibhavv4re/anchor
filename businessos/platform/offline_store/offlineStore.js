@@ -56,6 +56,15 @@ class OfflineStore {
   constructor() {
     this.prefix = 'restaurant_os_v1_';
     this.memoryCache = new Map();
+    this._serverSnapshotWriteDepth = 0;
+    this.AUTHORITATIVE_COLLECTIONS = new Set([
+      'orders','tickets','table_sessions','invoices','payments','bill_revisions','commercial_waivers',
+      'cash_registers','register_transactions','cancellation_requests','prepared_item_holds',
+      'inventory','inventory_items','stock_balances','stock_movements','stock_operations','stock_counts',
+      'inventory_adjustments','purchase_orders','goods_receipts','supplier_invoices','supplier_payments',
+      'suppliers','supplier_catalog','kitchen_menu_items','menu_categories','menu_item_variants',
+      'tables_master','employees','roles','identities','configuration','devices','attendance'
+    ]);
     // Collections that must NEVER be length-capped: financial + journal rows
     // are append-only evidence and losing them is the core offline data-loss bug.
     this.NO_TRUNCATE = [
@@ -68,6 +77,45 @@ class OfflineStore {
     this._pendingIdb = new Map();
     this._initSeedData();
     this._bootstrapIndexedDb();
+  }
+
+  _isAuthoritativeMode() {
+    try { return typeof window !== 'undefined' && window.__APP__?.platform?.dataGateway?.authoritativeMode === true; }
+    catch (_) { return false; }
+  }
+
+  _assertLocalWriteAllowed(collection) {
+    if (this._isAuthoritativeMode() && this.AUTHORITATIVE_COLLECTIONS.has(collection) && this._serverSnapshotWriteDepth === 0) {
+      throw new Error('SUPABASE_REQUIRED: local mutation blocked for ' + collection + '. Use an acknowledged DataGateway operation.');
+    }
+  }
+
+  _withServerSnapshotWrite(callback) {
+    this._serverSnapshotWriteDepth += 1;
+    try { return callback(); }
+    finally { this._serverSnapshotWriteDepth -= 1; }
+  }
+
+  applyServerSnapshot(collection, data) {
+    return this._withServerSnapshotWrite(() => this.setCollection(collection, data));
+  }
+
+  applyServerCreate(collection, item) {
+    return this._withServerSnapshotWrite(() => this.appendItem(collection, item));
+  }
+
+  applyServerUpdate(collection, id, patch) {
+    return this._withServerSnapshotWrite(() => this.updateItem(collection, id, patch));
+  }
+
+  applyServerDelete(collection, id) {
+    return this._withServerSnapshotWrite(() => {
+      const list = this.getCollection(collection) || [];
+      const filtered = list.filter(row => !(row && (row.id === id || row.uuid === id || row.paymentId === id || row.sessionId === id || row.revisionId === id)));
+      if (filtered.length === list.length) return false;
+      this.setCollection(collection, filtered);
+      return true;
+    });
   }
 
   /**
@@ -101,6 +149,7 @@ class OfflineStore {
    * @param {any} data 
    */
   setCollection(collection, data) {
+    this._assertLocalWriteAllowed(collection);
     this.memoryCache.set(collection, data);
     // Durable write-behind to IndexedDB (Stage 2A). Best-effort and async so it
     // never blocks the synchronous read/write path the app relies on.
@@ -133,6 +182,7 @@ class OfflineStore {
    * @param {number} maxItems 
    */
   appendItem(collection, item, maxItems = 50) {
+    this._assertLocalWriteAllowed(collection);
     let list = this.getCollection(collection) || [];
     if (!Array.isArray(list)) list = [];
 
@@ -189,6 +239,7 @@ class OfflineStore {
    * @param {Object} patch
    */
   updateItem(collection, id, patch) {
+    this._assertLocalWriteAllowed(collection);
     const list = this.getCollection(collection);
     if (!Array.isArray(list) || !id) return null;
     const idx = list.findIndex(e => e && (e.id === id || e.uuid === id || e.paymentId === id ||
