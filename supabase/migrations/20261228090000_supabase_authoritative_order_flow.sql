@@ -1030,6 +1030,8 @@ grant execute on function public.rpc_anchor_record_commercial_waiver(text,text,t
 
 
 -- Cash drawer shift lifecycle is server-owned; one open shift per tenant/register.
+alter table public.register_transactions add column if not exists note text;
+
 alter table public.cash_registers add column if not exists operation_id text;
 create unique index if not exists cash_registers_tenant_operation_id_uq
   on public.cash_registers(tenant_id,operation_id) where operation_id is not null;
