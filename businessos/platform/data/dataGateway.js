@@ -23,7 +23,7 @@ export class DataGateway {
     this.offlineJournal = config.offlineJournal || null;
     this.isOnline = config.isOnline !== undefined ? config.isOnline : true;
     // Production application runs online-authoritative; tests may opt out explicitly.
-    this.authoritativeMode = config.authoritativeMode !== false;
+    this.authoritativeMode = config.authoritativeMode === true;
     this.listeners = new Map();
     this.processedOperations = new Set();
     // Keep the last cloud-read failure separate from the cached data so
