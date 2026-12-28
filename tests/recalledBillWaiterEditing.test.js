@@ -50,12 +50,12 @@ test('recalled bill resubmission rejects an empty bill and a non-recalled revisi
   });
 
   assert.equal(
-    billRevisionModel.resubmitRecalledRevision({ sessionId, tenantId, items: [{ name: 'Soup', price: 100, quantity: 1 }] }).error,
+    (await billRevisionModel.resubmitRecalledRevision({ sessionId, tenantId, items: [{ name: 'Soup', price: 100, quantity: 1 }] })).error,
     'NO_RECALLED_BILL_TO_EDIT'
   );
   await billRevisionModel.markRevisionRecalled(sessionId);
   assert.equal(
-    billRevisionModel.resubmitRecalledRevision({ sessionId, tenantId, items: [] }).error,
+    (await billRevisionModel.resubmitRecalledRevision({ sessionId, tenantId, items: [] })).error,
     'BILL_MUST_HAVE_AT_LEAST_ONE_ITEM'
   );
 });
