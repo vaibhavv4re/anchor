@@ -1269,10 +1269,15 @@ export class KitchenMenuView {
     }
 
     this.container.querySelectorAll('.btn-restore-dish').forEach(btn => {
-      btn.addEventListener('click', () => {
-        if (confirm('Reactivate this dish? Its existing variants, prices and recipe links will be preserved.')) {
-          kitchenMenuModel.restoreItem(btn.dataset.id);
+      btn.addEventListener('click', async () => {
+        if (!confirm('Reactivate this dish? Its existing variants, prices and recipe links will be preserved.')) return;
+        btn.disabled = true;
+        try {
+          await kitchenMenuModel.restoreItemAndSync(btn.dataset.id);
           this.updateContent();
+        } catch (error) {
+          btn.disabled = false;
+          alert(`Unable to reactivate dish in the LAN database: ${error.message || 'Unknown error'}`);
         }
       });
     });
