@@ -468,6 +468,8 @@ class BillRevisionModel {
     }
     const latest = this.getLatestRevisionForSession(sessionId, targetTenantId);
     if (!latest) throw new Error('Bill revision not found.');
+    const stableOperationId = operationId || `COMP-${sessionId}-${latest.id || latest.revisionId}`;
+    if ((latest.settlementOperationId || latest.settlement_operation_id) === stableOperationId) return latest;
     if (String(latest.invoiceStatus || '').toUpperCase() !== 'ISSUED' || !(latest.invoiceNumber || latest.invoice_number)) {
       throw new Error('Issue the official invoice before marking this bill complimentary.');
     }
@@ -475,7 +477,6 @@ class BillRevisionModel {
     const amount = Number(latest.grandTotal || latest.grand_total || 0);
     if (!Number.isFinite(amount) || amount <= 0) throw new Error('Complimentary bill value must be greater than zero.');
     if (dg?.authoritativeMode) {
-      const stableOperationId = operationId || `COMP-${sessionId}-${latest.id || latest.revisionId}`;
       const response = await dg.rpc('rpc_anchor_settle_complimentary', {
         p_tenant_id: targetTenantId, p_session_id: sessionId,
         p_revision_id: latest.id || latest.revisionId,
