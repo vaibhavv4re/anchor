@@ -5,6 +5,7 @@ import { computeSessionBillPreview } from "../server/src/services/billingService
 import { LanDataAdapter } from "../businessos/platform/data/adapters/lanDataAdapter.js";
 import { kitchenMenuModel } from "../businessos/platform/kitchen/kitchenMenuModel.js";
 import { offlineStore } from "../businessos/platform/offline_store/offlineStore.js";
+import { canAccessCollection } from "../server/src/security/collectionPermissions.mjs";
 
 test("LAN collection reads honour bounded page size and offset", async () => {
   let captured;
@@ -106,4 +107,12 @@ test("menu item reactivation preserves variant pricing and related metadata", ()
   assert.equal(restored.variants[0].sellingPriceAC, 125);
   assert.equal(restored.variants[0].sellingPriceNonAC, 115);
   assert.equal(restored.taxProfile, "BAR_LIQUOR");
+});
+
+test("chef and bartender can create and update menu items through LAN RBAC", () => {
+  for (const role of ["role-chef", "role-bartender"]) {
+    assert.equal(canAccessCollection(role, "kitchen_menu_items", "POST").allowed, true);
+    assert.equal(canAccessCollection(role, "kitchen_menu_items", "PATCH").allowed, true);
+  }
+  assert.equal(canAccessCollection("role-waiter", "kitchen_menu_items", "POST").allowed, false);
 });
