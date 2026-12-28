@@ -835,7 +835,7 @@ export class KitchenDisplaySystemView {
         const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
         const tenantId = session.tenantId || null;
 
-        const result = cancellationModel.decideCancellation(
+        const result = await cancellationModel.decideCancellation(
           btn.dataset.requestId,
           btn.dataset.action,
           session,
@@ -854,10 +854,10 @@ export class KitchenDisplaySystemView {
 
     // Held-item actions (Phase B): reuse onto a matching active line, or discard as waste.
     this.container.querySelectorAll('.btn-kds-hold-action').forEach(btn => {
-      btn.addEventListener('click', (e) => {
+      btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const session = typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ros_session') || '{}') : {};
-        const tenantId = session.tenantId || 'tenant_h0qc7wf';
+        const tenantId = session.tenantId || null;
         const holdId = btn.dataset.holdId;
 
         if (btn.dataset.holdAction === 'USE') {
