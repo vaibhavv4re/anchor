@@ -2,12 +2,13 @@
 
 Target: Release 1–6 (integration/releases-1-6)
 
-This update routes cashier customer-copy and invoice print documents through the existing CASHIER printer and LAN print-agent queue.
+This update prints cashier customer copies and invoices directly without opening the preview modal, using the existing CASHIER printer and LAN print-agent queue.
 
 ## Included files
 - server/src/localApi.mjs
 - server/src/services/printService.mjs
 - restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js
+- restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js
 - tools/Install-CashierSilentPrinting.ps1
 
 No database migration, Supabase change, printer reconfiguration, or print-agent reinstall is included.

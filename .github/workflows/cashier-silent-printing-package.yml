@@ -7,6 +7,7 @@ on:
       - "server/src/localApi.mjs"
       - "server/src/services/printService.mjs"
       - "restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js"
+      - "restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js"
       - "tools/Install-CashierSilentPrinting.ps1"
       - "tools/CASHIER-SILENT-PRINTING-README.md"
       - ".github/workflows/cashier-silent-printing-package.yml"
@@ -28,6 +29,7 @@ jobs:
           cp server/src/localApi.mjs "$ROOT/server/src/"
           cp server/src/services/printService.mjs "$ROOT/server/src/services/"
           cp restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js "$ROOT/restaurantos/frontend/capabilities/billing/ui/"
+          cp restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js "$ROOT/restaurantos/frontend/capabilities/billing/ui/"
           cp tools/Install-CashierSilentPrinting.ps1 "$ROOT/tools/"
           cp tools/CASHIER-SILENT-PRINTING-README.md "$ROOT/README.md"
           (cd "$ROOT" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)

@@ -7,7 +7,8 @@ $packageRoot = Split-Path -Parent $PSScriptRoot
 $files = @(
   "server/src/localApi.mjs",
   "server/src/services/printService.mjs",
-  "restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js"
+  "restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js",
+  "restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js"
 )
 $root = (Resolve-Path -LiteralPath $InstallRoot).Path
 foreach ($relative in $files) {
