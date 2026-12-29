@@ -2,7 +2,7 @@
 
 Target: Release 1–6 (`integration/releases-1-6`)
 
-This update prints cashier customer copies and invoices directly without opening the preview modal, using the existing CASHIER printer and LAN print-agent queue.
+This update prints cashier customer copies and invoices directly without opening the preview modal, using a browser-rendered raster of the original invoice HTML so the restaurant header, aligned columns, tax/total sections and footer retain their designed layout on the existing CASHIER printer.
 
 ## Installation — same pattern as PR #56
 
@@ -31,6 +31,7 @@ If your extracted folder has a commit suffix, use that exact folder name in the 
 - `server/src/services/printService.mjs`
 - `restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js`
 - `restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js`
+- `restaurantos/frontend/shared/printing/standardPrint.js`
 
 No database migration, Supabase change, printer reconfiguration, or print-agent reinstall is included.
 
