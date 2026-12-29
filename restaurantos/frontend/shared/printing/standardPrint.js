@@ -85,7 +85,50 @@ export function buildProductionTicketHtml(ticket, ticketType) {
  * Print only the supplied document using the browser dialog, or the separate
  * Electron standard-dialog bridge when running inside the desktop shell.
  */
-export async function printHtmlDocument({ title = 'Anchor document', bodyHtml = '' } = {}) {
+
+/** Rasterize the invoice DOM so thermal printing retains its original HTML layout. */
+export async function renderHtmlToThermalBitmap(element, paperWidthMm = 80) {
+  if (!element || typeof document === 'undefined') throw new Error('A rendered print document is required');
+  const widthMm = Number(paperWidthMm) === 58 ? 58 : 80;
+  const targetWidth = widthMm === 58 ? 384 : 576;
+  // Keep a physical safety margin on both sides of common thermal heads.
+  const cssWidth = widthMm === 58 ? 170 : 256;
+  const scale = targetWidth / cssWidth;
+  const clone = element.cloneNode(true);
+  Object.assign(clone.style, { width: cssWidth+'px', maxWidth:'none', margin:'0', boxSizing:'border-box', background:'#fff', color:'#000' });
+  const wrapper = document.createElement('div');
+  wrapper.style.cssText = `width:${cssWidth}px;background:#fff;color:#000;overflow:visible;font-family:'Courier New',monospace;`;
+  wrapper.appendChild(clone);
+  document.body.appendChild(wrapper);
+  try {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const height = Math.max(1, Math.ceil(wrapper.scrollHeight));
+    if (height > 12000) throw new Error('Invoice is too long for a single thermal print job');
+    const markup = new XMLSerializer().serializeToString(wrapper);
+    const inner = markup.replace(/^<div[^>]*>|<\/div>$/g, '');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${targetWidth}" height="${Math.ceil(height*scale)}" viewBox="0 0 ${cssWidth} ${height}"><foreignObject width="${cssWidth}" height="${height}"><div xmlns="http://www.w3.org/1999/xhtml" style="width:${cssWidth}px;background:#fff;">${inner}</div></foreignObject></svg>`;
+    // The LAN server CSP intentionally allows data: images but not blob:
+    // URLs. A blob-backed SVG is therefore blocked by Chromium before the
+    // canvas can draw it, producing the generic "Could not rasterize" error.
+    // Use an encoded data URL, which is already permitted by the existing CSP.
+    const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    const img = new Image();
+    img.src=url;
+    await new Promise((resolve,reject)=>{
+      img.onload=resolve;
+      img.onerror=()=>reject(new Error('Could not load SVG thermal raster source (check image CSP/data URL support)'));
+    });
+    const canvas=document.createElement('canvas'); canvas.width=targetWidth; canvas.height=Math.ceil(height*scale);
+    const ctx=canvas.getContext('2d',{willReadFrequently:true}); if(!ctx)throw new Error('Canvas unavailable');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    const px=ctx.getImageData(0,0,canvas.width,canvas.height).data, rowBytes=targetWidth/8, bits=new Uint8Array(rowBytes*canvas.height);
+    for(let y=0;y<canvas.height;y++)for(let x=0;x<targetWidth;x++){const p=(y*canvas.width+x)*4;const gray=(px[p]*299+px[p+1]*587+px[p+2]*114)/1000;if(gray<180)bits[y*rowBytes+(x>>3)]|=0x80>>(x&7);}
+    let binary='';for(let i=0;i<bits.length;i+=0x8000)binary+=String.fromCharCode(...bits.subarray(i,i+0x8000));
+    return {width:targetWidth,height:canvas.height,paperWidthMm:widthMm,bitmapBase64:btoa(binary)};
+  } finally { wrapper.remove(); }
+}
+
+export async function printHtmlDocument({ title = 'Anchor document', bodyHtml = '', paperWidthMm = 80 } = {}) {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     throw new Error('Standard printing is only available in a browser window');
   }
@@ -93,17 +136,19 @@ export async function printHtmlDocument({ title = 'Anchor document', bodyHtml = 
   document.getElementById(PRINT_ROOT_ID)?.remove();
   document.getElementById(PRINT_STYLE_ID)?.remove();
 
+  const printWidthMm = Number(paperWidthMm) === 58 ? 58 : 80;
+  const contentWidthMm = printWidthMm === 58 ? 45 : 68;
   const style = document.createElement('style');
   style.id = PRINT_STYLE_ID;
   style.textContent = `
     #${PRINT_ROOT_ID} { display:none; }
     @media print {
-      @page { margin: 4mm; }
+      @page { size: ${printWidthMm}mm auto; margin: 0; }
       html, body { margin:0 !important; padding:0 !important; background:#fff !important; }
       body > *:not(#${PRINT_ROOT_ID}):not(style) { display:none !important; }
       #${PRINT_ROOT_ID} { display:block !important; position:static !important; width:100% !important; color:#000 !important; background:#fff !important; }
       #${PRINT_ROOT_ID} * { visibility:visible !important; box-sizing:border-box; }
-      #${PRINT_ROOT_ID} .anchor-production-ticket { width:72mm; max-width:100%; margin:0 auto; font:12px/1.35 Arial,sans-serif; color:#000; }
+      #${PRINT_ROOT_ID} .anchor-production-ticket { width:${contentWidthMm}mm; max-width:${contentWidthMm}mm; margin:0 auto; overflow-wrap:anywhere; font:12px/1.35 Arial,sans-serif; color:#000; }
       #${PRINT_ROOT_ID} .ticket-header { text-align:center; border-bottom:1px dashed #000; padding-bottom:8px; margin-bottom:8px; }
       #${PRINT_ROOT_ID} .ticket-type { font-size:22px; font-weight:900; letter-spacing:2px; }
       #${PRINT_ROOT_ID} h1 { font-size:15px; margin:2px 0 5px; }
@@ -116,9 +161,9 @@ export async function printHtmlDocument({ title = 'Anchor document', bodyHtml = 
       #${PRINT_ROOT_ID} .ticket-offer { font-size:11px; font-weight:700; margin:3px 0 0 18px; }
       #${PRINT_ROOT_ID} .ticket-status { font-size:9px; margin:2px 0 0 18px; text-transform:uppercase; }
       #${PRINT_ROOT_ID} .ticket-footer { border-top:1px dashed #000; padding-top:6px; font-size:11px; }
-      #${PRINT_ROOT_ID} .invoice-print-doc { width:72mm; max-width:100%; padding:2mm 1mm !important; margin:0 auto !important; border:0 !important; font:10px/1.18 'Courier New',monospace !important; color:#000 !important; break-inside:auto !important; page-break-inside:auto !important; }
-      #${PRINT_ROOT_ID} .invoice-print-doc table { width:100%; table-layout:fixed; }
-      #${PRINT_ROOT_ID} .invoice-print-doc th, #${PRINT_ROOT_ID} .invoice-print-doc td { overflow-wrap:anywhere; }
+      #${PRINT_ROOT_ID} .invoice-print-doc { width:${contentWidthMm}mm !important; max-width:${contentWidthMm}mm !important; min-width:0 !important; padding:0 !important; margin:0 auto !important; overflow:visible !important; border:0 !important; font:9px/1.18 'Courier New',monospace !important; color:#000 !important; break-inside:auto !important; page-break-inside:auto !important; }
+      #${PRINT_ROOT_ID} .invoice-print-doc table { width:100% !important; max-width:100% !important; table-layout:fixed !important; margin:0 !important; border-collapse:collapse; }
+      #${PRINT_ROOT_ID} .invoice-print-doc th, #${PRINT_ROOT_ID} .invoice-print-doc td { min-width:0 !important; overflow-wrap:anywhere !important; word-break:normal; white-space:normal !important; padding-left:0 !important; padding-right:0 !important; }
       #${PRINT_ROOT_ID} .invoice-print-doc strong, #${PRINT_ROOT_ID} .invoice-print-doc b { font-weight:400 !important; }
       #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:900"], #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:800"], #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:700"] { font-weight:400 !important; }
       #${PRINT_ROOT_ID} [data-print-doc] { break-inside:avoid; }

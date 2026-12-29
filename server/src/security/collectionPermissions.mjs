@@ -93,7 +93,7 @@ export const COLLECTION_PERMISSIONS = Object.freeze({
     sensitive: true
   },
   stock_transactions: {
-    read: Object.freeze([...INVENTORY_ROLES, "role-ca"]),
+    read: Object.freeze([...INVENTORY_ROLES, "role-ca", "role-retail-manager"]),
     create: INVENTORY_ROLES,
     update: ADMIN_ROLES,
     delete: ADMIN_ROLES,
@@ -196,4 +196,32 @@ export function canAccessCollection(roleId, collectionName, method) {
     role: normalizedRole,
     reason: allowed ? null : "FORBIDDEN"
   };
+}
+
+
+/** Retail can post only sale-driven stock consumption at its own location. */
+export function isRetailSaleConsumption(body = {}) {
+  const transactionType = String(body.transactionType || body.transaction_type || body.txnType || body.txn_type || "").toUpperCase();
+  const referenceType = String(body.referenceType || body.reference_type || "").toUpperCase();
+  const locationCode = String(body.locationCode || body.location_code || "").toUpperCase();
+  const itemCode = String(body.itemCode || body.item_code || "").trim();
+  const referenceId = String(body.referenceId || body.reference_id || "").trim();
+  const operationId = String(body.operationId || body.operation_id || "").trim();
+  const correlationId = String(body.correlationId || body.correlation_id || "").trim();
+  const quantity = Number(body.quantity ?? body.quantityDelta ?? body.quantity_delta);
+  return transactionType === "SALE_CONSUMPTION" &&
+    referenceType === "RETAIL_SALE" &&
+    locationCode === "LOC-RETAIL" &&
+    itemCode.length > 0 && referenceId.length > 0 &&
+    operationId.length > 0 && correlationId.length > 0 &&
+    Number.isFinite(quantity) && quantity < 0 &&
+    String(body.status || "POSTED").toUpperCase() === "POSTED";
+}
+
+/** Retail balance projection writes are confined to LOC-RETAIL and a single item. */
+export function isRetailLocationBalance(body = {}) {
+  const locationCode = String(body.locationCode || body.location_code || "").toUpperCase();
+  const itemCode = String(body.itemCode || body.item_code || "").trim();
+  const quantity = Number(body.quantity ?? body.currentStock ?? body.current_stock);
+  return locationCode === "LOC-RETAIL" && itemCode.length > 0 && Number.isFinite(quantity);
 }

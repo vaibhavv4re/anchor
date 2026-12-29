@@ -860,18 +860,20 @@ export class CashierWorkspaceView {
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; border-top:1px solid var(--border-subtle); padding-top:16px;">
           ${isPaid ? `
             <div style="display:flex; justify-content:space-between; width:100%; align-items:center;">
-              <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 18px; font-weight:700;">
-                🖨️ Print Tax Invoice Again
-              </button>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 18px; font-weight:700;">🖨️ Print Tax Invoice Again</button>
+                <button id="btn-cashier-print-browser" class="btn-secondary" title="Print Tax Invoice using browser" aria-label="Browser print tax invoice" style="padding:9px 11px;">🌐</button>
+              </div>
               <button disabled class="btn-secondary" style="padding:10px 20px; font-weight:800; opacity:0.9; background:#10b98122; color:#10b981; border:1px solid #10b981;">
                 ✅ PAYMENT SETTLED
               </button>
             </div>
           ` : (isIssued ? `
             <div style="display:flex; justify-content:space-between; width:100%; align-items:center;">
-              <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 18px; font-weight:700;">
-                🖨️ Print Tax Invoice (${invoiceNo})
-              </button>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 18px; font-weight:700;">🖨️ Print Tax Invoice (${invoiceNo})</button>
+                <button id="btn-cashier-print-browser" class="btn-secondary" title="Print Tax Invoice using browser" aria-label="Browser print tax invoice" style="padding:9px 11px;">🌐</button>
+              </div>
               <button id="btn-cashier-mark-paid" class="btn-primary" style="padding:10px 20px; font-weight:800; background:var(--status-success); color:#000;">
                 💳 Record Payment →
               </button>
@@ -890,9 +892,10 @@ export class CashierWorkspaceView {
               </button>
             </div>
             <div style="display:flex; gap:10px;">
-              <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 16px; font-weight:700;">
-                🖨️ Print Customer Copy
-              </button>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button id="btn-cashier-print" class="btn-secondary" style="padding:10px 16px; font-weight:700;">🖨️ Print Customer Copy</button>
+                <button id="btn-cashier-print-browser" class="btn-secondary" title="Print Customer Copy using browser" aria-label="Browser print customer copy" style="padding:9px 11px;">🌐</button>
+              </div>
               <button id="btn-cashier-issue-inv" class="btn-primary" style="padding:10px 16px; font-weight:800; background:var(--accent-primary); color:#fff;">
                 📜 Generate Invoice
               </button>
@@ -1600,33 +1603,26 @@ export class CashierWorkspaceView {
 
     this.container.querySelectorAll('.btn-view-customer-copy').forEach(btn=>btn.addEventListener('click',()=>{
       const sid=btn.dataset.sessionId;if(!sid)return;
-      const modal=new TaxInvoicePrintModal({sessionId:sid,provisional:true,onClose:()=>{}});
-      const mount=this.container.querySelector('#cashier-modal-mount');if(mount)mount.appendChild(modal.render());
+      const printer=new TaxInvoicePrintModal({sessionId:sid,provisional:true,onClose:()=>{}});
+      printer.printDirect().catch(err=>alert(err.message||'Unable to print customer copy.'));
     }));
     this.container.querySelectorAll('.btn-view-linked-invoices').forEach(btn=>btn.addEventListener('click',()=>{
       const sid=btn.dataset.sessionId;if(!sid)return;
       const linked=invoiceModel.getAllInvoicesForSession(sid);
       if(!linked.length){alert('No official invoice is linked to this bill.');return;}
-      const first=linked.find(i=>i.billClass==='FOOD')||linked[0];
-      const modal=new TaxInvoicePrintModal({sessionId:sid,onClose:()=>{}});
-      const mount=this.container.querySelector('#cashier-modal-mount');if(mount)mount.appendChild(modal.render());
+      const printer=new TaxInvoicePrintModal({sessionId:sid,onClose:()=>{}});
+      printer.printDirect().catch(err=>alert(err.message||'Unable to print linked invoices.'));
     }));
 
-    // Reprint buttons in Invoice Register
+    // Invoice Register reprint is direct and read-only; it never issues a new number.
     this.container.querySelectorAll('.btn-reprint-invoice').forEach(btn => {
       btn.addEventListener('click', () => {
-        const sid = btn.dataset.sessionId;
-        const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
-        const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
-        const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier Desk') : 'Cashier Desk';
-        const modal = new TaxInvoicePrintModal({
-          sessionId: sid,
+        const printer = new TaxInvoicePrintModal({
+          sessionId: btn.dataset.sessionId,
           invoiceId: btn.dataset.invoiceId || null,
-          onClose: () => {},
-          // Register reprint is read-only: it must never issue or allocate a new invoice number.
+          onClose: () => {}
         });
-        const mount = this.container.querySelector('#cashier-modal-mount');
-        if (mount) mount.appendChild(modal.render());
+        printer.printDirect().catch(err => alert(err.message || 'Unable to reprint invoice.'));
       });
     });
 
@@ -1798,20 +1794,25 @@ export class CashierWorkspaceView {
     if (printBtn) {
       printBtn.addEventListener('click', () => {
         if (!this.selectedSessionId) return;
-        const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
-        const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
-        const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier Desk') : 'Cashier Desk';
         const selectedInvoice = invoiceModel.getInvoiceForSession(this.selectedSessionId);
-        const modal = new TaxInvoicePrintModal({
+        const printer = new TaxInvoicePrintModal({
           sessionId: this.selectedSessionId,
           revisionIndex: this.selectedRevisionIndex,
-          // Before payment this is a provisional customer settlement copy.
-          // It must never consume an invoice number or issue fiscal documents.
+          // Before payment this remains a non-fiscal customer copy.
           provisional: !selectedInvoice,
           onClose: () => {}
         });
-        const mount = this.container.querySelector('#cashier-modal-mount');
-        if (mount) mount.appendChild(modal.render());
+        printer.printDirect().catch(err => alert(err.message || 'Unable to print this bill.'));
+      });
+    }
+
+    const browserPrintBtn = this.container.querySelector('#btn-cashier-print-browser');
+    if (browserPrintBtn) {
+      browserPrintBtn.addEventListener('click', () => {
+        if (!this.selectedSessionId) return;
+        const selectedInvoice = invoiceModel.getInvoiceForSession(this.selectedSessionId);
+        const printer = new TaxInvoicePrintModal({ sessionId: this.selectedSessionId, revisionIndex: this.selectedRevisionIndex, provisional: !selectedInvoice, onClose: () => {} });
+        printer.printDirect({ forceBrowser: true }).catch(err => alert(err.message || 'Unable to open browser print for this document.'));
       });
     }
 

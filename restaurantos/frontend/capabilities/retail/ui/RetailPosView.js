@@ -130,7 +130,7 @@ export class RetailPosView {
     const items = this.cart.map(l => ({ itemCode: l.itemCode, name: l.name, quantity: l.qty, price: l.price, lineTotal: l.price * l.qty, isLiquor: true, category: 'WINE' }));
     const disc = parseFloat(this.discount) || 0;
     const discountRecords = disc > 0 ? [{ discountAmount: disc }] : [];
-    return taxConfigurationModel.computeBillTax({ items, discountRecords, isIntraState: true, tenantId: this.tenantId });
+    return taxConfigurationModel.computeBillTax({ items, discountRecords, isIntraState: true, tenantId: this.tenantId, includeServiceCharge: false });
   }
 
   // ---- Cart actions --------------------------------------------------------

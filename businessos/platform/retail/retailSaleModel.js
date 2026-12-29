@@ -246,7 +246,7 @@ class RetailSaleModel {
     const disc = parseFloat(discount) || 0;
     const discountRecords = disc > 0 ? [{ discountAmount: disc }] : [];
     return taxConfigurationModel.computeBillTax({
-      items, discountRecords, isIntraState: true, tenantId
+      items, discountRecords, isIntraState: true, tenantId, includeServiceCharge: false
     });
   }
 

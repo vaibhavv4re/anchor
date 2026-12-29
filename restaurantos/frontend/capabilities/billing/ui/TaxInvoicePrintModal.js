@@ -7,7 +7,7 @@
  * one fiscal document without duplicating the other section.
  */
 
-import { printHtmlDocument, escapePrintText } from '../../../shared/printing/standardPrint.js';
+import { printHtmlDocument, escapePrintText, renderHtmlToThermalBitmap } from '../../../shared/printing/standardPrint.js';
 import { sessionProjectionService } from '../../../../../businessos/platform/session/sessionProjectionService.js';
 import { billRevisionModel } from '../../../../../businessos/platform/billing/billRevisionModel.js';
 import { invoiceModel, buildSplitInvoicePrintDocuments } from '../../../../../businessos/platform/billing/invoiceModel.js';
@@ -428,32 +428,97 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
 
     const printBtn = this.modalEl.querySelector('#btn-do-browser-print');
     if (printBtn) {
-      printBtn.addEventListener('click', () => {
-        // Provisional customer copies are non-fiscal previews: printing them
-        // must not issue either invoice in a mixed Food/Bar settlement.
-        if (this.provisional) {
-          this._openPrintWindow();
-          return;
-        }
-        // First print of a mixed bill commits the linked FOOD/BAR invoice pair
-        // (idempotent), so the printed slip carries real GST + VAT numbers.
-        if (this._mixedPending && typeof this.onIssueSplit === 'function' && !this._splitResult) {
-          try {
-            const res = this.onIssueSplit();
-            if (res && res.foodInvoice) this._splitResult = res;
-          } catch (err) { console.warn('[TaxInvoicePrintModal] split issue error:', err && err.message); }
+      printBtn.addEventListener('click', async () => {
+        // Preserve the existing explicit invoice-issuance moment for mixed bills.
+        if (!this.provisional && this._mixedPending && typeof this.onIssueSplit === 'function' && !this._splitResult) {
+          try { const res = this.onIssueSplit(); if (res && res.foodInvoice) this._splitResult = res; }
+          catch (err) { console.warn('[TaxInvoicePrintModal] split issue error:', err && err.message); }
           this.paintDocuments();
         }
-        this._openPrintWindow();
+        printBtn.disabled = true;
+        try { await this._printCashierDocument(); }
+        finally { if (printBtn.isConnected) printBtn.disabled = false; }
       });
     }
   }
 
-  _openPrintWindow() {
+  async _printCashierDocument({ forceBrowser = false } = {}) {
     const docs = Array.from(this.modalEl.querySelectorAll('[data-print-doc]'));
-    const docContent = docs.map(d => d.outerHTML).join('\n<div style="page-break-after:always;"></div>\n');
-    // Uses the standard browser/native dialog path; invoice issuance above remains unchanged.
-    printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent })
-      .catch(err => console.warn('[TaxInvoicePrintModal] standard print error:', err && err.message));
+    const docContent = docs.map(d => d.outerHTML).join('\\n<div style="page-break-after:always;"></div>\\n');
+    const browserFallback = () => printHtmlDocument({ title: 'Print Customer Copy', bodyHtml: docContent, paperWidthMm: 80 });
+    if (forceBrowser) return browserFallback();
+
+    const dg = invoiceModel._getDataGateway();
+    const isLanAuth = Boolean(dg && dg.lanAuthoritative && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function');
+    if (!isLanAuth) return browserFallback();
+    if (!docs.length) throw new Error('PRINT_DOCUMENT_EMPTY');
+
+    const requestId = (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : `cashier-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    let postAttempted = false;
+    try {
+      // Render the same styled HTML at both supported paper widths. The
+      // server chooses the raster for the actual eligible CASHIER printer.
+      // No separate config/heartbeat preflight can trigger a false fallback.
+      const [raster58, raster80] = await Promise.all([58, 80].map(async paperWidthMm => ({
+        paperWidthMm,
+        documents: await Promise.all(docs.map(doc => renderHtmlToThermalBitmap(doc, paperWidthMm)))
+      })));
+      postAttempted = true;
+      const result = await dg.cloudAdapter._request('POST', '/api/print-jobs/cashier-document', {
+        requestId,
+        title: this.provisional ? 'CUSTOMER SETTLEMENT COPY' : 'TAX INVOICE',
+        rasters: { '58': raster58, '80': raster80 }
+      });
+      if (result && result.fallbackToBrowser) return browserFallback();
+      if (result && (result.jobs?.length || result.duplicateRequest)) return result;
+      throw new Error('PRINT_QUEUE_RESULT_UNCONFIRMED');
+    } catch (err) {
+      const code = err && (err.code || err.message || err.name) || 'UNKNOWN_PRINT_ERROR';
+      console.error('[TaxInvoicePrintModal] silent cashier print failed', {
+        stage: postAttempted ? 'QUEUE_POST' : 'HTML_TO_THERMAL_RENDER',
+        code,
+        status: err && err.status
+      });
+      if (!postAttempted) {
+        // Rasterization failed before any job was submitted, so opening the
+        // browser dialog cannot create a duplicate. Fall back in this same
+        // user action instead of asking the cashier to find a second control.
+        console.warn('[TaxInvoicePrintModal] opening browser print fallback after thermal preparation failed', code);
+        try {
+          return await browserFallback();
+        } catch (browserError) {
+          const browserCode = browserError && (browserError.code || browserError.message || browserError.name) || 'BROWSER_PRINT_FAILED';
+          alert(`Silent printing could not prepare the thermal document (${code}), and browser printing could not start (${browserCode}). Use the dedicated browser-print icon to retry.`);
+          return null;
+        }
+      }
+      alert(`Silent print request failed (${code}). Check the CASHIER print queue before retrying to avoid duplicate copies. Use the dedicated browser-print icon only after checking the queue.`);
+      return null;
+    }
   }
-}
+
+  async printDirect(options = {}) {
+    // Build the same document markup without presenting the preview modal.
+    this.modalEl = document.createElement('div');
+    this.modalEl.style.position = 'fixed';
+    this.modalEl.style.left = '-10000px';
+    this.modalEl.style.top = '0';
+    this.modalEl.innerHTML = '<div id="invoice-docs"></div>';
+    document.body.appendChild(this.modalEl);
+    try {
+      this.paintDocuments();
+      if (!this.provisional && this._mixedPending && typeof this.onIssueSplit === 'function' && !this._splitResult) {
+        const res = this.onIssueSplit();
+        if (res && res.foodInvoice) this._splitResult = res;
+        this.paintDocuments();
+      }
+      return await this._printCashierDocument(options);
+    } finally {
+      this.modalEl.remove();
+      this.modalEl = null;
+    }
+  }
+
+  _openPrintWindow() { return this._printCashierDocument(); }}

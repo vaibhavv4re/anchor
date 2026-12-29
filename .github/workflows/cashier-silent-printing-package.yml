@@ -1,0 +1,54 @@
+name: Cashier silent printing LAN update package
+
+on:
+  pull_request:
+    branches: [integration/releases-1-6]
+    paths:
+      - "server/src/localApi.mjs"
+      - "server/src/security/collectionPermissions.mjs"
+      - "server/src/database.mjs"
+      - "server/src/migrations/021_retail_invoice_bill_class.sql"
+      - "server/src/services/printService.mjs"
+      - "restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js"
+      - "restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js"
+      - "restaurantos/frontend/shared/printing/standardPrint.js"
+      - "restaurantos/frontend/capabilities/retail/ui/RetailPosView.js"
+      - "businessos/platform/retail/retailSaleModel.js"
+      - "tools/Install-CashierSilentPrinting.ps1"
+      - "tools/CASHIER-SILENT-PRINTING-README.md"
+      - ".github/workflows/cashier-silent-printing-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage PR56-style cashier update package
+        run: |
+          set -euo pipefail
+          ROOT="AnchorLAN-Cashier-Silent-Printing"
+          mkdir -p "$ROOT/server/src/services" "$ROOT/server/src/security" "$ROOT/server/src/migrations" "$ROOT/restaurantos/frontend/capabilities/billing/ui" "$ROOT/restaurantos/frontend/capabilities/retail/ui" "$ROOT/businessos/platform/retail" "$ROOT/tools"
+          cp server/src/localApi.mjs "$ROOT/server/src/"
+          cp server/src/security/collectionPermissions.mjs "$ROOT/server/src/security/"
+          cp server/src/database.mjs "$ROOT/server/src/"
+          cp server/src/migrations/021_retail_invoice_bill_class.sql "$ROOT/server/src/migrations/"
+          cp server/src/services/printService.mjs "$ROOT/server/src/services/"
+          cp restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js "$ROOT/restaurantos/frontend/capabilities/billing/ui/"
+          cp restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js "$ROOT/restaurantos/frontend/capabilities/billing/ui/"
+          mkdir -p "$ROOT/restaurantos/frontend/shared/printing"
+          cp restaurantos/frontend/shared/printing/standardPrint.js "$ROOT/restaurantos/frontend/shared/printing/"
+          cp restaurantos/frontend/capabilities/retail/ui/RetailPosView.js "$ROOT/restaurantos/frontend/capabilities/retail/ui/"
+          cp businessos/platform/retail/retailSaleModel.js "$ROOT/businessos/platform/retail/"
+          cp tools/Install-CashierSilentPrinting.ps1 "$ROOT/tools/"
+          cp tools/CASHIER-SILENT-PRINTING-README.md "$ROOT/README.md"
+          (cd "$ROOT" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnchorLAN-Cashier-Silent-Printing
+          path: AnchorLAN-Cashier-Silent-Printing/
+          if-no-files-found: error
+          retention-days: 14

@@ -22,11 +22,12 @@ import {
   claimPendingPrintJobs,
   retryPrintJob,
   enqueueCashierReceiptPrintJobs,
+  enqueueCashierDocumentPrintJob,
   dispatchRawTcpJob,
   dispatchRawTcpJobsIfNeeded
 } from "./services/printService.mjs";
 import { listCollection, upsertCollectionRecord, deleteCollectionRecord, SUPPORTED_COLLECTIONS } from "./services/collectionRouter.mjs";
-import { canAccessCollection } from "./security/collectionPermissions.mjs";
+import { canAccessCollection, isRetailSaleConsumption, isRetailLocationBalance } from "./security/collectionPermissions.mjs";
 import { transitionTicketState, mergeOrderPatchTickets, mergeOrderPatchItems, reopenedLineIdsFromTickets, reconcileOrderTicketState } from "./services/ticketStateService.mjs";
 import { readSyncConfig } from "./syncConfig.mjs";
 import { SYNC_TABLES } from "./syncManifest.mjs";
@@ -1672,6 +1673,57 @@ export function createLocalApi(database, { realtime = null } = {}) {
       return send(response,200,{job:retried});
     }
 
+    if(request.method==="GET"&&url.pathname==="/api/print-jobs/cashier-document/config"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const printers=await database.query(
+        "SELECT id,paper_width_mm,transport,agent_id FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ORDER BY created_at ASC",
+        [actor.tenant_id]
+      );
+      if(!printers.rowCount)return send(response,200,{fallbackToBrowser:true,reason:"NO_CASHIER_PRINTER_CONFIGURED",paperWidthMm:80});
+      const now=Date.now();
+      const eligible=printers.rows.find(printer=>{
+        const transport=String(printer.transport||"").toUpperCase();
+        if(transport==="RAW_TCP_9100")return true;
+        if(transport!=="WINDOWS_SPOOLER")return false;
+        const assigned=String(printer.agent_id||"").trim().toLowerCase();
+        return Array.from(printAgents.values()).some(agent=>
+          agent.tenantId===actor.tenant_id
+          && now-agent.lastSeenMs<AGENT_ONLINE_WINDOW_MS
+          && (!assigned||String(agent.agentId||"").trim().toLowerCase()===assigned)
+        );
+      });
+      if(!eligible)return send(response,200,{fallbackToBrowser:true,reason:"CASHIER_PRINT_AGENT_OFFLINE",paperWidthMm:80});
+      return send(response,200,{fallbackToBrowser:false,paperWidthMm:Number(eligible.paper_width_mm)===58?58:80,printerReady:true});
+    }
+
+    if(request.method==="POST"&&url.pathname==="/api/print-jobs/cashier-document"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const body=await readJson(request),onlineAgents=new Set(),nowMs=Date.now();
+      for(const a of printAgents.values()){
+        if(a.tenantId===actor.tenant_id&&nowMs-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS){
+          onlineAgents.add(String(a.agentId||"").trim().toLowerCase());
+        }
+      }
+      const result=await database.transaction(client=>enqueueCashierDocumentPrintJob(client,{
+        tenantId:actor.tenant_id,requestId:body.requestId,rasters:body.rasters,title:body.title,onlineAgents
+      }));
+      if(result.jobs.length){
+        try {
+          await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:result.jobs});
+        } catch(dispatchError) {
+          errorLogService.record({level:"WARN",source:"PRINT",code:"CASHIER_DOCUMENT_DISPATCH_DEFERRED",message:String(dispatchError?.message||dispatchError).slice(0,500),tenantId:actor.tenant_id,error:dispatchError});
+        }
+        emit(actor.tenant_id,"PRINT_JOB_QUEUED",{count:result.jobs.length,station:"CASHIER"});
+      }
+      return send(response,result.fallbackToBrowser?200:201,result);
+    }
+
     if(request.method==="POST"&&url.pathname==="/api/print-jobs/receipt"){
       const role=normalizeRoleId(actor.role_id);
       if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
@@ -1868,10 +1920,22 @@ export function createLocalApi(database, { realtime = null } = {}) {
     if(colItemMatch){
       const [,colName,recId]=colItemMatch;
       if(!SUPPORTED_COLLECTIONS.has(colName))return send(response,404,{error:"COLLECTION_NOT_SUPPORTED"});
-      const access=canAccessCollection(actor.role_id,colName,request.method);
-      if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
+      let access=canAccessCollection(actor.role_id,colName,request.method);
+      const retailActor=normalizeRoleId(actor.role_id)==="role-retail-manager";
       if(request.method==="PATCH"){
         const body=await readJson(request);
+        if(!access.allowed && retailActor && colName==="stock_balances" && isRetailLocationBalance(body)){
+          const current=await database.query(
+            "SELECT location_code,item_code FROM anchor_local_stock_balances WHERE tenant_id=$1 AND id=$2",
+            [actor.tenant_id,recId]
+          );
+          const row=current.rows[0];
+          const requestedItem=String(body.itemCode||body.item_code||"").trim();
+          if(row && row.location_code==="LOC-RETAIL" && row.item_code===requestedItem){
+            access={...access,allowed:true,role:"role-retail-manager",sensitive:true,reason:null};
+          }
+        }
+        if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
         const saved=await upsertCollectionRecord(database,actor.tenant_id,actor.staff_id,colName,recId,body);
         if(!saved)return send(response,501,{error:"COLLECTION_WRITE_NOT_IMPLEMENTED",collection:colName});
         if(access.sensitive){
@@ -1884,6 +1948,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
         return send(response,200,{item:saved});
       }
       if(request.method==="DELETE"){
+        if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
         await deleteCollectionRecord(database,actor.tenant_id,colName,recId);
         if(access.sensitive){
           await database.query(
@@ -1900,9 +1965,10 @@ export function createLocalApi(database, { realtime = null } = {}) {
     if(colMatch){
       const colName=colMatch[1];
       if(!SUPPORTED_COLLECTIONS.has(colName))return send(response,404,{error:"COLLECTION_NOT_SUPPORTED"});
-      const access=canAccessCollection(actor.role_id,colName,request.method);
-      if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
+      let access=canAccessCollection(actor.role_id,colName,request.method);
+      const retailActor=normalizeRoleId(actor.role_id)==="role-retail-manager";
       if(request.method==="GET"){
+        if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
         const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
         const pageSize = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("pageSize") || "200", 10) || 200));
         const rows=await listCollection(database,actor.tenant_id,colName,{limit:pageSize+1,offset:(page-1)*pageSize});
@@ -1911,6 +1977,10 @@ export function createLocalApi(database, { realtime = null } = {}) {
       }
       if(request.method==="POST"){
         const body=await readJson(request);
+        if(!access.allowed && retailActor && colName==="stock_transactions" && isRetailSaleConsumption(body)){
+          access={...access,allowed:true,role:"role-retail-manager",sensitive:true,reason:null};
+        }
+        if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
         const saved=await upsertCollectionRecord(database,actor.tenant_id,actor.staff_id,colName,null,body);
         if(!saved)return send(response,501,{error:"COLLECTION_WRITE_NOT_IMPLEMENTED",collection:colName});
         if(access.sensitive){
