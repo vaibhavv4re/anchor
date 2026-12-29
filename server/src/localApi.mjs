@@ -1948,6 +1948,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
         return send(response,200,{item:saved});
       }
       if(request.method==="DELETE"){
+        if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
         await deleteCollectionRecord(database,actor.tenant_id,colName,recId);
         if(access.sensitive){
           await database.query(
