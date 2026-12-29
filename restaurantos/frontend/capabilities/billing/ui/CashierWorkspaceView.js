@@ -1600,33 +1600,26 @@ export class CashierWorkspaceView {
 
     this.container.querySelectorAll('.btn-view-customer-copy').forEach(btn=>btn.addEventListener('click',()=>{
       const sid=btn.dataset.sessionId;if(!sid)return;
-      const modal=new TaxInvoicePrintModal({sessionId:sid,provisional:true,onClose:()=>{}});
-      const mount=this.container.querySelector('#cashier-modal-mount');if(mount)mount.appendChild(modal.render());
+      const printer=new TaxInvoicePrintModal({sessionId:sid,provisional:true,onClose:()=>{}});
+      printer.printDirect().catch(err=>alert(err.message||'Unable to print customer copy.'));
     }));
     this.container.querySelectorAll('.btn-view-linked-invoices').forEach(btn=>btn.addEventListener('click',()=>{
       const sid=btn.dataset.sessionId;if(!sid)return;
       const linked=invoiceModel.getAllInvoicesForSession(sid);
       if(!linked.length){alert('No official invoice is linked to this bill.');return;}
-      const first=linked.find(i=>i.billClass==='FOOD')||linked[0];
-      const modal=new TaxInvoicePrintModal({sessionId:sid,onClose:()=>{}});
-      const mount=this.container.querySelector('#cashier-modal-mount');if(mount)mount.appendChild(modal.render());
+      const printer=new TaxInvoicePrintModal({sessionId:sid,onClose:()=>{}});
+      printer.printDirect().catch(err=>alert(err.message||'Unable to print linked invoices.'));
     }));
 
-    // Reprint buttons in Invoice Register
+    // Invoice Register reprint is direct and read-only; it never issues a new number.
     this.container.querySelectorAll('.btn-reprint-invoice').forEach(btn => {
       btn.addEventListener('click', () => {
-        const sid = btn.dataset.sessionId;
-        const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
-        const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
-        const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier Desk') : 'Cashier Desk';
-        const modal = new TaxInvoicePrintModal({
-          sessionId: sid,
+        const printer = new TaxInvoicePrintModal({
+          sessionId: btn.dataset.sessionId,
           invoiceId: btn.dataset.invoiceId || null,
-          onClose: () => {},
-          // Register reprint is read-only: it must never issue or allocate a new invoice number.
+          onClose: () => {}
         });
-        const mount = this.container.querySelector('#cashier-modal-mount');
-        if (mount) mount.appendChild(modal.render());
+        printer.printDirect().catch(err => alert(err.message || 'Unable to reprint invoice.'));
       });
     });
 
@@ -1798,20 +1791,15 @@ export class CashierWorkspaceView {
     if (printBtn) {
       printBtn.addEventListener('click', () => {
         if (!this.selectedSessionId) return;
-        const sessionUser = this.authEngine ? this.authEngine.getCurrentSession() : null;
-        const cashierId = sessionUser ? (sessionUser.employeeId || sessionUser.id || 'emp-cashier') : 'emp-cashier';
-        const cashierName = sessionUser ? (sessionUser.employeeName || sessionUser.name || 'Cashier Desk') : 'Cashier Desk';
         const selectedInvoice = invoiceModel.getInvoiceForSession(this.selectedSessionId);
-        const modal = new TaxInvoicePrintModal({
+        const printer = new TaxInvoicePrintModal({
           sessionId: this.selectedSessionId,
           revisionIndex: this.selectedRevisionIndex,
-          // Before payment this is a provisional customer settlement copy.
-          // It must never consume an invoice number or issue fiscal documents.
+          // Before payment this remains a non-fiscal customer copy.
           provisional: !selectedInvoice,
           onClose: () => {}
         });
-        const mount = this.container.querySelector('#cashier-modal-mount');
-        if (mount) mount.appendChild(modal.render());
+        printer.printDirect().catch(err => alert(err.message || 'Unable to print this bill.'));
       });
     }
 
