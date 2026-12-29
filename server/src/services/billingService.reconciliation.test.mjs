@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { assertBillRevisionReconciles } from "./billingService.mjs";
+
+const makeRevision = () => ({
+  id: "rev-1",
+  tenantId: "tenant-1",
+  sessionId: "session-1",
+  items: [
+    { lineItemId: "food-1", itemCode: "FOOD-1", name: "Meal", quantity: 1, price: 100, lineTotal: 100 },
+    { lineItemId: "bar-1", itemCode: "BAR-1", name: "Drink", quantity: 1, price: 50, lineTotal: 50 }
+  ],
+  fiscalSections: [
+    { section: "FOOD", items: [{ lineItemId: "food-1", itemCode: "FOOD-1", name: "Meal", quantity: 1, price: 100, lineTotal: 100 }], subtotal: 100, discounts: 0, taxableAmount: 100, totalTax: 5 },
+    { section: "BAR", items: [{ lineItemId: "bar-1", itemCode: "BAR-1", name: "Drink", quantity: 1, price: 50, lineTotal: 50 }], subtotal: 50, discounts: 0, taxableAmount: 50, totalTax: 2.5 }
+  ],
+  grossSales: 150,
+  discountsTotal: 0,
+  taxableAmount: 150,
+  totalTax: 7.5,
+  serviceChargeAmount: 7.5,
+  grandTotal: 165,
+  billTotalBeforeRounding: 165,
+  roundOffAmount: 0,
+  grandTotalPayable: 165
+});
+
+test("approved bill revision reconciles source lines, fiscal sections and payable", () => {
+  assert.equal(assertBillRevisionReconciles(makeRevision()), true);
+});
+
+test("bill revision fails closed when a fiscal line is missing", () => {
+  const revision = makeRevision();
+  revision.fiscalSections[1].items = [];
+  assert.throws(() => assertBillRevisionReconciles(revision), { code: "BILL_REVISION_LINE_COUNT_MISMATCH" });
+});
+
+test("bill revision fails closed when a section subtotal differs from its lines", () => {
+  const revision = makeRevision();
+  revision.fiscalSections[0].subtotal = 99;
+  assert.throws(() => assertBillRevisionReconciles(revision), { code: "BILL_FISCAL_SECTION_SUBTOTAL_MISMATCH" });
+});
+
+test("bill revision fails closed when the bill payable does not reconcile", () => {
+  const revision = makeRevision();
+  revision.grandTotal = 166;
+  assert.throws(() => assertBillRevisionReconciles(revision), { code: "BILL_GRAND_TOTAL_MISMATCH" });
+});
