@@ -301,10 +301,18 @@ export function formatCashierRasterEscPos(raster, { copies = 1 } = {}) {
   return Buffer.concat(parts).toString("base64");
 }
 
+export function isCashierPrinterEligible(printer, onlineAgents = new Set()) {
+  const transport = String(printer?.transport || "").trim().toUpperCase();
+  if (transport === "RAW_TCP_9100") return true;
+  if (transport !== "WINDOWS_SPOOLER") return false;
+  const assignedAgent = String(printer?.agent_id || "").trim().toLowerCase();
+  return assignedAgent ? onlineAgents.has(assignedAgent) : onlineAgents.size > 0;
+}
+
 export async function enqueueCashierDocumentPrintJob(client,{tenantId,requestId,title="CASHIER DOCUMENT",raster,onlineAgents=new Set()}={}){
   const printersRes=await client.query("SELECT * FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ORDER BY created_at ASC",[tenantId]);
   if(!printersRes.rowCount)return{jobs:[],fallbackToBrowser:true,reason:"NO_CASHIER_PRINTER_CONFIGURED"};
-  const eligible=printersRes.rows.filter(p=>p.transport!=="WINDOWS_SPOOLER"?(p.transport==="RAW_TCP_9100"):(p.agent_id?onlineAgents.has(String(p.agent_id).trim().toLowerCase()):onlineAgents.size>0));
+  const eligible=printersRes.rows.filter(p=>isCashierPrinterEligible(p,onlineAgents));
   if(!eligible.length)return{jobs:[],fallbackToBrowser:true,reason:"CASHIER_PRINT_AGENT_OFFLINE"};
   const printer=eligible[0],safeRequestId=String(requestId||"").trim();
   if(!/^[A-Za-z0-9._:-]{8,120}$/.test(safeRequestId)){const e=new Error("PRINT_REQUEST_ID_REQUIRED");e.status=400;throw e;}
