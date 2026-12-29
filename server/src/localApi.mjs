@@ -27,7 +27,7 @@ import {
   dispatchRawTcpJobsIfNeeded
 } from "./services/printService.mjs";
 import { listCollection, upsertCollectionRecord, deleteCollectionRecord, SUPPORTED_COLLECTIONS } from "./services/collectionRouter.mjs";
-import { canAccessCollection } from "./security/collectionPermissions.mjs";
+import { canAccessCollection, isRetailSaleConsumption, isRetailLocationBalance } from "./security/collectionPermissions.mjs";
 import { transitionTicketState, mergeOrderPatchTickets, mergeOrderPatchItems, reopenedLineIdsFromTickets, reconcileOrderTicketState } from "./services/ticketStateService.mjs";
 import { readSyncConfig } from "./syncConfig.mjs";
 import { SYNC_TABLES } from "./syncManifest.mjs";
@@ -1920,10 +1920,22 @@ export function createLocalApi(database, { realtime = null } = {}) {
     if(colItemMatch){
       const [,colName,recId]=colItemMatch;
       if(!SUPPORTED_COLLECTIONS.has(colName))return send(response,404,{error:"COLLECTION_NOT_SUPPORTED"});
-      const access=canAccessCollection(actor.role_id,colName,request.method);
-      if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
+      let access=canAccessCollection(actor.role_id,colName,request.method);
+      const retailActor=normalizeRoleId(actor.role_id)==="role-retail-manager";
       if(request.method==="PATCH"){
         const body=await readJson(request);
+        if(!access.allowed && retailActor && colName==="stock_balances" && isRetailLocationBalance(body)){
+          const current=await database.query(
+            "SELECT location_code,item_code FROM anchor_local_stock_balances WHERE tenant_id=$1 AND id=$2",
+            [actor.tenant_id,recId]
+          );
+          const row=current.rows[0];
+          const requestedItem=String(body.itemCode||body.item_code||"").trim();
+          if(row && row.location_code==="LOC-RETAIL" && row.item_code===requestedItem){
+            access={...access,allowed:true,role:"role-retail-manager",sensitive:true,reason:null};
+          }
+        }
+        if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
         const saved=await upsertCollectionRecord(database,actor.tenant_id,actor.staff_id,colName,recId,body);
         if(!saved)return send(response,501,{error:"COLLECTION_WRITE_NOT_IMPLEMENTED",collection:colName});
         if(access.sensitive){
@@ -1952,9 +1964,10 @@ export function createLocalApi(database, { realtime = null } = {}) {
     if(colMatch){
       const colName=colMatch[1];
       if(!SUPPORTED_COLLECTIONS.has(colName))return send(response,404,{error:"COLLECTION_NOT_SUPPORTED"});
-      const access=canAccessCollection(actor.role_id,colName,request.method);
-      if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
+      let access=canAccessCollection(actor.role_id,colName,request.method);
+      const retailActor=normalizeRoleId(actor.role_id)==="role-retail-manager";
       if(request.method==="GET"){
+        if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
         const page = Math.max(1, Number.parseInt(url.searchParams.get("page") || "1", 10) || 1);
         const pageSize = Math.min(500, Math.max(1, Number.parseInt(url.searchParams.get("pageSize") || "200", 10) || 200));
         const rows=await listCollection(database,actor.tenant_id,colName,{limit:pageSize+1,offset:(page-1)*pageSize});
@@ -1963,6 +1976,13 @@ export function createLocalApi(database, { realtime = null } = {}) {
       }
       if(request.method==="POST"){
         const body=await readJson(request);
+        if(!access.allowed && retailActor && colName==="stock_transactions" && isRetailSaleConsumption(body)){
+          access={...access,allowed:true,role:"role-retail-manager",sensitive:true,reason:null};
+        }
+        if(!access.allowed && retailActor && colName==="stock_balances" && isRetailLocationBalance(body)){
+          access={...access,allowed:true,role:"role-retail-manager",sensitive:true,reason:null};
+        }
+        if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
         const saved=await upsertCollectionRecord(database,actor.tenant_id,actor.staff_id,colName,null,body);
         if(!saved)return send(response,501,{error:"COLLECTION_WRITE_NOT_IMPLEMENTED",collection:colName});
         if(access.sensitive){
