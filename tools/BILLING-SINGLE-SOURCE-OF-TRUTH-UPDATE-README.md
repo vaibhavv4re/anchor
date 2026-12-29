@@ -3,6 +3,7 @@
 This is a surgical source update for the billing reconciliation fix. It contains only:
 - `server/src/services/billingService.mjs`
 - `restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js`
+- `restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js`
 
 ## Before installing
 1. Use this package only against the Anchor Release 1–6 LAN installation.
