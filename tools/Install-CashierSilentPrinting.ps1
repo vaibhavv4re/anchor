@@ -10,7 +10,8 @@ $relativeFiles = @(
   "server\src\localApi.mjs",
   "server\src\services\printService.mjs",
   "restaurantos\frontend\capabilities\billing\ui\TaxInvoicePrintModal.js",
-  "restaurantos\frontend\capabilities\billing\ui\CashierWorkspaceView.js"
+  "restaurantos\frontend\capabilities\billing\ui\CashierWorkspaceView.js",
+  "restaurantos\frontend\shared\printing\standardPrint.js"
 )
 
 Write-Host "Anchor - Cashier Silent Document Printing Update" -ForegroundColor Cyan
