@@ -8,6 +8,7 @@ $ErrorActionPreference = "Stop"
 $sourceRoot = Split-Path -Parent $PSScriptRoot
 $relativeFiles = @(
   "server\src\localApi.mjs",
+  "server\src\security\collectionPermissions.mjs",
   "server\src\services\printService.mjs",
   "restaurantos\frontend\capabilities\billing\ui\TaxInvoicePrintModal.js",
   "restaurantos\frontend\capabilities\billing\ui\CashierWorkspaceView.js",
