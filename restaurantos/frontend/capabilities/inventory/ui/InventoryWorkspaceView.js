@@ -3897,6 +3897,23 @@ export class InventoryWorkspaceView {
 
   // --- 4. FULL-SCREEN FORM: ADD MASTER ITEM ---
 
+  _buildUomOptionsHtml(selectedCode = 'KG', includeEmpty = false) {
+    const selected = String(selectedCode || '').toUpperCase().trim();
+    const uoms = Object.values(UOM_REGISTRY);
+    const hasSelected = !selected || uoms.some(u => u.code === selected);
+    const options = [];
+    if (includeEmpty) {
+      options.push(`<option value="" ${!selected ? 'selected' : ''}>— None —</option>`);
+    }
+    if (selected && !hasSelected) {
+      options.push(`<option value="${selected}" selected>${selected} (Legacy)</option>`);
+    }
+    for (const u of uoms) {
+      options.push(`<option value="${u.code}" ${u.code === selected ? 'selected' : ''}>${u.code} — ${u.name}</option>`);
+    }
+    return options.join('');
+  }
+
   renderAddMasterItemFormScreen(mount, tenantId, categories, uoms, session) {
     mount.innerHTML = `
       <div class="card animate-fade-in" style="background:var(--bg-surface-1); padding:24px; border-radius:8px;">
@@ -3908,17 +3925,17 @@ export class InventoryWorkspaceView {
         </div>
 
         <h3 style="margin-top:0; color:var(--accent-primary); font-size:1.5rem;">+ Add Master Inventory Item</h3>
-        <p style="color:var(--text-muted); font-size:0.85rem; margin-bottom:20px;">Create a new master inventory item directly in Supabase PostgreSQL.</p>
+        <p style="color:var(--text-muted); font-size:0.85rem; margin-bottom:20px;">Create a new master inventory item in the local LAN PostgreSQL catalog. Record initial stock via GRN or Opening Stock Audit.</p>
         
-        <div style="display:flex; flex-direction:column; gap:16px; max-width:640px;">
+        <div style="display:flex; flex-direction:column; gap:16px; max-width:680px;">
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
             <div>
               <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Item Code *</label>
-              <input type="text" id="inp-item-code" placeholder="e.g. RM-9901" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); text-transform:uppercase;">
+              <input type="text" id="inp-item-code" placeholder="e.g. BAR0177-330" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); text-transform:uppercase;">
             </div>
             <div>
               <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Item Name *</label>
-              <input type="text" id="inp-item-name" placeholder="e.g. Basmati Rice Extra Long" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
+              <input type="text" id="inp-item-name" placeholder="e.g. Kingfisher Ultra (330 ml Can)" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
             </div>
           </div>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
@@ -3938,27 +3955,56 @@ export class InventoryWorkspaceView {
               </select>
             </div>
           </div>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px;">
             <div>
-              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Base UOM *</label>
-              <select id="inp-base-uom" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
-                <option value="KG">KG</option>
-                <option value="G">G</option>
-                <option value="L">L</option>
-                <option value="ML">ML</option>
-                <option value="NOS">NOS</option>
-                <option value="PACK">PACK</option>
+              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Base UOM (Stock &amp; Deduction) *</label>
+              <select id="inp-base-uom" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2); color:var(--text-main);">
+                ${this._buildUomOptionsHtml('KG')}
               </select>
             </div>
             <div>
+              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Purchase UOM</label>
+              <select id="inp-purchase-uom" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2); color:var(--text-main);">
+                ${this._buildUomOptionsHtml('KG')}
+              </select>
+            </div>
+            <div>
+              <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Conversion (Base / Purchase)</label>
+              <input type="number" id="inp-conv-factor" value="1" min="0.01" step="0.01" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
+            </div>
+          </div>
+          <div style="border-top:1px solid var(--border-subtle); padding-top:14px;">
+            <div style="font-weight:700; color:var(--accent-primary); font-size:0.8rem; margin-bottom:10px;">PACKAGING &amp; CONTENT <span style="font-weight:500; color:var(--text-muted);">(optional — e.g. 500 ML per CAN)</span></div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px;">
+              <div>
+                <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Content Qty</label>
+                <input type="number" id="inp-content-qty" min="0" step="0.01" placeholder="e.g. 500" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
+              </div>
+              <div>
+                <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Content UOM</label>
+                <select id="inp-content-uom" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); background:var(--bg-surface-2); color:var(--text-main);">
+                  ${this._buildUomOptionsHtml('', true)}
+                </select>
+              </div>
+              <div>
+                <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Display Unit</label>
+                <input type="text" id="inp-display-unit" placeholder="e.g. CAN / BOTTLE" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle); text-transform:uppercase;">
+              </div>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+            <div>
               <label style="display:block; font-size:0.85rem; margin-bottom:6px; font-weight:600;">Reorder Level</label>
-              <input type="number" id="inp-reorder-level" value="10" min="0" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
+              <input type="number" id="inp-reorder-level" value="10" min="0" step="0.01" style="width:100%; padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
+            </div>
+            <div style="display:flex; align-items:flex-end; font-size:0.78rem; color:var(--text-muted); padding-bottom:10px;">
+              Opening stock starts at 0. Add stock via GRN or Opening Stock Audit.
             </div>
           </div>
           <div style="display:flex; justify-content:space-between; align-items:center; margin-top:20px; border-top:1px solid var(--border-subtle); padding-top:16px;">
             <button class="btn-secondary nav-inv-btn" data-tab="inv-master" style="padding:10px 20px;">Cancel</button>
             <button class="btn-primary" id="btn-item-save" style="padding:12px 24px; font-weight:700; background:var(--accent-primary); color:#fff; border:none; border-radius:6px; cursor:pointer;">
-              Save Master Item to Supabase
+              Save Master Item
             </button>
           </div>
         </div>
@@ -3966,17 +4012,57 @@ export class InventoryWorkspaceView {
     `;
 
     mount.querySelector('#btn-item-save').addEventListener('click', async () => {
-      const itemCode = mount.querySelector('#inp-item-code').value.trim().toUpperCase();
-      const itemName = mount.querySelector('#inp-item-name').value.trim();
-      const itemType = mount.querySelector('#inp-item-type').value;
-      const categoryCode = mount.querySelector('#inp-cat-code').value.trim().toUpperCase() || 'GENERAL';
-      const baseUom = mount.querySelector('#inp-base-uom').value;
-      const openingStock = parseFloat(mount.querySelector('#inp-opening-stock').value) || 0;
+      const itemCode = (mount.querySelector('#inp-item-code')?.value || '').trim().toUpperCase();
+      const itemName = (mount.querySelector('#inp-item-name')?.value || '').trim();
+      const itemType = mount.querySelector('#inp-item-type')?.value || 'Raw Material';
+      const categoryCode = (mount.querySelector('#inp-cat-code')?.value || '').trim().toUpperCase() || 'GENERAL';
+      const baseUom = (mount.querySelector('#inp-base-uom')?.value || 'KG').trim().toUpperCase();
+      const purchaseUom = (mount.querySelector('#inp-purchase-uom')?.value || baseUom).trim().toUpperCase();
+      const conversionFactor = baseUom === purchaseUom ? 1 : (parseFloat(mount.querySelector('#inp-conv-factor')?.value) || 1);
+      const contentQty = parseFloat(mount.querySelector('#inp-content-qty')?.value) || 0;
+      const contentUom = (mount.querySelector('#inp-content-uom')?.value || '').trim().toUpperCase();
+      const displayUnit = (mount.querySelector('#inp-display-unit')?.value || '').trim().toUpperCase();
+      const reorderLevel = parseFloat(mount.querySelector('#inp-reorder-level')?.value) || 0;
 
       if (!itemCode || !itemName) {
         alert('❌ Please enter an Item Code and Item Name.');
         return;
       }
+
+      const existingItems = this._getCollection('inventory', tenantId);
+      if (existingItems.some(i => String(i.itemCode || i.item_code || '').toUpperCase() === itemCode)) {
+        alert(`❌ An inventory item with code "${itemCode}" already exists.`);
+        return;
+      }
+
+      const catObj = categories.find(c => (c.categoryCode || c.category_code || '').toUpperCase() === categoryCode);
+      const catName = catObj ? (catObj.categoryName || catObj.category_name) : categoryCode;
+      const pfCode = catObj ? (catObj.productFamilyCode || catObj.product_family_code || this._inferProductFamilyCode(catObj)) : 'FAM-SUPPLIES';
+      const pfName = catObj ? (catObj.productFamilyName || catObj.product_family_name || pfCode) : pfCode;
+      const packSizeMl = (contentUom === 'ML' && contentQty > 0) ? contentQty : null;
+
+      const meta = {
+        categoryCode,
+        category_code: categoryCode,
+        categoryName: catName,
+        category_name: catName,
+        productFamilyCode: pfCode,
+        product_family_code: pfCode,
+        productFamilyName: pfName,
+        product_family_name: pfName,
+        purchaseUom,
+        purchase_uom: purchaseUom,
+        purchaseUnit: purchaseUom,
+        conversionFactor,
+        conversion_factor: conversionFactor,
+        contentQuantity: contentQty,
+        content_quantity: contentQty,
+        contentUom,
+        content_uom: contentUom,
+        displayUnit: displayUnit || baseUom,
+        display_unit: displayUnit || baseUom,
+        ...(packSizeMl ? { packSizeMl } : {})
+      };
 
       const newItem = {
         uuid: 'inv-' + Math.random().toString(36).substring(2, 9),
@@ -3988,21 +4074,23 @@ export class InventoryWorkspaceView {
         item_name: itemName,
         itemType,
         item_type: itemType,
-        categoryCode,
-        category_code: categoryCode,
         baseUom,
         base_uom: baseUom,
+        baseUnit: baseUom,
         openingStock: 0,
         opening_stock: 0,
-        reorderLevel: parseFloat(mount.querySelector('#inp-reorder-level')?.value) || 10,
-        reorder_level: parseFloat(mount.querySelector('#inp-reorder-level')?.value) || 10,
-        status: 'ACTIVE'
+        reorderLevel,
+        reorder_level: reorderLevel,
+        status: 'ACTIVE',
+        active: true,
+        ...meta,
+        data: { ...meta }
       };
 
       const gw = this._getDataGateway();
       if (gw) await gw.create('inventory', newItem);
 
-      alert(`🎉 Master Inventory Item "${itemName}" (${itemCode}) saved directly to Supabase!`);
+      alert(`✅ Master Inventory Item "${itemName}" (${itemCode}) saved with Base UOM ${baseUom}.`);
       this.activeSubView = 'inv-master';
       const targetMount = this.rootMount || document.querySelector('#workspace-root-mount') || mount;
       this.render(targetMount, session);
@@ -8864,9 +8952,12 @@ export class InventoryWorkspaceView {
           </div>
         </div>
 
-        <div style="padding:16px 24px; background:var(--bg-surface-2); border-top:1px solid var(--border-subtle); display:flex; gap:10px;">
+        <div style="padding:16px 24px; background:var(--bg-surface-2); border-top:1px solid var(--border-subtle); display:flex; gap:10px; flex-wrap:wrap;">
           <button type="button" id="btn-edit-master-item-drawer" class="btn-primary" style="flex:1; padding:8px 16px; font-weight:700; background:var(--accent-primary); border:none; border-radius:6px; cursor:pointer; color:#fff;">
             ✏ Edit Item Attributes
+          </button>
+          <button type="button" id="btn-create-variant-drawer" class="btn-secondary" style="padding:8px 14px; font-weight:700; cursor:pointer; border:1px solid var(--accent-primary); color:var(--accent-primary); border-radius:6px;">
+            + Create Variant
           </button>
           <button type="button" id="btn-deactivate-master-item-drawer" class="btn-secondary" style="padding:8px 16px; font-weight:700; cursor:pointer; color:${active ? 'var(--status-danger)' : 'var(--status-success)'}; border-color:${active ? 'var(--status-danger)' : 'var(--status-success)'};">
             ${active ? 'Deactivate' : 'Activate'}
@@ -8885,6 +8976,11 @@ export class InventoryWorkspaceView {
       this.renderEditMasterItemModal(code, tenantId, session, parentMount);
     });
 
+    overlay.querySelector('#btn-create-variant-drawer').addEventListener('click', () => {
+      overlay.remove();
+      this.renderCreateVariantModal(code, tenantId, session, parentMount);
+    });
+
     overlay.querySelector('#btn-deactivate-master-item-drawer').addEventListener('click', async () => {
       const newActiveState = !active;
       const confirmMsg = newActiveState 
@@ -8896,6 +8992,219 @@ export class InventoryWorkspaceView {
         overlay.remove();
         if (parentMount) await this.render(parentMount, session);
       }
+    });
+  }
+
+  renderCreateVariantModal(parentItemCode, tenantId = 'tenant-demo', session = null, parentMount = null) {
+    const existingModal = document.querySelector('#create-variant-modal-overlay');
+    if (existingModal) existingModal.remove();
+
+    const items = this._getCollection('inventory', tenantId);
+    const parent = items.find(i => (i.itemCode || i.item_code || i.sku || i.id || '').toUpperCase() === (parentItemCode || '').toUpperCase());
+    if (!parent) {
+      alert(`❌ Parent item "${parentItemCode}" not found.`);
+      return;
+    }
+
+    const parentCode = String(parent.itemCode || parent.item_code || parentItemCode).toUpperCase().trim();
+    const parentName = parent.itemName || parent.item_name || parent.name || parentCode;
+    const parentType = parent.itemType || parent.item_type || 'Raw Material';
+    const parentCat = parent.categoryCode || parent.category_code || parent.category || 'GENERAL';
+    const parentCatName = parent.categoryName || parent.category_name || parentCat;
+    const parentPfCode = parent.productFamilyCode || parent.product_family_code || 'FAM-SUPPLIES';
+    const parentPfName = parent.productFamilyName || parent.product_family_name || parentPfCode;
+    const parentBaseUom = parent.baseUom || parent.base_uom || 'LTR';
+    const parentDefaultLoc = parent.defaultLocationCode || parent.default_location_code || null;
+    const parentDefaultSup = parent.defaultSupplierCode || parent.default_supplier_code || null;
+    const parentReorder = parent.reorderLevel !== undefined ? parent.reorderLevel : (parent.reorder_level || 10);
+
+    const presets = [
+      { key: '330CAN', label: '330 ml Can', suffix: '-330', nameSuffix: '(330 ml Can)', baseUom: 'CAN', purchaseUom: 'CASE', conv: 24, contentQty: 330, contentUom: 'ML', displayUnit: 'CAN' },
+      { key: '500CAN', label: '500 ml Can', suffix: '-500', nameSuffix: '(500 ml Can)', baseUom: 'CAN', purchaseUom: 'CASE', conv: 24, contentQty: 500, contentUom: 'ML', displayUnit: 'CAN' },
+      { key: '650BTL', label: '650 ml Bottle', suffix: '-650', nameSuffix: '(650 ml Bottle)', baseUom: 'BOTTLE', purchaseUom: 'CASE', conv: 12, contentQty: 650, contentUom: 'ML', displayUnit: 'BOTTLE' },
+      { key: '180BTL', label: '180 ml Bottle', suffix: '-180', nameSuffix: '(180 ml Bottle)', baseUom: 'BOTTLE', purchaseUom: 'CASE', conv: 48, contentQty: 180, contentUom: 'ML', displayUnit: 'BOTTLE' },
+      { key: '375BTL', label: '375 ml Bottle', suffix: '-375', nameSuffix: '(375 ml Bottle)', baseUom: 'BOTTLE', purchaseUom: 'CASE', conv: 24, contentQty: 375, contentUom: 'ML', displayUnit: 'BOTTLE' },
+      { key: '750BTL', label: '750 ml Bottle', suffix: '-750', nameSuffix: '(750 ml Bottle)', baseUom: 'BOTTLE', purchaseUom: 'CASE', conv: 12, contentQty: 750, contentUom: 'ML', displayUnit: 'BOTTLE' }
+    ];
+
+    const overlay = document.createElement('div');
+    overlay.id = 'create-variant-modal-overlay';
+    overlay.style.cssText = `
+      position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+      background: rgba(15, 23, 42, 0.72); backdrop-filter: blur(4px);
+      display: flex; justify-content: center; align-items: center; z-index: 9999;
+      animation: fadeIn 0.2s ease-out;
+    `;
+
+    overlay.innerHTML = `
+      <div style="background:var(--bg-surface-1); border:1px solid var(--border-subtle); border-radius:12px; width:580px; max-width:94vw; max-height:92vh; overflow-y:auto; box-shadow:0 20px 40px rgba(0,0,0,0.45);">
+        <div style="padding:20px 24px; background:var(--bg-surface-2); border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <h3 style="margin:0; color:var(--accent-primary); font-size:1.2rem;">+ Create Inventory Variant</h3>
+            <p style="color:var(--text-muted); font-size:0.8rem; margin:3px 0 0 0;">Parent: <strong>${parentName}</strong> (<span style="font-family:monospace;">${parentCode}</span>) · Base UOM: <strong>${parentBaseUom}</strong></p>
+          </div>
+          <button type="button" id="btn-close-create-variant" style="background:none; border:none; color:var(--text-muted); font-size:1.4rem; cursor:pointer;">×</button>
+        </div>
+        <div style="padding:22px 24px; display:flex; flex-direction:column; gap:14px; font-size:0.85rem;">
+          <div>
+            <div style="font-weight:700; font-size:0.78rem; color:var(--text-muted); margin-bottom:6px;">QUICK PACK PRESETS</div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+              ${presets.map(p => `<button type="button" class="btn-secondary btn-variant-preset" data-preset="${p.key}" style="padding:6px 12px; font-size:0.78rem; font-weight:600; border-radius:6px; cursor:pointer;">${p.label}</button>`).join('')}
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1.4fr; gap:12px;">
+            <div>
+              <label style="font-weight:700; display:block; margin-bottom:4px;">Variant Item Code *</label>
+              <input type="text" id="inp-var-code" value="${parentCode}-500" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--accent-primary); font-family:monospace; font-weight:700; text-transform:uppercase;" />
+            </div>
+            <div>
+              <label style="font-weight:700; display:block; margin-bottom:4px;">Variant Item Name *</label>
+              <input type="text" id="inp-var-name" value="${parentName} (500 ml Can)" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+            <div>
+              <label style="font-weight:700; display:block; margin-bottom:4px;">Base UOM *</label>
+              <select id="inp-var-base-uom" style="width:100%; padding:8px 10px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);">
+                ${this._buildUomOptionsHtml('CAN')}
+              </select>
+            </div>
+            <div>
+              <label style="font-weight:700; display:block; margin-bottom:4px;">Purchase UOM *</label>
+              <select id="inp-var-purchase-uom" style="width:100%; padding:8px 10px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);">
+                ${this._buildUomOptionsHtml('CASE')}
+              </select>
+            </div>
+            <div>
+              <label style="font-weight:700; display:block; margin-bottom:4px;">Conversion *</label>
+              <input type="number" id="inp-var-conv" value="24" min="0.01" step="0.01" style="width:100%; padding:8px 10px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+            <div>
+              <label style="font-weight:700; display:block; margin-bottom:4px;">Content Qty</label>
+              <input type="number" id="inp-var-content-qty" value="500" min="0" step="0.01" style="width:100%; padding:8px 10px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+            </div>
+            <div>
+              <label style="font-weight:700; display:block; margin-bottom:4px;">Content UOM</label>
+              <select id="inp-var-content-uom" style="width:100%; padding:8px 10px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);">
+                ${this._buildUomOptionsHtml('ML', true)}
+              </select>
+            </div>
+            <div>
+              <label style="font-weight:700; display:block; margin-bottom:4px;">Reorder Level</label>
+              <input type="number" id="inp-var-reorder" value="${parentReorder}" min="0" step="0.01" style="width:100%; padding:8px 10px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+            </div>
+          </div>
+          <div style="padding:10px 12px; background:rgba(59,130,246,0.08); border-left:3px solid var(--accent-primary); border-radius:4px; font-size:0.78rem; color:var(--text-muted);">
+            Stock for <strong>CAN</strong> / <strong>BOTTLE</strong> variants is tracked and deducted by <strong>unit count</strong> (1 CAN deducted per can sold) in both Restaurant and Retail flows. After creating, link the variant code in Menu Master if needed.
+          </div>
+        </div>
+        <div style="padding:16px 24px; background:var(--bg-surface-2); border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" id="btn-cancel-create-variant" class="btn-secondary" style="padding:8px 16px; cursor:pointer;">Cancel</button>
+          <button type="button" id="btn-save-create-variant" class="btn-primary" style="padding:8px 20px; font-weight:700; background:var(--accent-primary); color:#fff; border:none; border-radius:6px; cursor:pointer;">Create Variant</button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+    const closeFn = () => overlay.remove();
+    overlay.querySelector('#btn-close-create-variant').addEventListener('click', closeFn);
+    overlay.querySelector('#btn-cancel-create-variant').addEventListener('click', closeFn);
+
+    const baseNameClean = parentName.replace(/\s*\([^)]*\)\s*$/, '').trim();
+    overlay.querySelectorAll('.btn-variant-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = presets.find(x => x.key === btn.dataset.preset);
+        if (!p) return;
+        overlay.querySelector('#inp-var-code').value = `${parentCode}${p.suffix}`;
+        overlay.querySelector('#inp-var-name').value = `${baseNameClean} ${p.nameSuffix}`;
+        overlay.querySelector('#inp-var-base-uom').value = p.baseUom;
+        overlay.querySelector('#inp-var-purchase-uom').value = p.purchaseUom;
+        overlay.querySelector('#inp-var-conv').value = String(p.conv);
+        overlay.querySelector('#inp-var-content-qty').value = String(p.contentQty);
+        overlay.querySelector('#inp-var-content-uom').value = p.contentUom;
+      });
+    });
+
+    overlay.querySelector('#btn-save-create-variant').addEventListener('click', async () => {
+      const varCode = (overlay.querySelector('#inp-var-code')?.value || '').trim().toUpperCase();
+      const varName = (overlay.querySelector('#inp-var-name')?.value || '').trim();
+      const varBaseUom = (overlay.querySelector('#inp-var-base-uom')?.value || 'CAN').trim().toUpperCase();
+      const varPurchaseUom = (overlay.querySelector('#inp-var-purchase-uom')?.value || varBaseUom).trim().toUpperCase();
+      const varConv = varBaseUom === varPurchaseUom ? 1 : (parseFloat(overlay.querySelector('#inp-var-conv')?.value) || 1);
+      const varContentQty = parseFloat(overlay.querySelector('#inp-var-content-qty')?.value) || 0;
+      const varContentUom = (overlay.querySelector('#inp-var-content-uom')?.value || '').trim().toUpperCase();
+      const varReorder = parseFloat(overlay.querySelector('#inp-var-reorder')?.value) || 0;
+
+      if (!varCode || !varName) {
+        alert('❌ Please enter a Variant Item Code and Name.');
+        return;
+      }
+      if (items.some(i => String(i.itemCode || i.item_code || '').toUpperCase() === varCode)) {
+        alert(`❌ An inventory item with code "${varCode}" already exists.`);
+        return;
+      }
+
+      const packSizeMl = (varContentUom === 'ML' && varContentQty > 0) ? varContentQty : null;
+      const meta = {
+        parentItemCode: parentCode,
+        parent_item_code: parentCode,
+        categoryCode: parentCat,
+        category_code: parentCat,
+        categoryName: parentCatName,
+        category_name: parentCatName,
+        productFamilyCode: parentPfCode,
+        product_family_code: parentPfCode,
+        productFamilyName: parentPfName,
+        product_family_name: parentPfName,
+        purchaseUom: varPurchaseUom,
+        purchase_uom: varPurchaseUom,
+        purchaseUnit: varPurchaseUom,
+        conversionFactor: varConv,
+        conversion_factor: varConv,
+        contentQuantity: varContentQty,
+        content_quantity: varContentQty,
+        contentUom: varContentUom,
+        content_uom: varContentUom,
+        displayUnit: varBaseUom,
+        display_unit: varBaseUom,
+        ...(packSizeMl ? { packSizeMl } : {})
+      };
+
+      const variantItem = {
+        uuid: 'inv-' + Math.random().toString(36).substring(2, 9),
+        tenantId,
+        tenant_id: tenantId,
+        itemCode: varCode,
+        item_code: varCode,
+        itemName: varName,
+        item_name: varName,
+        itemType: parentType,
+        item_type: parentType,
+        baseUom: varBaseUom,
+        base_uom: varBaseUom,
+        baseUnit: varBaseUom,
+        openingStock: 0,
+        opening_stock: 0,
+        reorderLevel: varReorder,
+        reorder_level: varReorder,
+        defaultLocationCode: parentDefaultLoc,
+        default_location_code: parentDefaultLoc,
+        defaultSupplierCode: parentDefaultSup,
+        default_supplier_code: parentDefaultSup,
+        status: 'ACTIVE',
+        active: true,
+        ...meta,
+        data: { ...meta }
+      };
+
+      const gw = this._getDataGateway();
+      if (gw) await gw.create('inventory', variantItem);
+
+      overlay.remove();
+      alert(`✅ Variant "${varName}" (${varCode}) created with Base UOM ${varBaseUom}.\n\nLink "${varCode}" to the matching Menu Item variant in Menu Master if it is sold directly.`);
+      if (parentMount) await this.render(parentMount, session);
     });
   }
 
@@ -8981,11 +9290,15 @@ export class InventoryWorkspaceView {
           <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">Base UOM *</label>
-              <input type="text" id="inp-edit-base-uom" value="${baseUom}" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+              <select id="inp-edit-base-uom" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);">
+                ${this._buildUomOptionsHtml(baseUom)}
+              </select>
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">Purchase UOM *</label>
-              <input type="text" id="inp-edit-purchase-uom" value="${purchaseUom}" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+              <select id="inp-edit-purchase-uom" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);">
+                ${this._buildUomOptionsHtml(purchaseUom)}
+              </select>
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:4px;">Conversion *</label>
@@ -9064,6 +9377,7 @@ export class InventoryWorkspaceView {
       const pfName = catObj ? (catObj.productFamilyName || catObj.product_family_name || pfCode) : pfCode;
 
       const existingData = (item && item.data && typeof item.data === 'object') ? { ...item.data } : {};
+      const packSizeMl = (newContentUom === 'ML' && newContentQty > 0) ? newContentQty : (existingData.packSizeMl ?? null);
       const updatedData = {
         ...existingData,
         categoryCode: newCat,
@@ -9078,7 +9392,8 @@ export class InventoryWorkspaceView {
         contentUom: newContentUom,
         content_uom: newContentUom,
         displayUnit: newDisplayUnit,
-        display_unit: newDisplayUnit
+        display_unit: newDisplayUnit,
+        ...(packSizeMl !== null ? { packSizeMl } : {})
       };
 
       const updates = {
