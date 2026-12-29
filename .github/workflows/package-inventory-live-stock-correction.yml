@@ -1,4 +1,4 @@
-name: Package Anchor LAN Live Stock Correction
+name: Package Anchor LAN Live Stock Correction # cumulative Release 1-6 package
 on:
   push:
     branches:
