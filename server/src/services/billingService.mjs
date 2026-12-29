@@ -479,10 +479,10 @@ export async function issueAuthoritativeInvoicesForRevision(client, {
       // Legacy revisions may omit billTotalBeforeRounding. Their saved
       // grandTotal is the pre-rounding amount; roundOffAmount is stored
       // separately and applied below to derive grandTotalPayable.
-      billTotalBeforeRounding: isSplit ? total : money(rev.billTotalBeforeRounding ?? rev.grandTotal),
+      billTotalBeforeRounding: isSplit ? total : roundMoney(rev.billTotalBeforeRounding ?? rev.grandTotal),
       roundOffAmount: invRoundOff,
       grandTotalPayable: invPayable,
-      settlementBillTotalBeforeRounding: money(rev.billTotalBeforeRounding ?? rev.grandTotal),
+      settlementBillTotalBeforeRounding: roundMoney(rev.billTotalBeforeRounding ?? rev.grandTotal),
       settlementRoundOffAmount: rev.roundOffAmount,
       settlementGrandTotalPayable: rev.grandTotalPayable,
       roundOffAllocationPolicy: isSplit ? "SETTLEMENT_LEVEL_UNALLOCATED_TO_SPLIT_INVOICE" : "CEILING_WHOLE_RUPEE",
