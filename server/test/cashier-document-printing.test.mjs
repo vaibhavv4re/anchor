@@ -25,7 +25,7 @@ test("cashier raster formatter rejects malformed dimensions and bitmap lengths",
   assert.throws(() => formatCashierRasterEscPos({ width: 576, height: 2, bitmapBase64: Buffer.alloc(1).toString("base64") }), /INVALID_CASHIER_RASTER_LENGTH/);
 });
 
-test("cashier document queues the raster matching each configured printer width", async () => {
+test("cashier document queues the raster matching the configured CASHIER printer width", async () => {
   const calls = [];
   const client = { query: async (sql, params) => {
     calls.push({sql,params});
@@ -44,8 +44,11 @@ test("cashier document queues the raster matching each configured printer width"
   });
   assert.equal(result.fallbackToBrowser,false);
   assert.equal(result.jobs.length,1);
-  assert.ok(calls[1].params[6]);
-  assert.ok(calls[1].params[6]);
+  const payload = JSON.parse(calls[1].params[5]);
+  assert.equal(payload.paperWidthMm, 58);
+  assert.equal(payload.documentCount, 1);
+  const queued = Buffer.from(calls[1].params[6], "base64");
+  assert.ok(queued.includes(Buffer.from([0x1d,0x76,0x30,0x00])));
 });
 
 test("cashier document falls back only when no configured printer can receive jobs", async () => {
