@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assertBillRevisionReconciles } from "./billingService.mjs";
+import { assertBillRevisionReconciles, resolveBillRevisionSettlementTotals } from "./billingService.mjs";
 
 const makeRevision = () => ({
   id: "rev-1",
@@ -45,4 +45,42 @@ test("bill revision fails closed when the bill payable does not reconcile", () =
   const revision = makeRevision();
   revision.grandTotal = 166;
   assert.throws(() => assertBillRevisionReconciles(revision), { code: "BILL_GRAND_TOTAL_MISMATCH" });
+});
+
+test("legacy revision without payable fields resolves payable from saved grand total", () => {
+  const totals = resolveBillRevisionSettlementTotals({
+    grandTotal: 654.5
+  });
+  assert.deepEqual(totals, {
+    billTotalBeforeRounding: 654.5,
+    roundOffAmount: 0,
+    grandTotalPayable: 654.5
+  });
+});
+
+test("legacy revision derives missing round-off from an explicit saved payable", () => {
+  const totals = resolveBillRevisionSettlementTotals({
+    grandTotal: 654.5,
+    billTotalBeforeRounding: 654.5,
+    grandTotalPayable: 655
+  });
+  assert.deepEqual(totals, {
+    billTotalBeforeRounding: 654.5,
+    roundOffAmount: 0.5,
+    grandTotalPayable: 655
+  });
+});
+
+test("settlement totals preserve explicit saved round-off and payable", () => {
+  const totals = resolveBillRevisionSettlementTotals({
+    grandTotal: 654.5,
+    billTotalBeforeRounding: 654.5,
+    roundOffAmount: 0.5,
+    grandTotalPayable: 655
+  });
+  assert.deepEqual(totals, {
+    billTotalBeforeRounding: 654.5,
+    roundOffAmount: 0.5,
+    grandTotalPayable: 655
+  });
 });
