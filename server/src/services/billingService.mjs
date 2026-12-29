@@ -271,6 +271,76 @@ export async function generateBillRevision(client, { tenantId, actorId, sessionI
   return payload;
 }
 
+/**
+ * Fail-closed reconciliation for the immutable bill snapshot. Every fiscal
+ * section must account for the exact source lines and the bill-level totals
+ * must reconcile before any invoice or settlement is written.
+ */
+export function assertBillRevisionReconciles(rev) {
+  const fail = (code) => {
+    const e = new Error(code);
+    e.status = 409;
+    e.code = code;
+    throw e;
+  };
+  const money = value => Math.round((Number(value) || 0) * 100) / 100;
+  const near = (a, b) => Math.abs(money(a) - money(b)) <= 0.02;
+  if (!rev || !rev.id || !Array.isArray(rev.items) || !Array.isArray(rev.fiscalSections)) {
+    fail("BILL_REVISION_SNAPSHOT_INCOMPLETE");
+  }
+  const sections = rev.fiscalSections.filter(section => section && Array.isArray(section.items));
+  const sectionItems = sections.flatMap(section => section.items);
+  if (sectionItems.length !== rev.items.length) fail("BILL_REVISION_LINE_COUNT_MISMATCH");
+
+  const signature = item => JSON.stringify([
+    String(item.lineItemId || item.lineId || item.id || item.itemCode || item.itemId || item.name || ""),
+    String(item.itemCode || item.itemId || ""),
+    money(item.quantity ?? item.qty ?? 1),
+    money(item.price ?? item.unitPrice ?? item.rate ?? 0),
+    money(item.lineTotal ?? item.totalAmount ?? item.amount ??
+      (Number(item.quantity ?? item.qty ?? 1) * Number(item.price ?? item.unitPrice ?? item.rate ?? 0)))
+  ]);
+  const counts = list => {
+    const map = new Map();
+    for (const item of list) map.set(signature(item), (map.get(signature(item)) || 0) + 1);
+    return map;
+  };
+  const sourceCounts = counts(rev.items);
+  const fiscalCounts = counts(sectionItems);
+  if (sourceCounts.size !== fiscalCounts.size
+    || [...sourceCounts].some(([key, count]) => fiscalCounts.get(key) !== count)) {
+    fail("BILL_REVISION_LINE_CONTENT_MISMATCH");
+  }
+
+  for (const section of sections) {
+    const lineSubtotal = section.items.reduce((sum, item) =>
+      sum + money(item.lineTotal ?? item.totalAmount ?? item.amount ??
+        (Number(item.quantity ?? item.qty ?? 1) * Number(item.price ?? item.unitPrice ?? item.rate ?? 0))), 0);
+    if (!near(lineSubtotal, section.subtotal)) fail("BILL_FISCAL_SECTION_SUBTOTAL_MISMATCH");
+  }
+
+  const sectionSum = key => sections.reduce((sum, section) => sum + money(section[key]), 0);
+  for (const [sectionKey, revisionKey] of [
+    ["subtotal", "grossSales"], ["discounts", "discountsTotal"],
+    ["taxableAmount", "taxableAmount"], ["totalTax", "totalTax"]
+  ]) {
+    if (rev[revisionKey] !== undefined && !near(sectionSum(sectionKey), rev[revisionKey])) {
+      fail("BILL_FISCAL_SECTION_TOTAL_MISMATCH");
+    }
+  }
+  const expectedGrand = money(Number(rev.taxableAmount || 0)
+    + Number(rev.totalTax || 0) + Number(rev.serviceChargeAmount || 0));
+  if (!near(expectedGrand, rev.grandTotal)) fail("BILL_GRAND_TOTAL_MISMATCH");
+  if (rev.billTotalBeforeRounding !== undefined && !near(rev.billTotalBeforeRounding, rev.grandTotal)) {
+    fail("BILL_PRE_ROUNDING_TOTAL_MISMATCH");
+  }
+  if (rev.grandTotalPayable !== undefined
+    && !near(Number(rev.billTotalBeforeRounding ?? rev.grandTotal) + Number(rev.roundOffAmount || 0), rev.grandTotalPayable)) {
+    fail("BILL_ROUND_OFF_RECONCILIATION_FAILED");
+  }
+  return true;
+}
+
 export function buildSettlementFingerprint({
   sessionId,
   entries = [],
@@ -314,6 +384,7 @@ export async function issueAuthoritativeInvoicesForRevision(client, {
   actorId = null,
   actorName = null
 }) {
+  assertBillRevisionReconciles(rev);
   const fy = getCurrentFinancialYear();
   const fiscalSecs = Array.isArray(rev.fiscalSections) ? rev.fiscalSections : [];
   const foodSec = fiscalSecs.find(s => s.section === "FOOD") || null;
