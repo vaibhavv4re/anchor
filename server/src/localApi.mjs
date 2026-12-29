@@ -1678,13 +1678,25 @@ export function createLocalApi(database, { realtime = null } = {}) {
       if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
         return send(response,403,{error:"FORBIDDEN"});
       }
-      // This is a paper-size lookup only, not a printer/agent readiness gate.
-      const p=await database.query(
-        "SELECT paper_width_mm FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ORDER BY created_at ASC LIMIT 1",
+      const printers=await database.query(
+        "SELECT id,paper_width_mm,transport,agent_id FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ORDER BY created_at ASC",
         [actor.tenant_id]
       );
-      if(!p.rowCount)return send(response,200,{fallbackToBrowser:true,reason:"NO_CASHIER_PRINTER_CONFIGURED",paperWidthMm:80});
-      return send(response,200,{fallbackToBrowser:false,paperWidthMm:Number(p.rows[0].paper_width_mm)===58?58:80});
+      if(!printers.rowCount)return send(response,200,{fallbackToBrowser:true,reason:"NO_CASHIER_PRINTER_CONFIGURED",paperWidthMm:80});
+      const now=Date.now();
+      const eligible=printers.rows.find(printer=>{
+        const transport=String(printer.transport||"").toUpperCase();
+        if(transport==="RAW_TCP_9100")return true;
+        if(transport!=="WINDOWS_SPOOLER")return false;
+        const assigned=String(printer.agent_id||"").trim().toLowerCase();
+        return Array.from(printAgents.values()).some(agent=>
+          agent.tenantId===actor.tenant_id
+          && now-agent.lastSeenMs<AGENT_ONLINE_WINDOW_MS
+          && (!assigned||String(agent.agentId||"").trim().toLowerCase()===assigned)
+        );
+      });
+      if(!eligible)return send(response,200,{fallbackToBrowser:true,reason:"CASHIER_PRINT_AGENT_OFFLINE",paperWidthMm:80});
+      return send(response,200,{fallbackToBrowser:false,paperWidthMm:Number(eligible.paper_width_mm)===58?58:80,printerReady:true});
     }
 
     if(request.method==="POST"&&url.pathname==="/api/print-jobs/cashier-document"){
@@ -1702,7 +1714,11 @@ export function createLocalApi(database, { realtime = null } = {}) {
         tenantId:actor.tenant_id,requestId:body.requestId,rasters:body.rasters,title:body.title,onlineAgents
       }));
       if(result.jobs.length){
-        await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:result.jobs});
+        try {
+          await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:result.jobs});
+        } catch(dispatchError) {
+          errorLogService.record({level:"WARN",source:"PRINT",code:"CASHIER_DOCUMENT_DISPATCH_DEFERRED",message:String(dispatchError?.message||dispatchError).slice(0,500),tenantId:actor.tenant_id,error:dispatchError});
+        }
         emit(actor.tenant_id,"PRINT_JOB_QUEUED",{count:result.jobs.length,station:"CASHIER"});
       }
       return send(response,result.fallbackToBrowser?200:201,result);

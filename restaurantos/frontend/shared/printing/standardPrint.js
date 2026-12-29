@@ -91,7 +91,8 @@ export async function renderHtmlToThermalBitmap(element, paperWidthMm = 80) {
   if (!element || typeof document === 'undefined') throw new Error('A rendered print document is required');
   const widthMm = Number(paperWidthMm) === 58 ? 58 : 80;
   const targetWidth = widthMm === 58 ? 384 : 576;
-  const cssWidth = widthMm === 58 ? 181 : 272;
+  // Keep a physical safety margin on both sides of common thermal heads.
+  const cssWidth = widthMm === 58 ? 170 : 256;
   const scale = targetWidth / cssWidth;
   const clone = element.cloneNode(true);
   Object.assign(clone.style, { width: cssWidth+'px', maxWidth:'none', margin:'0', boxSizing:'border-box', background:'#fff', color:'#000' });
@@ -130,7 +131,7 @@ export async function printHtmlDocument({ title = 'Anchor document', bodyHtml = 
   document.getElementById(PRINT_STYLE_ID)?.remove();
 
   const printWidthMm = Number(paperWidthMm) === 58 ? 58 : 80;
-  const contentWidthMm = printWidthMm === 58 ? 54 : 76;
+  const contentWidthMm = printWidthMm === 58 ? 45 : 68;
   const style = document.createElement('style');
   style.id = PRINT_STYLE_ID;
   style.textContent = `
@@ -154,9 +155,9 @@ export async function printHtmlDocument({ title = 'Anchor document', bodyHtml = 
       #${PRINT_ROOT_ID} .ticket-offer { font-size:11px; font-weight:700; margin:3px 0 0 18px; }
       #${PRINT_ROOT_ID} .ticket-status { font-size:9px; margin:2px 0 0 18px; text-transform:uppercase; }
       #${PRINT_ROOT_ID} .ticket-footer { border-top:1px dashed #000; padding-top:6px; font-size:11px; }
-      #${PRINT_ROOT_ID} .invoice-print-doc { width:${contentWidthMm}mm !important; max-width:${contentWidthMm}mm !important; min-width:0 !important; padding:1mm 0.5mm !important; margin:0 auto !important; overflow:hidden !important; border:0 !important; font:10px/1.18 'Courier New',monospace !important; color:#000 !important; break-inside:auto !important; page-break-inside:auto !important; }
-      #${PRINT_ROOT_ID} .invoice-print-doc table { width:100% !important; max-width:100% !important; table-layout:fixed !important; border-collapse:collapse; }
-      #${PRINT_ROOT_ID} .invoice-print-doc th, #${PRINT_ROOT_ID} .invoice-print-doc td { min-width:0 !important; overflow-wrap:anywhere !important; word-break:normal; white-space:normal !important; padding-left:1px !important; padding-right:1px !important; }
+      #${PRINT_ROOT_ID} .invoice-print-doc { width:${contentWidthMm}mm !important; max-width:${contentWidthMm}mm !important; min-width:0 !important; padding:0 !important; margin:0 auto !important; overflow:visible !important; border:0 !important; font:9px/1.18 'Courier New',monospace !important; color:#000 !important; break-inside:auto !important; page-break-inside:auto !important; }
+      #${PRINT_ROOT_ID} .invoice-print-doc table { width:100% !important; max-width:100% !important; table-layout:fixed !important; margin:0 !important; border-collapse:collapse; }
+      #${PRINT_ROOT_ID} .invoice-print-doc th, #${PRINT_ROOT_ID} .invoice-print-doc td { min-width:0 !important; overflow-wrap:anywhere !important; word-break:normal; white-space:normal !important; padding-left:0 !important; padding-right:0 !important; }
       #${PRINT_ROOT_ID} .invoice-print-doc strong, #${PRINT_ROOT_ID} .invoice-print-doc b { font-weight:400 !important; }
       #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:900"], #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:800"], #${PRINT_ROOT_ID} .invoice-print-doc [style*="font-weight:700"] { font-weight:400 !important; }
       #${PRINT_ROOT_ID} [data-print-doc] { break-inside:avoid; }
