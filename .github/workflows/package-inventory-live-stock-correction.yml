@@ -1,0 +1,48 @@
+name: Package Anchor LAN Live Stock Correction # cumulative Release 1-6 package
+on:
+  push:
+    branches:
+      - package/inventory-live-stock-correction-cumulative
+    paths:
+      - 'restaurantos/frontend/capabilities/inventory/ui/InventoryWorkspaceView.js'
+      - 'server/src/localApi.mjs'
+      - 'server/src/services/inventoryService.mjs'
+      - 'server/test/inventory-live-stock-correction.test.mjs'
+      - 'tools/Install-InventoryLiveStockCorrection.ps1'
+      - 'tools/README-InventoryLiveStockCorrection.txt'
+      - '.github/workflows/package-inventory-live-stock-correction.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Run focused inventory regression test
+        run: node --test server/test/inventory-live-stock-correction.test.mjs
+      - name: Assemble deployment package
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="AnchorLAN-Inventory-Live-Stock-Correction"
+          mkdir -p "$ROOT/tools" "$ROOT/restaurantos/frontend/capabilities/inventory/ui" "$ROOT/server/src/services"
+          cp restaurantos/frontend/capabilities/inventory/ui/InventoryWorkspaceView.js "$ROOT/restaurantos/frontend/capabilities/inventory/ui/"
+          cp server/src/localApi.mjs "$ROOT/server/src/"
+          cp server/src/services/inventoryService.mjs "$ROOT/server/src/services/"
+          cp tools/Install-InventoryLiveStockCorrection.ps1 "$ROOT/tools/"
+          cp tools/README-InventoryLiveStockCorrection.txt "$ROOT/README.txt"
+          (
+            cd "$ROOT"
+            sha256sum restaurantos/frontend/capabilities/inventory/ui/InventoryWorkspaceView.js server/src/localApi.mjs server/src/services/inventoryService.mjs > SHA256SUMS.txt
+          )
+          zip -qr AnchorLAN-Inventory-Live-Stock-Correction.zip "$ROOT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnchorLAN-Inventory-Live-Stock-Correction
+          path: AnchorLAN-Inventory-Live-Stock-Correction.zip
+          if-no-files-found: error
+          retention-days: 14
