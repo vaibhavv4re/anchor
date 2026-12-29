@@ -561,7 +561,33 @@ export async function settleSessionAndIssueInvoices(client, {
     const e = new Error("SESSION_ALREADY_PAID"); e.status = 409; throw e;
   }
 
-  const rev = await generateBillRevision(client, { tenantId, actorId, sessionId, discountRecords, includeServiceCharge });
+  const approvedRevRes = await client.query(
+    `SELECT id, data FROM anchor_local_bill_revisions
+     WHERE tenant_id=$1 AND session_id=$2
+     ORDER BY revision_number DESC LIMIT 1 FOR UPDATE`,
+    [tenantId, sessionId]
+  );
+  let rev = approvedRevRes.rows?.[0]?.data || null;
+  if (!rev) {
+    // Legacy fallback only: create the first snapshot when no bill revision
+    // exists. Once a cashier revision exists, settlement must use it verbatim.
+    rev = await generateBillRevision(client, { tenantId, actorId, sessionId, discountRecords, includeServiceCharge });
+  } else {
+    if (rev.sessionId !== sessionId || (rev.tenantId && rev.tenantId !== tenantId)
+      || (approvedRevRes.rows?.[0]?.id && rev.id && approvedRevRes.rows[0].id !== rev.id)) {
+      const e = new Error("BILL_REVISION_SCOPE_MISMATCH");
+      e.status = 409;
+      e.code = "BILL_REVISION_SCOPE_MISMATCH";
+      throw e;
+    }
+    const status = String(rev.revisionStatus || rev.revision_status || "GENERATED").toUpperCase();
+    if (["SUPERSEDED", "CANCELLED"].includes(status)) {
+      const e = new Error("BILL_REVISION_NOT_SETTLEABLE");
+      e.status = 409;
+      e.code = "BILL_REVISION_NOT_SETTLEABLE";
+      throw e;
+    }
+  }
   const isComplimentary = reqSettlementType === "COMPLIMENTARY";
   const hasWaiver = Boolean(waiver && (waiver.waiveRemaining || Number(waiver.amount) > 0));
   const cleanCompReason = String(complimentaryReason || "").trim();
