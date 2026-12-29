@@ -61,5 +61,5 @@ test("cashier raster enqueue uses stable idempotency and the configured paper wi
   assert.equal(result.jobs.length, 1);
   assert.match(calls[1].params[4], /^CASHIER_DOC:request-test-003:printer-1$/);
   assert.ok(calls[1].params[6]);
-  assert.throws(() => formatCashierRasterEscPos({ ...raster, paperWidthMm: 58 }), /INVALID_CASHIER_RASTER/);
+  assert.throws(() => enqueueCashierDocumentPrintJob(client, { tenantId: 'tenant-test', requestId: 'request-test-004', raster: { ...raster, paperWidthMm: 58 }, onlineAgents: new Set(['cashier-pc']) }), /CASHIER_RASTER_PAPER_WIDTH_MISMATCH/);
 });
