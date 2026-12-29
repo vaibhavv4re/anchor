@@ -1,56 +1,60 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatCashierDocumentEscPos, enqueueCashierDocumentPrintJob } from "../src/services/printService.mjs";
+import { formatCashierRasterEscPos, enqueueCashierDocumentPrintJob } from "../src/services/printService.mjs";
 
-test("cashier document formatter uses native ESC/POS and wraps long text at both paper widths", () => {
-  for (const paperWidthMm of [58, 80]) {
-    const cols = paperWidthMm === 58 ? 32 : 48;
-    const raw = Buffer.from(formatCashierDocumentEscPos({
-      documents: [{ lines: ["ANCHOR RESTAURANT", "CUSTOMER SETTLEMENT COPY", "ITEM DESCRIPTION  QTY  RATE  AMOUNT", "A very long food item description that must wrap instead of being clipped", "TOTAL PAYABLE: Rs. 12345.00"] }]
-    }, { paperWidthMm }), "base64").toString("ascii");
-    assert.ok(raw.includes("ANCHOR RESTAURANT"));
-    assert.ok(raw.includes("CUSTOMER SETTLEMENT COPY"));
-    assert.ok(raw.includes("TOTAL PAYABLE"));
-    assert.ok(raw.includes("-".repeat(cols)));
-    assert.ok(raw.includes("instead of being"));
+function raster(width, height = 2) {
+  return { width, height, bitmapBase64: Buffer.alloc((width / 8) * height, 0xAA).toString("base64") };
+}
+function rasters() {
+  return {
+    "58": { paperWidthMm: 58, documents: [raster(384)] },
+    "80": { paperWidthMm: 80, documents: [raster(576)] }
+  };
+}
+
+test("cashier raster formatter emits ESC/POS raster commands for 58mm and 80mm", () => {
+  for (const width of [384, 576]) {
+    const raw = Buffer.from(formatCashierRasterEscPos(raster(width)), "base64");
+    assert.equal(raw[0], 0x1b);
+    assert.ok(raw.includes(Buffer.from([0x1d,0x76,0x30,0x00])));
   }
 });
 
-test("cashier document formatter rejects empty documents", () => {
-  assert.throws(() => formatCashierDocumentEscPos({ documents: [{ lines: [] }] }), /CASHIER_DOCUMENT_EMPTY/);
+test("cashier raster formatter rejects malformed dimensions and bitmap lengths", () => {
+  assert.throws(() => formatCashierRasterEscPos({ width: 100, height: 1, bitmapBase64: "" }), /INVALID_CASHIER_RASTER_DIMENSIONS/);
+  assert.throws(() => formatCashierRasterEscPos({ width: 576, height: 2, bitmapBase64: Buffer.alloc(1).toString("base64") }), /INVALID_CASHIER_RASTER_LENGTH/);
 });
 
-test("cashier document enqueue uses configured CASHIER printer and settlement agent delivery path", async () => {
+test("cashier document queues the raster matching each configured printer width", async () => {
   const calls = [];
   const client = { query: async (sql, params) => {
-    calls.push({ sql, params });
-    if (sql.includes("SELECT * FROM anchor_local_printers")) return { rowCount: 1, rows: [
-      { id: "printer-1", transport: "WINDOWS_SPOOLER", agent_id: "cashier-pc", paper_width_mm: 80, copies: 1, target: "Cashier" }
-    ] };
-    if (sql.includes("INSERT INTO anchor_local_print_jobs")) return { rowCount: 1, rows: [
-      { id: "pjob_test", printer_id: "printer-1", station: "CASHIER", document_type: "BILL", reference_id: "request-test-003", status: "QUEUED" }
-    ] };
-    throw new Error("Unexpected SQL: " + sql);
-  } };
-  const result = await enqueueCashierDocumentPrintJob(client, {
-    tenantId: "tenant-test", requestId: "request-test-003",
-    document: { documents: [{ lines: ["ANCHOR", "CUSTOMER COPY", "TOTAL PAYABLE: Rs. 100.00"] }] },
-    onlineAgents: new Set(["cashier-pc"])
+    calls.push({sql,params});
+    if (sql.includes("SELECT * FROM anchor_local_printers")) return {rowCount:2,rows:[
+      {id:"p58",transport:"WINDOWS_SPOOLER",agent_id:"cashier-pc",paper_width_mm:58,copies:1,target:"Cashier 58"},
+      {id:"p80",transport:"RAW_TCP_9100",agent_id:null,paper_width_mm:80,copies:1,target:"Cashier 80"}
+    ]};
+    if (sql.includes("INSERT INTO anchor_local_print_jobs")) return {rowCount:1,rows:[
+      {id:"pjob_test",printer_id:params[2],station:"CASHIER",document_type:"BILL",reference_id:params[3],status:"QUEUED"}
+    ]};
+    throw new Error("Unexpected SQL");
+  }};
+  const result = await enqueueCashierDocumentPrintJob(client,{
+    tenantId:"tenant-test",requestId:"request-test-003",title:"Invoice",rasters:rasters(),
+    onlineAgents:new Set(["cashier-pc"])
   });
-  assert.equal(result.fallbackToBrowser, false);
-  assert.equal(result.jobs.length, 1);
-  assert.match(calls[1].params[4], /^CASHIER_DOC:request-test-003:printer-1$/);
+  assert.equal(result.fallbackToBrowser,false);
+  assert.equal(result.jobs.length,2);
   assert.ok(calls[1].params[6]);
+  assert.ok(calls[2].params[6]);
 });
 
-test("cashier document falls back only when no Windows agent is available", async () => {
-  const client = { query: async () => ({ rowCount: 1, rows: [
-    { id: "printer-1", transport: "WINDOWS_SPOOLER", agent_id: "offline-pc", paper_width_mm: 80, copies: 1 }
-  ] }) };
-  const result = await enqueueCashierDocumentPrintJob(client, {
-    tenantId: "tenant-test", requestId: "request-test-004",
-    document: { documents: [{ lines: ["ANCHOR", "COPY"] }] }, onlineAgents: new Set()
+test("cashier document falls back only when no configured printer can receive jobs", async () => {
+  const client = {query:async()=>({rowCount:1,rows:[
+    {id:"p58",transport:"WINDOWS_SPOOLER",agent_id:"offline-pc",paper_width_mm:58}
+  ]})};
+  const result=await enqueueCashierDocumentPrintJob(client,{
+    tenantId:"tenant-test",requestId:"request-test-004",rasters:rasters(),onlineAgents:new Set()
   });
-  assert.equal(result.fallbackToBrowser, true);
-  assert.equal(result.reason, "CASHIER_PRINT_AGENT_OFFLINE");
+  assert.equal(result.fallbackToBrowser,true);
+  assert.equal(result.reason,"CASHIER_PRINT_AGENT_OFFLINE");
 });

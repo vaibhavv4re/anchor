@@ -1685,7 +1685,7 @@ export function createLocalApi(database, { realtime = null } = {}) {
         }
       }
       const result=await database.transaction(client=>enqueueCashierDocumentPrintJob(client,{
-        tenantId:actor.tenant_id,requestId:body.requestId,document:body.document,onlineAgents
+        tenantId:actor.tenant_id,requestId:body.requestId,rasters:body.rasters,title:body.title,onlineAgents
       }));
       if(result.jobs.length){
         await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:result.jobs});
