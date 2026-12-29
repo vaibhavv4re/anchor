@@ -454,7 +454,7 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
         if (config && config.fallbackToBrowser) return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
         const doc = docs[0];
         if (!doc) throw new Error('PRINT_DOCUMENT_EMPTY');
-        const raster = await renderHtmlToThermalBitmap(doc, config.paperWidthMm || 80);
+        const raster = { paperWidthMm: config.paperWidthMm || 80, documents: await Promise.all(docs.map(doc => renderHtmlToThermalBitmap(doc, config.paperWidthMm || 80))) };
         const result = await dg.cloudAdapter._request('POST', '/api/print-jobs/cashier-document', {
           requestId, title: this.provisional ? 'CUSTOMER SETTLEMENT COPY' : 'TAX INVOICE', raster
         });

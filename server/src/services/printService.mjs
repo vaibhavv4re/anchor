@@ -287,12 +287,17 @@ export async function retryPrintJob(client, { tenantId, jobId, actorId, reason =
 
 /** Convert a validated browser-rendered monochrome bitmap into an ESC/POS raster job. */
 export function formatCashierRasterEscPos(raster, { copies = 1 } = {}) {
-  const width=Number(raster&&raster.width),height=Number(raster&&raster.height);
-  if(![384,576].includes(width)||!Number.isInteger(height)||height<1||height>12000){const e=new Error("INVALID_CASHIER_RASTER_DIMENSIONS");e.status=400;throw e;}
-  const rowBytes=width/8,bitmap=Buffer.from(String(raster.bitmapBase64||""),"base64");
-  if(bitmap.length!==rowBytes*height){const e=new Error("INVALID_CASHIER_RASTER_LENGTH");e.status=400;throw e;}
-  const header=Buffer.from([GS,0x76,0x30,0x00,rowBytes&255,(rowBytes>>8)&255,height&255,(height>>8)&255]);
-  const parts=[];for(let i=0,n=Math.max(1,Math.min(3,parseInt(copies,10)||1));i<n;i++)parts.push(escInit(),header,bitmap,Buffer.from([10,10,10]),escCut());
+  const documents=Array.isArray(raster&&raster.documents)?raster.documents:[raster];
+  if(!documents.length||documents.length>4){const e=new Error("INVALID_CASHIER_RASTER_DOCUMENTS");e.status=400;throw e;}
+  const chunks=[];
+  for(const doc of documents){
+    const width=Number(doc&&doc.width),height=Number(doc&&doc.height);
+    if(![384,576].includes(width)||!Number.isInteger(height)||height<1||height>12000){const e=new Error("INVALID_CASHIER_RASTER_DIMENSIONS");e.status=400;throw e;}
+    const rowBytes=width/8,bitmap=Buffer.from(String(doc.bitmapBase64||""),"base64");
+    if(bitmap.length!==rowBytes*height){const e=new Error("INVALID_CASHIER_RASTER_LENGTH");e.status=400;throw e;}
+    chunks.push(Buffer.from([GS,0x76,0x30,0x00,rowBytes&255,(rowBytes>>8)&255,height&255,(height>>8)&255]),bitmap,Buffer.from([10,10,10]),escCut());
+  }
+  const parts=[];for(let i=0,n=Math.max(1,Math.min(3,parseInt(copies,10)||1));i<n;i++)parts.push(escInit(),...chunks);
   return Buffer.concat(parts).toString("base64");
 }
 
@@ -311,7 +316,7 @@ export async function enqueueCashierDocumentPrintJob(client,{tenantId,requestId,
    VALUES ($1,$2,$3,'CASHIER','BILL',$4,$5,$6::jsonb,$7,'QUEUED')
    ON CONFLICT (tenant_id,idempotency_key) DO NOTHING
    RETURNING id,printer_id,station,document_type,reference_id,status`,
-   [jobId,tenantId,printer.id,safeRequestId,idempotencyKey,JSON.stringify({title:String(title).slice(0,120),requestId:safeRequestId,raster:{width:raster.width,height:raster.height,paperWidthMm:raster.paperWidthMm}}),escposBase64]);
+   [jobId,tenantId,printer.id,safeRequestId,idempotencyKey,JSON.stringify({title:String(title).slice(0,120),requestId:safeRequestId,raster:{documentCount:Array.isArray(raster.documents)?raster.documents.length:1,paperWidthMm:raster.paperWidthMm}}),escposBase64]);
   if(!ins.rowCount){const existing=await client.query("SELECT id,printer_id,station,document_type,reference_id,status FROM anchor_local_print_jobs WHERE tenant_id=$1 AND idempotency_key=$2",[tenantId,idempotencyKey]);return{jobs:existing.rows,fallbackToBrowser:false,duplicateRequest:true};}
   return{jobs:[{...ins.rows[0],transport:printer.transport,target:printer.target}],fallbackToBrowser:false};
 }
