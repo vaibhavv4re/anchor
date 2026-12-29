@@ -18,7 +18,7 @@ cd "C:\AnchorLAN\updates\AnchorLAN-Cashier-Silent-Printing"
 .\tools\Install-CashierSilentPrinting.ps1
 ```
 
-The installer defaults to `C:\AnchorLAN\app\current` and backs up the four replaced files under `C:\ProgramData\AnchorLAN\backups\cashier-silent-printing-<timestamp>`. It validates all package and target files before copying, verifies SHA256 after each copy, and restores the original files if an update step fails.
+The installer defaults to `C:\AnchorLAN\app\current` and backs up the seven replaced/added files under `C:\ProgramData\AnchorLAN\backups\cashier-silent-printing-<timestamp>`. It validates all package and target files before copying, verifies SHA256 after each copy, and restores the original files if an update step fails.
 
 If your extracted folder has a commit suffix, use that exact folder name in the `cd` command. If your Anchor runtime is installed somewhere other than the default, pass `-InstallRoot` explicitly.
 
@@ -28,12 +28,14 @@ If your extracted folder has a commit suffix, use that exact folder name in the 
 ## Included runtime files
 
 - `server/src/localApi.mjs`
+- `server/src/database.mjs`
+- `server/src/migrations/021_retail_invoice_bill_class.sql`
 - `server/src/services/printService.mjs`
 - `restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js`
 - `restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js`
 - `restaurantos/frontend/shared/printing/standardPrint.js`
 
-No database migration, Supabase change, printer reconfiguration, or print-agent reinstall is included.
+The additive local database migration `021_retail_invoice_bill_class.sql` is included. On server restart, the migration runner expands the allowed `bill_class` values to include `RETAIL`. Existing invoice rows are unchanged. No Supabase change, printer reconfiguration, or print-agent reinstall is included.
 
 ## LAN test checklist
 
