@@ -428,32 +428,41 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
 
     const printBtn = this.modalEl.querySelector('#btn-do-browser-print');
     if (printBtn) {
-      printBtn.addEventListener('click', () => {
-        // Provisional customer copies are non-fiscal previews: printing them
-        // must not issue either invoice in a mixed Food/Bar settlement.
-        if (this.provisional) {
-          this._openPrintWindow();
-          return;
-        }
-        // First print of a mixed bill commits the linked FOOD/BAR invoice pair
-        // (idempotent), so the printed slip carries real GST + VAT numbers.
-        if (this._mixedPending && typeof this.onIssueSplit === 'function' && !this._splitResult) {
-          try {
-            const res = this.onIssueSplit();
-            if (res && res.foodInvoice) this._splitResult = res;
-          } catch (err) { console.warn('[TaxInvoicePrintModal] split issue error:', err && err.message); }
+      printBtn.addEventListener('click', async () => {
+        // Preserve the existing explicit invoice-issuance moment for mixed bills.
+        if (!this.provisional && this._mixedPending && typeof this.onIssueSplit === 'function' && !this._splitResult) {
+          try { const res = this.onIssueSplit(); if (res && res.foodInvoice) this._splitResult = res; }
+          catch (err) { console.warn('[TaxInvoicePrintModal] split issue error:', err && err.message); }
           this.paintDocuments();
         }
-        this._openPrintWindow();
+        printBtn.disabled = true;
+        try { await this._printCashierDocument(); }
+        finally { if (printBtn.isConnected) printBtn.disabled = false; }
       });
     }
   }
 
-  _openPrintWindow() {
+  async _printCashierDocument() {
     const docs = Array.from(this.modalEl.querySelectorAll('[data-print-doc]'));
-    const docContent = docs.map(d => d.outerHTML).join('\n<div style="page-break-after:always;"></div>\n');
-    // Uses the standard browser/native dialog path; invoice issuance above remains unchanged.
-    printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent })
-      .catch(err => console.warn('[TaxInvoicePrintModal] standard print error:', err && err.message));
+    const docContent = docs.map(d => d.outerHTML).join('\\n<div style="page-break-after:always;"></div>\\n');
+    const lines = docs.flatMap(doc => String(doc.innerText || doc.textContent || '').split(/\\r?\\n/).map(line => line.replace(/\\s+/g, ' ').trimEnd()));
+    const dg = invoiceModel._getDataGateway();
+    const isLanAuth = Boolean(dg && dg.lanAuthoritative && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function');
+    if (isLanAuth) {
+      const requestId = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `cashier-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      try {
+        const result = await dg.cloudAdapter._request('POST', '/api/print-jobs/cashier-document', { requestId, title: this.provisional ? 'CUSTOMER SETTLEMENT COPY' : 'TAX INVOICE', lines });
+        if (result && result.fallbackToBrowser) return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
+        if (result && (result.jobs?.length || result.duplicateRequest)) return result;
+        throw new Error('PRINT_QUEUE_RESULT_UNCONFIRMED');
+      } catch (err) {
+        // A lost response can occur after queue insertion; avoid a duplicate browser print.
+        console.warn('[TaxInvoicePrintModal] cashier print outcome requires checking:', err && err.message);
+        alert('The print request could not be confirmed. Please check the CASHIER printer queue before trying again to avoid a duplicate copy.');
+        return null;
+      }
+    }
+    return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
   }
-}
+
+  _openPrintWindow() { return this._printCashierDocument(); }}

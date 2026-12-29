@@ -21,7 +21,7 @@ import {
   sendRawTcp9100,
   claimPendingPrintJobs,
   retryPrintJob,
-  enqueueCashierReceiptPrintJobs,
+  enqueueCashierReceiptPrintJobs,\n  enqueueCashierDocumentPrintJob,
   dispatchRawTcpJob,
   dispatchRawTcpJobsIfNeeded
 } from "./services/printService.mjs";
@@ -1670,6 +1670,16 @@ export function createLocalApi(database, { realtime = null } = {}) {
       await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:[retried]});
       emit(actor.tenant_id,"PRINT_JOB_QUEUED",{jobId:retried.id,station:retried.station});
       return send(response,200,{job:retried});
+    }
+
+    if(request.method==="POST"&&url.pathname==="/api/print-jobs/cashier-document"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      const body=await readJson(request),nowMs=Date.now(),onlineAgents=new Set();
+      for(const a of printAgents.values())if(a.tenantId===actor.tenant_id&&nowMs-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS)onlineAgents.add(String(a.agentId||"").trim().toLowerCase());
+      const result=await database.transaction(client=>enqueueCashierDocumentPrintJob(client,{tenantId:actor.tenant_id,requestId:body.requestId,title:body.title,lines:body.lines,onlineAgents}));
+      if(result.jobs.length){await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:result.jobs});emit(actor.tenant_id,"PRINT_JOB_QUEUED",{count:result.jobs.length,station:"CASHIER"});}
+      return send(response,result.fallbackToBrowser?200:201,result);
     }
 
     if(request.method==="POST"&&url.pathname==="/api/print-jobs/receipt"){
