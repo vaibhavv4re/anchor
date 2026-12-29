@@ -662,6 +662,95 @@ export async function recordApprovedAdjustment(client, {
   return res;
 }
 
+export async function revalueStockBalance(client, {
+  tenantId,
+  actorId,
+  itemCode,
+  locationCode,
+  newUnitCost,
+  reason,
+  idempotencyKey = null
+}) {
+  const code = String(itemCode || "").toUpperCase().trim();
+  const loc = String(locationCode || "").toUpperCase().trim();
+  const cost = Number(newUnitCost);
+  const trimmedReason = String(reason || "").trim();
+
+  if (!code || !loc || !Number.isFinite(cost) || cost < 0) {
+    throw httpError(400, "INVALID_REVALUATION_INPUT");
+  }
+  if (trimmedReason.length < 3) {
+    throw httpError(400, "REVALUATION_REASON_REQUIRED");
+  }
+
+  const opId = idempotencyKey ? `reval_${tenantId}_${idempotencyKey}` : `reval_${tenantId}_${randomUUID()}`;
+
+  const balRes = await client.query(
+    `SELECT id, quantity, unit_cost, valuation, data
+     FROM anchor_local_stock_balances
+     WHERE tenant_id=$1 AND location_code=$2 AND item_code=$3
+     FOR UPDATE`,
+    [tenantId, loc, code]
+  );
+  if (balRes.rowCount === 0) {
+    throw httpError(404, `STOCK_BALANCE_NOT_FOUND_${code}_${loc}`);
+  }
+
+  const row = balRes.rows[0];
+  const qty = Number(row.quantity || 0);
+  const prevUnitCost = Number(row.unit_cost || 0);
+  const prevValuation = Number(row.valuation || 0);
+  const roundedCost = Math.round(cost * 100) / 100;
+  const newValuation = Math.round(qty * roundedCost * 100) / 100;
+
+  const existingData = row.data && typeof row.data === "object" ? { ...row.data } : {};
+  const updatedData = {
+    ...existingData,
+    unitCost: roundedCost,
+    valuation: newValuation,
+    updatedAt: new Date().toISOString()
+  };
+
+  await client.query(
+    `UPDATE anchor_local_stock_balances
+     SET unit_cost=$1, valuation=$2, data=$3::jsonb, updated_at=NOW()
+     WHERE tenant_id=$4 AND id=$5`,
+    [roundedCost, newValuation, JSON.stringify(updatedData), tenantId, row.id]
+  );
+
+  await client.query(
+    `INSERT INTO anchor_audit_events (tenant_id, actor_id, action, entity_type, entity_id, details)
+     VALUES ($1,$2,'STOCK_REVALUATION_POSTED','stock_balance',$3,$4::jsonb)`,
+    [
+      tenantId,
+      actorId,
+      `${code}@${loc}`,
+      JSON.stringify({
+        operationId: opId,
+        itemCode: code,
+        locationCode: loc,
+        quantity: qty,
+        previousUnitCost: prevUnitCost,
+        newUnitCost: roundedCost,
+        previousValuation: prevValuation,
+        newValuation,
+        reason: trimmedReason
+      })
+    ]
+  );
+
+  return {
+    operationId: opId,
+    itemCode: code,
+    locationCode: loc,
+    quantity: qty,
+    previousUnitCost: prevUnitCost,
+    unitCost: roundedCost,
+    previousValuation: prevValuation,
+    valuation: newValuation
+  };
+}
+
 export async function reconcileInventoryLedger(client, { tenantId }) {
   const mismatchRes = await client.query(
     `WITH ledger AS (

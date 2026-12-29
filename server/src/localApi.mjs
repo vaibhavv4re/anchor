@@ -13,6 +13,7 @@ import {
   waiveStockException,
   recordWastage,
   recordApprovedAdjustment,
+  revalueStockBalance,
   reconcileInventoryLedger
 } from "./services/inventoryService.mjs";
 import {
@@ -2239,6 +2240,25 @@ export function createLocalApi(database, { realtime = null } = {}) {
       }));
       emit(actor.tenant_id,"COLLECTION_UPDATED",{collection:"stock_balances",action:"ADJUSTMENT",id:out.operationId});
       return send(response,out.duplicate?200:201,out);
+    }
+
+    if(request.method==="POST"&&url.pathname==="/api/inventory/revalue"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-inventory","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const body=await readJson(request);
+      const out=await database.transaction(client=>revalueStockBalance(client,{
+        tenantId:actor.tenant_id,
+        actorId:actor.staff_id,
+        itemCode:body.itemCode,
+        locationCode:body.locationCode,
+        newUnitCost:body.newUnitCost,
+        reason:body.reason,
+        idempotencyKey:body.idempotencyKey||null
+      }));
+      emit(actor.tenant_id,"COLLECTION_UPDATED",{collection:"stock_balances",action:"REVALUATION",id:out.operationId});
+      return send(response,200,out);
     }
 
     const revOpMatch=url.pathname.match(/^\/api\/inventory\/operations\/([A-Za-z0-9._:-]+)\/reverse$/);

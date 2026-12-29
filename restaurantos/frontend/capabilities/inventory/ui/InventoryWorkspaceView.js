@@ -1077,6 +1077,7 @@ export class InventoryWorkspaceView {
                   <th style="padding:10px;">Unit Cost</th>
                   <th style="padding:10px;">Location Valuation</th>
                   <th style="padding:10px;">Status</th>
+                  <th style="padding:10px; text-align:right;">Action</th>
                 </tr>
               </thead>
               <tbody id="live-stock-tbody">
@@ -1093,6 +1094,11 @@ export class InventoryWorkspaceView {
                       <span class="badge ${l.status === 'IN_STOCK' ? 'badge-success' : (l.status === 'LOW_STOCK' ? 'badge-warning' : 'badge-danger')}">
                         ${l.status}
                       </span>
+                    </td>
+                    <td style="padding:10px; text-align:right;">
+                      <button type="button" class="btn-secondary btn-correct-live-stock" data-item-code="${l.itemCode}" data-location-code="${l.locationCode}" style="padding:5px 10px; font-size:0.75rem; font-weight:700; border-radius:6px; cursor:pointer; border:1px solid var(--accent-primary); color:var(--accent-primary);">
+                        ✏ Correct
+                      </button>
                     </td>
                   </tr>
                 `).join('')}
@@ -1151,12 +1157,17 @@ export class InventoryWorkspaceView {
                     ${l.status}
                   </span>
                 </td>
+                <td style="padding:10px; text-align:right;">
+                  <button type="button" class="btn-secondary btn-correct-live-stock" data-item-code="${l.itemCode}" data-location-code="${l.locationCode}" style="padding:5px 10px; font-size:0.75rem; font-weight:700; border-radius:6px; cursor:pointer; border:1px solid var(--accent-primary); color:var(--accent-primary);">
+                    ✏ Correct
+                  </button>
+                </td>
               </tr>
             `).join('');
           } else {
             tbody.innerHTML = `
               <tr>
-                <td colspan="8" style="padding:24px; text-align:center; color:var(--text-muted);">
+                <td colspan="9" style="padding:24px; text-align:center; color:var(--text-muted);">
                   No live stock balances match the search query "${query}".
                 </td>
               </tr>
@@ -1164,6 +1175,19 @@ export class InventoryWorkspaceView {
           }
         }
       };
+
+      if (tbody) {
+        tbody.addEventListener('click', (ev) => {
+          const btn = ev.target.closest('.btn-correct-live-stock');
+          if (!btn) return;
+          const code = btn.dataset.itemCode;
+          const loc = btn.dataset.locationCode;
+          const line = stockLines.find(x => x.itemCode === code && x.locationCode === loc);
+          if (line) {
+            this.renderCorrectLiveStockModal(line, tenantId, session, this.rootMount || mount);
+          }
+        });
+      }
 
       if (searchInp) searchInp.addEventListener('input', updateLiveRows);
       if (locSel) locSel.addEventListener('change', updateLiveRows);
@@ -6337,8 +6361,10 @@ export class InventoryWorkspaceView {
           location_code: locCode,
           transactionType: 'OPENING_BALANCE',
           transaction_type: 'OPENING_BALANCE',
+          quantity: qty,
           baseQuantity: qty,
           base_quantity: qty,
+          uom: baseUom,
           baseUom,
           base_uom: baseUom,
           unitCost,
@@ -8991,6 +9017,192 @@ export class InventoryWorkspaceView {
         await inventoryItemModel.updateItem(code, { active: newActiveState }, (session && session.userName) || 'Inventory Manager', tenantId);
         overlay.remove();
         if (parentMount) await this.render(parentMount, session);
+      }
+    });
+  }
+
+  renderCorrectLiveStockModal(line, tenantId = 'tenant-demo', session = null, parentMount = null) {
+    const existingModal = document.querySelector('#correct-live-stock-modal-overlay');
+    if (existingModal) existingModal.remove();
+
+    const currentQty = Number(line.quantity || 0);
+    const currentUnitCost = Number(line.unitCost || 0);
+    const currentValuation = Number(line.valuation || 0);
+    const baseUom = String(line.baseUom || 'UNIT').toUpperCase();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'correct-live-stock-modal-overlay';
+    overlay.style.cssText = `
+      position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+      background: rgba(15, 23, 42, 0.72); backdrop-filter: blur(4px);
+      display: flex; justify-content: center; align-items: center; z-index: 9999;
+      animation: fadeIn 0.2s ease-out;
+    `;
+
+    overlay.innerHTML = `
+      <div style="background:var(--bg-surface-1); border:1px solid var(--border-subtle); border-radius:12px; width:540px; max-width:94vw; overflow:hidden; box-shadow:0 20px 40px rgba(0,0,0,0.45);">
+        <div style="padding:20px 24px; background:var(--bg-surface-2); border-bottom:1px solid var(--border-subtle); display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <h3 style="margin:0; color:var(--accent-primary); font-size:1.2rem;">✏ Correct Live Stock (Audited)</h3>
+            <p style="color:var(--text-muted); font-size:0.8rem; margin:3px 0 0 0;">
+              <strong>${line.itemName || line.itemCode}</strong> (<span style="font-family:monospace;">${line.itemCode}</span>) · ${line.locationName || line.locationCode}
+            </p>
+          </div>
+          <button type="button" id="btn-close-correct-stock" style="background:none; border:none; color:var(--text-muted); font-size:1.4rem; cursor:pointer;">×</button>
+        </div>
+        <div style="padding:22px 24px; display:flex; flex-direction:column; gap:14px; font-size:0.85rem;">
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; padding:12px; background:var(--bg-surface-2); border-radius:6px;">
+            <div>
+              <div style="font-size:0.7rem; color:var(--text-muted); font-weight:700;">CURRENT QTY</div>
+              <div style="font-size:1rem; font-weight:700;">${currentQty} ${baseUom}</div>
+            </div>
+            <div>
+              <div style="font-size:0.7rem; color:var(--text-muted); font-weight:700;">CURRENT UNIT COST</div>
+              <div style="font-size:1rem; font-weight:700;">₹${currentUnitCost.toFixed(2)}</div>
+            </div>
+            <div>
+              <div style="font-size:0.7rem; color:var(--text-muted); font-weight:700;">CURRENT VALUATION</div>
+              <div style="font-size:1rem; font-weight:700;">₹${currentValuation.toFixed(2)}</div>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <div>
+              <label style="font-weight:700; display:block; margin-bottom:4px;">Corrected Qty (${baseUom})</label>
+              <input type="number" id="inp-corr-qty" value="${currentQty}" step="0.0001" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+            </div>
+            <div>
+              <label style="font-weight:700; display:block; margin-bottom:4px;">Corrected Unit Cost (₹/${baseUom})</label>
+              <input type="number" id="inp-corr-cost" value="${currentUnitCost.toFixed(2)}" min="0" step="0.01" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+            </div>
+          </div>
+
+          <div id="corr-preview-box" style="padding:10px 12px; background:rgba(59,130,246,0.08); border-left:3px solid var(--accent-primary); border-radius:4px; font-size:0.78rem; color:var(--text-muted);">
+            Adjust quantity or unit cost above. Every change posts an immutable adjustment / revaluation audit record.
+          </div>
+
+          <div>
+            <label style="font-weight:700; display:block; margin-bottom:4px;">Correction Reason (required) *</label>
+            <input type="text" id="inp-corr-reason" placeholder="e.g. Entered wrong opening stock cost (₹20 instead of ₹250)" style="width:100%; padding:8px 12px; border-radius:6px; background:var(--bg-surface-2); border:1px solid var(--border-subtle); color:var(--text-main);" />
+          </div>
+        </div>
+        <div style="padding:16px 24px; background:var(--bg-surface-2); border-top:1px solid var(--border-subtle); display:flex; justify-content:flex-end; gap:10px;">
+          <button type="button" id="btn-cancel-correct-stock" class="btn-secondary" style="padding:8px 16px; cursor:pointer;">Cancel</button>
+          <button type="button" id="btn-save-correct-stock" class="btn-primary" style="padding:8px 20px; font-weight:700; background:var(--accent-primary); color:#fff; border:none; border-radius:6px; cursor:pointer;">Post Correction</button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+    const closeFn = () => overlay.remove();
+    overlay.querySelector('#btn-close-correct-stock').addEventListener('click', closeFn);
+    overlay.querySelector('#btn-cancel-correct-stock').addEventListener('click', closeFn);
+
+    const qtyInp = overlay.querySelector('#inp-corr-qty');
+    const costInp = overlay.querySelector('#inp-corr-cost');
+    const previewBox = overlay.querySelector('#corr-preview-box');
+
+    const updatePreview = () => {
+      const nextQty = parseFloat(qtyInp.value);
+      const nextCost = parseFloat(costInp.value);
+      if (!Number.isFinite(nextQty) || !Number.isFinite(nextCost) || nextCost < 0) return;
+      const delta = Number((nextQty - currentQty).toFixed(4));
+      const nextVal = Math.round(nextQty * nextCost * 100) / 100;
+      previewBox.innerHTML = `New Qty: <strong>${nextQty} ${baseUom}</strong> (${delta >= 0 ? '+' : ''}${delta}) · New Unit Cost: <strong>₹${nextCost.toFixed(2)}</strong> · New Valuation: <strong>₹${nextVal.toFixed(2)}</strong>`;
+    };
+    qtyInp.addEventListener('input', updatePreview);
+    costInp.addEventListener('input', updatePreview);
+
+    overlay.querySelector('#btn-save-correct-stock').addEventListener('click', async () => {
+      const nextQty = parseFloat(qtyInp.value);
+      const nextCost = parseFloat(costInp.value);
+      const reason = (overlay.querySelector('#inp-corr-reason')?.value || '').trim();
+
+      if (!Number.isFinite(nextQty) || !Number.isFinite(nextCost) || nextCost < 0) {
+        alert('❌ Please enter valid numeric Quantity and non-negative Unit Cost.');
+        return;
+      }
+      if (reason.length < 3) {
+        alert('❌ Please enter a correction reason (at least 3 characters).');
+        return;
+      }
+
+      const qtyDelta = Number((nextQty - currentQty).toFixed(4));
+      const costChanged = Math.abs(nextCost - currentUnitCost) >= 0.005;
+      if (qtyDelta === 0 && !costChanged) {
+        alert('ℹ️ No changes entered.');
+        return;
+      }
+
+      let token = '';
+      try {
+        token = localStorage.getItem('anchor_lan_token')
+          || (session && (session.token || session.accessToken))
+          || '';
+      } catch (_) {}
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      };
+      const idempBase = `ui_${line.itemCode}_${line.locationCode}_${Date.now()}`;
+
+      const saveBtn = overlay.querySelector('#btn-save-correct-stock');
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Posting...';
+
+      try {
+        if (qtyDelta !== 0) {
+          const adjRes = await fetch('/api/inventory/adjustments', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              itemCode: line.itemCode,
+              itemName: line.itemName,
+              locationCode: line.locationCode,
+              quantityDelta: qtyDelta,
+              uom: baseUom,
+              reason,
+              idempotencyKey: idempBase
+            })
+          });
+          if (!adjRes.ok) {
+            const errBody = await adjRes.json().catch(() => ({}));
+            throw new Error(errBody.error || `Adjustment failed (HTTP ${adjRes.status})`);
+          }
+        }
+
+        if (costChanged || qtyDelta !== 0) {
+          const revRes = await fetch('/api/inventory/revalue', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              itemCode: line.itemCode,
+              locationCode: line.locationCode,
+              newUnitCost: nextCost,
+              reason,
+              idempotencyKey: idempBase
+            })
+          });
+          if (!revRes.ok) {
+            const errBody = await revRes.json().catch(() => ({}));
+            throw new Error(errBody.error || `Revaluation failed (HTTP ${revRes.status})`);
+          }
+        }
+
+        const gw = this._getDataGateway();
+        if (gw && typeof gw.syncAll === 'function') {
+          await gw.syncAll().catch(() => {});
+        } else if (gw && typeof gw.fetchCollection === 'function') {
+          await gw.fetchCollection('stock_balances').catch(() => {});
+        }
+
+        overlay.remove();
+        alert(`✅ Correction posted for ${line.itemName || line.itemCode} at ${line.locationCode}: ${nextQty} ${baseUom} @ ₹${nextCost.toFixed(2)}.`);
+        if (parentMount) await this.render(parentMount, session);
+      } catch (err) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Post Correction';
+        alert(`❌ Correction failed: ${err.message}`);
       }
     });
   }
