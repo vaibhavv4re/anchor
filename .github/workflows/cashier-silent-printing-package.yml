@@ -5,6 +5,7 @@ on:
     branches: [integration/releases-1-6]
     paths:
       - "server/src/localApi.mjs"
+      - "server/src/security/collectionPermissions.mjs"
       - "server/src/database.mjs"
       - "server/src/migrations/021_retail_invoice_bill_class.sql"
       - "server/src/services/printService.mjs"
@@ -28,8 +29,9 @@ jobs:
         run: |
           set -euo pipefail
           ROOT="AnchorLAN-Cashier-Silent-Printing"
-          mkdir -p "$ROOT/server/src/services" "$ROOT/server/src/migrations" "$ROOT/restaurantos/frontend/capabilities/billing/ui" "$ROOT/tools"
+          mkdir -p "$ROOT/server/src/services" "$ROOT/server/src/security" "$ROOT/server/src/migrations" "$ROOT/restaurantos/frontend/capabilities/billing/ui" "$ROOT/tools"
           cp server/src/localApi.mjs "$ROOT/server/src/"
+          cp server/src/security/collectionPermissions.mjs "$ROOT/server/src/security/"
           cp server/src/database.mjs "$ROOT/server/src/"
           cp server/src/migrations/021_retail_invoice_bill_class.sql "$ROOT/server/src/migrations/"
           cp server/src/services/printService.mjs "$ROOT/server/src/services/"
