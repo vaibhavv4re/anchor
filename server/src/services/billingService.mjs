@@ -350,8 +350,28 @@ export async function issueAuthoritativeInvoicesForRevision(client, {
       [tenantId, sessionId, billClass]
     );
     const reusedRow = existingClassInv.rows?.[0] || null;
-    const invNo = reusedRow ? reusedRow.invoice_number : await allocateInvoiceNumber(client, tenantId, fy, prefix);
-    const invId = reusedRow ? reusedRow.id : `inv-${randomUUID()}`;
+    if (reusedRow) {
+      const existingRevisionId = reusedRow.data?.billRevisionId || reusedRow.data?.bill_revision_id || null;
+      const storedRevisionId = reusedRow.bill_revision_id || existingRevisionId;
+      if (storedRevisionId && storedRevisionId !== rev.id) {
+        const e = new Error(`ISSUED_INVOICE_REVISION_CONFLICT:${billClass}:${storedRevisionId}:${rev.id}`);
+        e.status = 409;
+        e.code = "ISSUED_INVOICE_REVISION_CONFLICT";
+        throw e;
+      }
+      // An issued fiscal document is an immutable snapshot. A retry for the
+      // same revision returns it; it never rewrites its financial payload.
+      if (reusedRow.data && typeof reusedRow.data === "object") {
+        invoices.push(reusedRow.data);
+        return;
+      }
+      const e = new Error(`ISSUED_INVOICE_SNAPSHOT_MISSING:${billClass}:${reusedRow.id}`);
+      e.status = 409;
+      e.code = "ISSUED_INVOICE_SNAPSHOT_MISSING";
+      throw e;
+    }
+    const invNo = await allocateInvoiceNumber(client, tenantId, fy, prefix);
+    const invId = `inv-${randomUUID()}`;
     const invRoundOff = isSplit ? 0 : rev.roundOffAmount;
     const invPayable = isSplit ? total : rev.grandTotalPayable;
     const invData = {
@@ -427,14 +447,34 @@ export async function issueSessionInvoices(client, {
     [tenantId, sessionId]
   );
   let rev = latestRevRes.rows?.[0]?.data || null;
-  if (!rev || Array.isArray(discountRecords) || includeServiceCharge !== null) {
-    const baseDiscounts = Array.isArray(discountRecords)
-      ? discountRecords
-      : (Array.isArray(rev?.discountRecords) ? rev.discountRecords : []);
-    const baseSvc = includeServiceCharge !== null
-      ? Boolean(includeServiceCharge)
-      : (rev ? rev.serviceChargeApplied !== false : true);
-    rev = await generateBillRevision(client, { tenantId, actorId, sessionId, discountRecords: baseDiscounts, includeServiceCharge: baseSvc });
+  if (rev && latestRevRes.rows?.[0]?.id && rev.id && latestRevRes.rows[0].id !== rev.id) {
+    const e = new Error("BILL_REVISION_ID_MISMATCH");
+    e.status = 409;
+    e.code = "BILL_REVISION_ID_MISMATCH";
+    throw e;
+  }
+  if (!rev) {
+    // Legacy sessions without a persisted bill snapshot get exactly one
+    // authoritative revision. Once present, it is never rebuilt from orders
+    // merely because the caller sends an empty discount array/default flag.
+    rev = await generateBillRevision(client, {
+      tenantId, actorId, sessionId,
+      discountRecords: Array.isArray(discountRecords) ? discountRecords : [],
+      includeServiceCharge: includeServiceCharge === null ? true : Boolean(includeServiceCharge)
+    });
+  }
+  if (rev.sessionId !== sessionId || (rev.tenantId && rev.tenantId !== tenantId)) {
+    const e = new Error("BILL_REVISION_SCOPE_MISMATCH");
+    e.status = 409;
+    e.code = "BILL_REVISION_SCOPE_MISMATCH";
+    throw e;
+  }
+  const revisionStatus = String(rev.revisionStatus || rev.revision_status || "GENERATED").toUpperCase();
+  if (["SUPERSEDED", "CANCELLED"].includes(revisionStatus)) {
+    const e = new Error("BILL_REVISION_NOT_ISSUABLE");
+    e.status = 409;
+    e.code = "BILL_REVISION_NOT_ISSUABLE";
+    throw e;
   }
 
   const issued = await issueAuthoritativeInvoicesForRevision(client, { tenantId, sessionId, rev, correlationId, actorId, actorName });
