@@ -21,7 +21,8 @@ import {
   sendRawTcp9100,
   claimPendingPrintJobs,
   retryPrintJob,
-  enqueueCashierReceiptPrintJobs,\n  enqueueCashierDocumentPrintJob,
+  enqueueCashierReceiptPrintJobs,
+  enqueueCashierDocumentPrintJob,
   dispatchRawTcpJob,
   dispatchRawTcpJobsIfNeeded
 } from "./services/printService.mjs";

@@ -444,8 +444,8 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
 
   async _printCashierDocument() {
     const docs = Array.from(this.modalEl.querySelectorAll('[data-print-doc]'));
-    const docContent = docs.map(d => d.outerHTML).join('\\n<div style="page-break-after:always;"></div>\\n');
-    const lines = docs.flatMap(doc => String(doc.innerText || doc.textContent || '').split(/\\r?\\n/).map(line => line.replace(/\\s+/g, ' ').trimEnd()));
+    const docContent = docs.map(d => d.outerHTML).join('\n<div style="page-break-after:always;"></div>\n');
+    const lines = docs.flatMap(doc => String(doc.innerText || doc.textContent || '').split(/\r?\n/).map(line => line.replace(/\s+/g, ' ').trimEnd()));
     const dg = invoiceModel._getDataGateway();
     const isLanAuth = Boolean(dg && dg.lanAuthoritative && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function');
     if (isLanAuth) {

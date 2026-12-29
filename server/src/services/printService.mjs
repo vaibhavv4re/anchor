@@ -288,11 +288,11 @@ export async function retryPrintJob(client, { tenantId, jobId, actorId, reason =
 /** Convert visible cashier document lines into a compact ESC/POS job. */
 export function formatCashierDocumentEscPos(lines = [], { paperWidthMm = 80, copies = 1 } = {}) {
   const cols = paperWidthMm === 58 ? 32 : 48;
-  const clean = value => String(value ?? "").normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "")
-    .replace(/₹/g, "Rs. ").replace(/×/g, "x").replace(/•/g, "*").replace(/[^\\x20-\\x7E]/g, "");
+  const clean = value => String(value ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/₹/g, "Rs. ").replace(/×/g, "x").replace(/•/g, "*").replace(/[^\x20-\x7E]/g, "");
   const wrap = value => {
     const out = [];
-    for (const raw of clean(value).split(/\\r?\\n/)) {
+    for (const raw of clean(value).split(/\r?\n/)) {
       let line = raw.trimEnd();
       if (!line) { out.push(""); continue; }
       while (line.length > cols) {
