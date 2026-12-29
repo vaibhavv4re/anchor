@@ -328,9 +328,32 @@ export function assertBillRevisionReconciles(rev) {
       fail("BILL_FISCAL_SECTION_TOTAL_MISMATCH");
     }
   }
-  const expectedGrand = money(Number(rev.taxableAmount || 0)
-    + Number(rev.totalTax || 0) + Number(rev.serviceChargeAmount || 0));
-  if (!near(expectedGrand, rev.grandTotal)) fail("BILL_GRAND_TOTAL_MISMATCH");
+  // Older persisted revisions may not have the bill-level tax/service-charge
+  // summary fields even though their fiscal sections (and charges snapshot) do.
+  // Reconcile from the fiscal sections first; use bill-level values only as a
+  // fallback. This keeps invoice issuance tied to the saved revision without
+  // rebuilding it from live orders or current tax configuration.
+  const sectionTaxable = sectionSum("taxableAmount");
+  const sectionTax = sectionSum("totalTax");
+  const hasSectionTotals = sections.length > 0
+    && sections.every(section => Number.isFinite(Number(section.taxableAmount))
+      && Number.isFinite(Number(section.totalTax)));
+  const taxableForGrand = hasSectionTotals ? sectionTaxable : money(rev.taxableAmount || 0);
+  const taxForGrand = hasSectionTotals ? sectionTax : money(rev.totalTax || 0);
+  const chargeSnapshot = Array.isArray(rev.charges)
+    ? rev.charges.filter(charge => String(charge?.type || "").toUpperCase() === "SERVICE_CHARGE")
+        .reduce((sum, charge) => sum + money(charge.amount), 0)
+    : 0;
+  const serviceChargeForGrand = rev.serviceChargeAmount !== undefined && rev.serviceChargeAmount !== null
+    ? money(rev.serviceChargeAmount)
+    : (chargeSnapshot > 0 ? money(chargeSnapshot) : sectionSum("serviceChargeAmount"));
+  const expectedGrand = money(taxableForGrand + taxForGrand + serviceChargeForGrand);
+  if (!near(expectedGrand, rev.grandTotal)) {
+    const e = new Error(`BILL_GRAND_TOTAL_MISMATCH: expected ${expectedGrand.toFixed(2)}, saved ${money(rev.grandTotal).toFixed(2)} (taxable ${taxableForGrand.toFixed(2)}, tax ${taxForGrand.toFixed(2)}, service charge ${serviceChargeForGrand.toFixed(2)})`);
+    e.status = 409;
+    e.code = "BILL_GRAND_TOTAL_MISMATCH";
+    throw e;
+  }
   if (rev.billTotalBeforeRounding !== undefined && !near(rev.billTotalBeforeRounding, rev.grandTotal)) {
     fail("BILL_PRE_ROUNDING_TOTAL_MISMATCH");
   }
