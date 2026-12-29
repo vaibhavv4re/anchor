@@ -456,8 +456,8 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
     // No browser rasterisation, readiness preflight, or second print pipeline.
     const documents = docs.map(doc => ({
       lines: String(doc.innerText || doc.textContent || '')
-        .split(/\\r?\\n/)
-        .map(line => line.replace(/\\t+/g, '  |  ').replace(/\\s+/g, ' ').trim())
+        .split(/\r?\n/)
+        .map(line => line.replace(/\t+/g, '  |  ').replace(/\s+/g, ' ').trim())
         .filter(Boolean)
     }));
     if (!documents.length || documents.some(doc => !doc.lines.length)) throw new Error('PRINT_DOCUMENT_EMPTY');
