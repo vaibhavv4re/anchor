@@ -23,7 +23,6 @@ import {
   retryPrintJob,
   enqueueCashierReceiptPrintJobs,
   enqueueCashierDocumentPrintJob,
-  isCashierPrinterEligible,
   dispatchRawTcpJob,
   dispatchRawTcpJobsIfNeeded
 } from "./services/printService.mjs";
@@ -1674,46 +1673,22 @@ export function createLocalApi(database, { realtime = null } = {}) {
       return send(response,200,{job:retried});
     }
 
-    if(request.method==="GET"&&url.pathname==="/api/print-jobs/cashier-document/config"){
-      const role=normalizeRoleId(actor.role_id);
-      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
-      const p=await database.query("SELECT id,name,target,paper_width_mm,transport,agent_id FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ORDER BY created_at ASC",[actor.tenant_id]);
-      if(!p.rowCount)return send(response,200,{fallbackToBrowser:true,reason:"NO_CASHIER_PRINTER_CONFIGURED",paperWidthMm:80});
-      const now=Date.now();
-      // The agent heartbeat is authoritative for availability. Do not require
-      // its enumerated Windows queue label to equal the DB display name/target:
-      // Windows queue aliases and whitespace differ across installations.
-      const onlineAgents=new Set(Array.from(printAgents.values())
-        .filter(a=>a.tenantId===actor.tenant_id&&now-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS)
-        .map(a=>String(a.agentId||"").trim().toLowerCase()).filter(Boolean));
-      const printer=p.rows.find(candidate=>isCashierPrinterEligible(candidate,onlineAgents));
-      if(!printer)return send(response,200,{fallbackToBrowser:true,reason:"CASHIER_PRINTER_NOT_CONFIRMED_BY_AGENT",paperWidthMm:Number(p.rows[0].paper_width_mm)||80});
-      return send(response,200,{fallbackToBrowser:false,paperWidthMm:Number(printer.paper_width_mm)||80,printerReady:true,printerId:printer.id});
-    }
-
     if(request.method==="POST"&&url.pathname==="/api/print-jobs/cashier-document"){
       const role=normalizeRoleId(actor.role_id);
-      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
-      const body=await readJson(request),nowMs=Date.now(),onlineAgents=new Set();
-      // Keep enqueue eligibility aligned with the config preflight: a live
-      // tenant agent is sufficient; printer assignment is enforced centrally.
+      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      const body=await readJson(request),onlineAgents=new Set(),nowMs=Date.now();
       for(const a of printAgents.values()){
         if(a.tenantId===actor.tenant_id&&nowMs-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS){
-          const agentId=String(a.agentId||"").trim().toLowerCase();
-          if(agentId)onlineAgents.add(agentId);
+          onlineAgents.add(String(a.agentId||"").trim().toLowerCase());
         }
       }
-      const result=await database.transaction(client=>enqueueCashierDocumentPrintJob(client,{tenantId:actor.tenant_id,requestId:body.requestId,title:body.title,raster:body.raster,onlineAgents}));
+      const result=await database.transaction(client=>enqueueCashierDocumentPrintJob(client,{
+        tenantId:actor.tenant_id,requestId:body.requestId,document:body.document,onlineAgents
+      }));
       if(result.jobs.length){
-        // Persisted QUEUED is the acceptance boundary. A transport dispatch
-        // exception must not turn a successfully enqueued job into an HTTP
-        // failure; the agent can still claim it, and the client must not
-        // launch a second browser copy.
-        try {
-          await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:result.jobs});
-        } catch (dispatchError) {
-          errorLogService.record({level:"WARN",source:"PRINT",code:"CASHIER_DOCUMENT_DISPATCH_DEFERRED",message:String(dispatchError?.message||dispatchError).slice(0,500),tenantId:actor.tenant_id,error:dispatchError});
-        }
+        await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:result.jobs});
         emit(actor.tenant_id,"PRINT_JOB_QUEUED",{count:result.jobs.length,station:"CASHIER"});
       }
       return send(response,result.fallbackToBrowser?200:201,result);

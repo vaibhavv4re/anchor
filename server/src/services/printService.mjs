@@ -285,48 +285,88 @@ export async function retryPrintJob(client, { tenantId, jobId, actorId, reason =
 }
 
 
-/** Convert a validated browser-rendered monochrome bitmap into an ESC/POS raster job. */
-export function formatCashierRasterEscPos(raster, { copies = 1 } = {}) {
-  const documents=Array.isArray(raster&&raster.documents)?raster.documents:[raster];
-  if(!documents.length||documents.length>4){const e=new Error("INVALID_CASHIER_RASTER_DOCUMENTS");e.status=400;throw e;}
-  const chunks=[];
-  for(const doc of documents){
-    const width=Number(doc&&doc.width),height=Number(doc&&doc.height);
-    if(![384,576].includes(width)||!Number.isInteger(height)||height<1||height>12000){const e=new Error("INVALID_CASHIER_RASTER_DIMENSIONS");e.status=400;throw e;}
-    const rowBytes=width/8,bitmap=Buffer.from(String(doc.bitmapBase64||""),"base64");
-    if(bitmap.length!==rowBytes*height){const e=new Error("INVALID_CASHIER_RASTER_LENGTH");e.status=400;throw e;}
-    chunks.push(Buffer.from([GS,0x76,0x30,0x00,rowBytes&255,(rowBytes>>8)&255,height&255,(height>>8)&255]),bitmap,Buffer.from([10,10,10]),escCut());
+/**
+ * Native ESC/POS document formatting, matching the proven settlement receipt
+ * print path. Lines wrap to the configured paper width instead of raster clipping.
+ */
+export function formatCashierDocumentEscPos(document = {}, { paperWidthMm = 80, copies = 1 } = {}) {
+  const cols = Number(paperWidthMm) === 58 ? 32 : 48;
+  const sep = "-".repeat(cols);
+  const docs = Array.isArray(document.documents) ? document.documents : [document];
+  if (!docs.length || docs.length > 4) { const e = new Error("INVALID_CASHIER_DOCUMENTS"); e.status = 400; throw e; }
+  const wrap = (value) => {
+    const normalized = String(value ?? "").replace(/₹/g, "Rs. ").replace(/[•·]/g, "*")
+      .replace(/[×]/g, "x").replace(/[–—]/g, "-").replace(/[“”]/g, '"')
+      .replace(/[‘’]/g, "'").replace(/\t/g, "  |  ")
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "").replace(/\s+/g, " ").trim();
+    if (!normalized) return [""];
+    const lines = []; let line = "";
+    for (const word of normalized.split(" ")) {
+      if (!line) { line = word; continue; }
+      if ((line + " " + word).length <= cols) line += " " + word;
+      else {
+        lines.push(line);
+        if (word.length <= cols) line = word;
+        else { let rest = word; while (rest.length > cols) { lines.push(rest.slice(0, cols)); rest = rest.slice(cols); } line = rest; }
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+  const count = Math.max(1, Math.min(5, parseInt(copies, 10) || 1));
+  const parts = [];
+  for (let copy = 0; copy < count; copy++) {
+    for (let index = 0; index < docs.length; index++) {
+      const lines = Array.isArray(docs[index]?.lines) ? docs[index].lines : [];
+      if (!lines.length) { const e = new Error("CASHIER_DOCUMENT_EMPTY"); e.status = 400; throw e; }
+      parts.push(escInit(), escAlign(1), escBold(true));
+      for (const line of lines.slice(0, 2)) for (const wrapped of wrap(line)) parts.push(lineBuf(wrapped));
+      parts.push(escBold(false), escAlign(0), lineBuf(sep));
+      for (const line of lines.slice(2)) for (const wrapped of wrap(line)) parts.push(lineBuf(wrapped));
+      if (index < docs.length - 1) parts.push(lineBuf(sep), lineBuf(""));
+      parts.push(lineBuf(sep), escCut());
+    }
   }
-  const parts=[];for(let i=0,n=Math.max(1,Math.min(3,parseInt(copies,10)||1));i<n;i++)parts.push(escInit(),...chunks);
   return Buffer.concat(parts).toString("base64");
 }
 
-export function isCashierPrinterEligible(printer, onlineAgents = new Set()) {
-  const transport = String(printer?.transport || "").trim().toUpperCase();
-  if (transport === "RAW_TCP_9100") return true;
-  if (transport !== "WINDOWS_SPOOLER") return false;
-  const assignedAgent = String(printer?.agent_id || "").trim().toLowerCase();
-  return assignedAgent ? onlineAgents.has(assignedAgent) : onlineAgents.size > 0;
-}
-
-export async function enqueueCashierDocumentPrintJob(client,{tenantId,requestId,title="CASHIER DOCUMENT",raster,onlineAgents=new Set()}={}){
-  const printersRes=await client.query("SELECT * FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ORDER BY created_at ASC",[tenantId]);
-  if(!printersRes.rowCount)return{jobs:[],fallbackToBrowser:true,reason:"NO_CASHIER_PRINTER_CONFIGURED"};
-  const eligible=printersRes.rows.filter(p=>isCashierPrinterEligible(p,onlineAgents));
-  if(!eligible.length)return{jobs:[],fallbackToBrowser:true,reason:"CASHIER_PRINT_AGENT_OFFLINE"};
-  const printer=eligible[0],safeRequestId=String(requestId||"").trim();
-  if(!/^[A-Za-z0-9._:-]{8,120}$/.test(safeRequestId)){const e=new Error("PRINT_REQUEST_ID_REQUIRED");e.status=400;throw e;}
-  if(!raster||Number(raster.paperWidthMm)!==Number(printer.paper_width_mm||80)){const e=new Error("CASHIER_RASTER_PAPER_WIDTH_MISMATCH");e.status=400;throw e;}
-  const idempotencyKey=`CASHIER_DOC:${safeRequestId}:${printer.id}`,jobId=`pjob_${randomUUID().slice(0,12)}`;
-  const escposBase64=formatCashierRasterEscPos(raster,{copies:printer.copies});
-  const ins=await client.query(`INSERT INTO anchor_local_print_jobs
-   (id,tenant_id,printer_id,station,document_type,reference_id,idempotency_key,payload,escpos_base64,status)
-   VALUES ($1,$2,$3,'CASHIER','BILL',$4,$5,$6::jsonb,$7,'QUEUED')
-   ON CONFLICT (tenant_id,idempotency_key) DO NOTHING
-   RETURNING id,printer_id,station,document_type,reference_id,status`,
-   [jobId,tenantId,printer.id,safeRequestId,idempotencyKey,JSON.stringify({title:String(title).slice(0,120),requestId:safeRequestId,raster:{documentCount:Array.isArray(raster.documents)?raster.documents.length:1,paperWidthMm:raster.paperWidthMm}}),escposBase64]);
-  if(!ins.rowCount){const existing=await client.query("SELECT id,printer_id,station,document_type,reference_id,status FROM anchor_local_print_jobs WHERE tenant_id=$1 AND idempotency_key=$2",[tenantId,idempotencyKey]);return{jobs:existing.rows,fallbackToBrowser:false,duplicateRequest:true};}
-  return{jobs:[{...ins.rows[0],transport:printer.transport,target:printer.target}],fallbackToBrowser:false};
+/** Queue documents through the same CASHIER printer rows/agent path as settlement receipts. */
+export async function enqueueCashierDocumentPrintJob(client, { tenantId, requestId, document, onlineAgents = new Set() } = {}) {
+  const safeRequestId = String(requestId || "").trim();
+  if (!/^[A-Za-z0-9._:-]{8,120}$/.test(safeRequestId)) { const e = new Error("PRINT_REQUEST_ID_REQUIRED"); e.status = 400; throw e; }
+  const printersRes = await client.query(
+    "SELECT * FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE", [tenantId]
+  );
+  if (!printersRes.rowCount) return { jobs: [], fallbackToBrowser: true, reason: "NO_CASHIER_PRINTER_CONFIGURED" };
+  const jobs = []; let hasDeliverablePrinter = false;
+  for (const printer of printersRes.rows) {
+    if (printer.transport === "WINDOWS_SPOOLER") {
+      const assigned = String(printer.agent_id || "").trim().toLowerCase();
+      if (assigned && !onlineAgents.has(assigned)) continue;
+    }
+    hasDeliverablePrinter = true;
+    const escposBase64 = formatCashierDocumentEscPos(document, { paperWidthMm: printer.paper_width_mm, copies: printer.copies });
+    const idempotencyKey = `CASHIER_DOC:${safeRequestId}:${printer.id}`;
+    const jobId = `pjob_${randomUUID().slice(0, 12)}`;
+    const ins = await client.query(
+      `INSERT INTO anchor_local_print_jobs
+       (id,tenant_id,printer_id,station,document_type,reference_id,idempotency_key,payload,escpos_base64,status)
+       VALUES ($1,$2,$3,'CASHIER','BILL',$4,$5,$6::jsonb,$7,'QUEUED')
+       ON CONFLICT (tenant_id,idempotency_key) DO NOTHING
+       RETURNING id,printer_id,station,document_type,reference_id,status`,
+      [jobId, tenantId, printer.id, safeRequestId, idempotencyKey,
+        JSON.stringify({ requestId: safeRequestId, documentCount: document?.documents?.length || 1 }), escposBase64]
+    );
+    if (ins.rowCount) jobs.push({ ...ins.rows[0], transport: printer.transport, target: printer.target });
+    else {
+      const existing = await client.query(
+        "SELECT id,printer_id,station,document_type,reference_id,status FROM anchor_local_print_jobs WHERE tenant_id=$1 AND idempotency_key=$2",
+        [tenantId, idempotencyKey]
+      );
+      if (existing.rowCount) jobs.push({ ...existing.rows[0], transport: printer.transport, target: printer.target });
+    }
+  }
+  return { jobs, fallbackToBrowser: !hasDeliverablePrinter, reason: hasDeliverablePrinter ? null : "CASHIER_PRINT_AGENT_OFFLINE" };
 }
 
 export async function enqueueCashierReceiptPrintJobs(client, {
