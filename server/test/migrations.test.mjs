@@ -24,7 +24,8 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
     "018_backfill_legacy_stock_operations",
     "019_create_offers",
     "020_lan_pagination_indexes",
-    "021_retail_invoice_bill_class"
+    "021_retail_invoice_bill_class",
+    "022_standardize_kingfisher_can_uom"
   ]);
 
   const m004 = readFileSync(new URL("../src/migrations/004_menu_variants_and_tax.sql", import.meta.url), "utf8");
@@ -70,7 +71,7 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
   }
 });
 
-test("runMigrationsWithClient applies 001..006 in order and skips already applied versions", async () => {
+test("runMigrationsWithClient applies 001..022 in order and skips already applied versions", async () => {
   const applied = new Set();
   const executedVersions = [];
   const client = {
@@ -109,7 +110,8 @@ test("runMigrationsWithClient applies 001..006 in order and skips already applie
     "018_backfill_legacy_stock_operations",
     "019_create_offers",
     "020_lan_pagination_indexes",
-    "021_retail_invoice_bill_class"
+    "021_retail_invoice_bill_class",
+    "022_standardize_kingfisher_can_uom"
   ]);
 
   // Second run is a no-op
