@@ -44,6 +44,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: AnchorLAN-Inventory-Master-Fix
-          path: AnchorLAN-Inventory-Master-Fix/AnchorLAN-Inventory-Master-Fix.zip
+          path: AnchorLAN-Inventory-Master-Fix.zip
           if-no-files-found: error
           retention-days: 14
