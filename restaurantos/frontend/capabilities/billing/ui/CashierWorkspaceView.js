@@ -2025,23 +2025,46 @@ export class CashierWorkspaceView {
     const revisions = billRevisionModel.getRevisionsForSession(sessionId);
     const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
     const invoice = invoiceModel.getInvoiceForSession(sessionId);
+    const sessionInvoices = typeof invoiceModel.getAllInvoicesForSession === 'function'
+      ? invoiceModel.getAllInvoicesForSession(sessionId)
+      : (invoice ? [invoice] : []);
+    const foodInvoice = sessionInvoices.find(row => String(row.billClass || row.bill_class || '').toUpperCase() === 'FOOD');
+    const barInvoice = sessionInvoices.find(row => String(row.billClass || row.bill_class || '').toUpperCase() === 'BAR');
+    const splitInvoiceTotal = foodInvoice && barInvoice
+      ? Math.round((Number(foodInvoice.grandTotal ?? foodInvoice.grand_total ?? 0)
+        + Number(barInvoice.grandTotal ?? barInvoice.grand_total ?? 0)) * 100) / 100
+      : null;
 
-    // Amount due: mixed settlements carry combinedGrandTotal on the invoice
-    // records (each record's own grandTotal is only its section subtotal).
-    const rawBillTotal = Number((invoice && invoice.combinedGrandTotal)
-      ? invoice.combinedGrandTotal
-      : (invoice ? invoice.grandTotal : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0))));
-    const rounding = (invoice && Number(invoice.settlementGrandTotalPayable || invoice.grandTotalPayable) > 0)
+    // The saved bill revision is the session-level authority. A mixed bill's
+    // FOOD and BAR invoice totals are fiscal slices, never the whole amount due.
+    const revisionBillTotal = latestRev
+      ? Number(latestRev.grandTotal ?? latestRev.grand_total)
+      : NaN;
+    const rawBillTotal = Number.isFinite(revisionBillTotal)
+      ? revisionBillTotal
+      : Number((invoice && invoice.combinedGrandTotal)
+        || splitInvoiceTotal
+        || (invoice ? (invoice.grandTotal ?? invoice.grand_total) : (proj ? proj.grandTotal : 0)));
+    const settlementInvoice = sessionInvoices.find(row =>
+      Number(row.settlementGrandTotalPayable ?? row.settlement_grand_total_payable) > 0
+      || Number(row.grandTotalPayable ?? row.grand_total_payable) > 0) || invoice;
+    const invoiceSettlementPayable = Number(settlementInvoice
+      && (settlementInvoice.settlementGrandTotalPayable ?? settlementInvoice.settlement_grand_total_payable
+        ?? settlementInvoice.grandTotalPayable ?? settlementInvoice.grand_total_payable));
+    const revisionSettlementPayable = Number(latestRev && (latestRev.grandTotalPayable ?? latestRev.grand_total_payable));
+    const rounding = Number.isFinite(invoiceSettlementPayable) && invoiceSettlementPayable > 0
       ? {
-          billTotalBeforeRounding: Number(invoice.settlementBillTotalBeforeRounding ?? invoice.billTotalBeforeRounding ?? rawBillTotal),
-          roundOffAmount: Number(invoice.settlementRoundOffAmount ?? invoice.roundOffAmount ?? 0),
-          grandTotalPayable: Number(invoice.settlementGrandTotalPayable ?? invoice.grandTotalPayable)
+          billTotalBeforeRounding: Number(settlementInvoice.settlementBillTotalBeforeRounding ?? settlementInvoice.settlement_bill_total_before_rounding
+            ?? settlementInvoice.billTotalBeforeRounding ?? settlementInvoice.bill_total_before_rounding ?? rawBillTotal),
+          roundOffAmount: Number(settlementInvoice.settlementRoundOffAmount ?? settlementInvoice.settlement_round_off_amount
+            ?? settlementInvoice.roundOffAmount ?? settlementInvoice.round_off_amount ?? 0),
+          grandTotalPayable: invoiceSettlementPayable
         }
-      : (latestRev && Number(latestRev.grandTotalPayable) > 0 && Number(latestRev.billTotalBeforeRounding) > 0)
+      : Number.isFinite(revisionSettlementPayable) && revisionSettlementPayable > 0
         ? {
-            billTotalBeforeRounding: Number(latestRev.billTotalBeforeRounding),
-            roundOffAmount: Number(latestRev.roundOffAmount || 0),
-            grandTotalPayable: Number(latestRev.grandTotalPayable)
+            billTotalBeforeRounding: Number(latestRev.billTotalBeforeRounding ?? latestRev.bill_total_before_rounding ?? rawBillTotal),
+            roundOffAmount: Number(latestRev.roundOffAmount ?? latestRev.round_off_amount ?? 0),
+            grandTotalPayable: revisionSettlementPayable
           }
         : calculateCeilingRoundOff(rawBillTotal);
     const billTotal = rounding.grandTotalPayable;
