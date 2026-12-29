@@ -442,18 +442,30 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
     }
   }
 
-  async _printCashierDocument() {
+  async _printCashierDocument({ forceBrowser = false } = {}) {
     const docs = Array.from(this.modalEl.querySelectorAll('[data-print-doc]'));
     const docContent = docs.map(d => d.outerHTML).join('\n<div style="page-break-after:always;"></div>\n');
     const dg = invoiceModel._getDataGateway();
     const isLanAuth = Boolean(dg && dg.lanAuthoritative && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function');
+    let paperWidthMm = 80;
+    let browserFallback = () => printHtmlDocument({ title: 'Print Customer Copy', bodyHtml: docContent, paperWidthMm });
+    if (forceBrowser) {
+      if (isLanAuth) {
+        try {
+          const config = await dg.cloudAdapter._request('GET', '/api/print-jobs/cashier-document/config');
+          paperWidthMm = Number(config && config.paperWidthMm) === 58 ? 58 : 80;
+        } catch (error) {
+          console.warn('[TaxInvoicePrintModal] printer config unavailable; using 80mm browser print:', error && error.message);
+        }
+      }
+      return browserFallback();
+    }
     if (isLanAuth) {
       const requestId = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `cashier-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       let postAttempted = false;
       try {
         const config = await dg.cloudAdapter._request('GET', '/api/print-jobs/cashier-document/config');
-        const paperWidthMm = Number(config && config.paperWidthMm) === 58 ? 58 : 80;
-        const browserFallback = () => printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent, paperWidthMm });
+        paperWidthMm = Number(config && config.paperWidthMm) === 58 ? 58 : 80;
         if (config && config.fallbackToBrowser) return browserFallback();
         const doc = docs[0];
         if (!doc) throw new Error('PRINT_DOCUMENT_EMPTY');
@@ -480,7 +492,7 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
     return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
   }
 
-  async printDirect() {
+  async printDirect(options = {}) {
     // Build the same document markup without presenting the preview modal.
     this.modalEl = document.createElement('div');
     this.modalEl.style.position = 'fixed';
@@ -495,7 +507,7 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
         if (res && res.foodInvoice) this._splitResult = res;
         this.paintDocuments();
       }
-      return await this._printCashierDocument();
+      return await this._printCashierDocument(options);
     } finally {
       this.modalEl.remove();
       this.modalEl = null;
