@@ -506,6 +506,15 @@ export async function issueAuthoritativeInvoicesForRevision(client, {
     );
     const invRoundOff = isSplit ? 0 : settlementRoundOff;
     const invPayable = isSplit ? total : roundMoney(rev.grandTotalPayable ?? (settlementPreRoundTotal + settlementRoundOff));
+    const invoiceCharges = (Array.isArray(sec.charges) ? sec.charges : [])
+      .filter(charge => String(charge?.type || "").toUpperCase() !== "SERVICE_CHARGE");
+    if (Number(svcCharge) > 0) {
+      invoiceCharges.push({
+        type: "SERVICE_CHARGE",
+        rate: Number(rev.serviceChargePercent) || 0,
+        amount: roundMoney(svcCharge)
+      });
+    }
     const invData = {
       ...(reusedRow?.data && typeof reusedRow.data === "object" ? reusedRow.data : {}),
       id: invId, tenantId, sessionId, billRevisionId: rev.id, billNumber: rev.billNumber,
@@ -513,6 +522,15 @@ export async function issueAuthoritativeInvoicesForRevision(client, {
       items: sec.items, grossSales: sec.subtotal, discountsTotal: sec.discounts,
       discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], sec.discounts || 0, rev.discountsTotal || 0, sec.items),
       taxableAmount: sec.taxableAmount, totalTax: sec.totalTax,
+      // Keep the exact tax breakdown from the approved fiscal section so
+      // official FOOD/GST and BAR/VAT invoices show the tax rows, not only a
+      // tax-inclusive grand total. Service charge remains a separate line.
+      taxLines: Array.isArray(sec.taxLines) ? sec.taxLines : [],
+      charges: invoiceCharges,
+      cgstAmount: sec.cgstAmount,
+      sgstAmount: sec.sgstAmount,
+      igstAmount: sec.igstAmount,
+      vatAmount: sec.vatAmount,
       serviceChargeAmount: svcCharge, grandTotal: total,
       // Legacy revisions may omit billTotalBeforeRounding. Their saved
       // grandTotal is the pre-rounding amount; roundOffAmount is stored
