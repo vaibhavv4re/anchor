@@ -1601,7 +1601,7 @@ export class CashierWorkspaceView {
     this.container.querySelectorAll('.btn-view-customer-copy').forEach(btn=>btn.addEventListener('click',()=>{
       const sid=btn.dataset.sessionId;if(!sid)return;
       const printer=new TaxInvoicePrintModal({sessionId:sid,provisional:true,onClose:()=>{}});
-      printer.printDirect().catch(err=>alert(err.message||'Unable to print customer copy.'));
+      printer.printDirect({ forceBrowser: true }).catch(err=>alert(err.message||'Unable to print customer copy.'));
     }));
     this.container.querySelectorAll('.btn-view-linked-invoices').forEach(btn=>btn.addEventListener('click',()=>{
       const sid=btn.dataset.sessionId;if(!sid)return;
@@ -1799,7 +1799,7 @@ export class CashierWorkspaceView {
           provisional: !selectedInvoice,
           onClose: () => {}
         });
-        printer.printDirect().catch(err => alert(err.message || 'Unable to print this bill.'));
+        printer.printDirect({ forceBrowser: true }).catch(err => alert(err.message || 'Unable to print this bill.'));
       });
     }
 
