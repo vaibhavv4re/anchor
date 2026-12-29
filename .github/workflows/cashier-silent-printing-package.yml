@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Stage cashier silent-printing update
+      - name: Stage PR56-style cashier update package
         run: |
           set -euo pipefail
           ROOT="AnchorLAN-Cashier-Silent-Printing"
