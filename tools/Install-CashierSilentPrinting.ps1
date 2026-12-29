@@ -16,7 +16,7 @@ $relativeFiles = @(
   "server\src\migrations\021_retail_invoice_bill_class.sql"
 )
 
-Write-Host "Anchor - Cashier Printing + Retail Invoice Fix" -ForegroundColor Cyan
+Write-Host "Anchor - Cashier Printing + Retail Inventory Fix" -ForegroundColor Cyan
 Write-Host "Package: $sourceRoot"
 Write-Host "Install: $InstallRoot"
 
@@ -82,7 +82,7 @@ catch {
 }
 
 Write-Host ""
-Write-Host "Cashier printing + Retail invoice runtime files installed and SHA256-verified." -ForegroundColor Green
+Write-Host "Cashier printing + Retail invoice/inventory runtime files installed and SHA256-verified." -ForegroundColor Green
 Write-Host "Backup: $backup"
 Write-Host "Updated/added $($relativeFiles.Count) files."
 Write-Host "Migration 021 will be applied by the startup migration runner on server restart."
