@@ -445,8 +445,7 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
   async _printCashierDocument({ forceBrowser = false } = {}) {
     const docs = Array.from(this.modalEl.querySelectorAll('[data-print-doc]'));
     const docContent = docs.map(d => d.outerHTML).join('\\n<div style="page-break-after:always;"></div>\\n');
-    let paperWidthMm = 80;
-    const browserFallback = () => printHtmlDocument({ title: 'Print Customer Copy', bodyHtml: docContent, paperWidthMm });
+    const browserFallback = () => printHtmlDocument({ title: 'Print Customer Copy', bodyHtml: docContent, paperWidthMm: 80 });
     if (forceBrowser) return browserFallback();
 
     const dg = invoiceModel._getDataGateway();
@@ -459,28 +458,34 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
       : `cashier-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     let postAttempted = false;
     try {
-      // Read only the configured paper width. Printer readiness is determined
-      // by the actual queue POST, not by a separate heartbeat/name check.
-      const config = await dg.cloudAdapter._request('GET', '/api/print-jobs/cashier-document/config');
-      paperWidthMm = Number(config && config.paperWidthMm) === 58 ? 58 : 80;
-      if (config && config.fallbackToBrowser) return browserFallback();
-      const raster = {
+      // Render the same styled HTML at both supported paper widths. The
+      // server chooses the raster for the actual eligible CASHIER printer.
+      // No separate config/heartbeat preflight can trigger a false fallback.
+      const [raster58, raster80] = await Promise.all([58, 80].map(async paperWidthMm => ({
         paperWidthMm,
         documents: await Promise.all(docs.map(doc => renderHtmlToThermalBitmap(doc, paperWidthMm)))
-      };
+      })));
       postAttempted = true;
       const result = await dg.cloudAdapter._request('POST', '/api/print-jobs/cashier-document', {
         requestId,
         title: this.provisional ? 'CUSTOMER SETTLEMENT COPY' : 'TAX INVOICE',
-        rasters: { [String(paperWidthMm)]: raster }
+        rasters: { '58': raster58, '80': raster80 }
       });
       if (result && result.fallbackToBrowser) return browserFallback();
       if (result && (result.jobs?.length || result.duplicateRequest)) return result;
       throw new Error('PRINT_QUEUE_RESULT_UNCONFIRMED');
     } catch (err) {
-      console.warn('[TaxInvoicePrintModal] cashier document print failed:', err && err.message);
-      if (!postAttempted) return browserFallback();
-      alert('The print request may already be in the CASHIER queue. Check the queue before retrying to avoid a duplicate copy.');
+      const code = err && (err.code || err.message || err.name) || 'UNKNOWN_PRINT_ERROR';
+      console.error('[TaxInvoicePrintModal] silent cashier print failed', {
+        stage: postAttempted ? 'QUEUE_POST' : 'HTML_TO_THERMAL_RENDER',
+        code,
+        status: err && err.status
+      });
+      if (!postAttempted) {
+        alert(`Silent printing could not prepare the thermal document (${code}). The layout has not been changed. Use the browser-print icon if you need to print now.`);
+        return null;
+      }
+      alert(`Silent print request failed (${code}). Check the CASHIER print queue before retrying to avoid duplicate copies. Use the dedicated browser-print icon only after checking the queue.`);
       return null;
     }
   }
