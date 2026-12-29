@@ -444,7 +444,7 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
 
   async _printCashierDocument({ forceBrowser = false } = {}) {
     const docs = Array.from(this.modalEl.querySelectorAll('[data-print-doc]'));
-    const docContent = docs.map(d => d.outerHTML).join('\\n<div style="page-break-after:always;"></div>\\n');
+    const docContent = docs.map(d => d.outerHTML).join('\n<div style="page-break-after:always;"></div>\n');
     const browserFallback = () => printHtmlDocument({ title: 'Print Customer Copy', bodyHtml: docContent, paperWidthMm: 80 });
     if (forceBrowser) return browserFallback();
 
