@@ -23,7 +23,8 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
     "017_realtime_and_sync_outbox",
     "018_backfill_legacy_stock_operations",
     "019_create_offers",
-    "020_lan_pagination_indexes"
+    "020_lan_pagination_indexes",
+    "021_retail_invoice_bill_class"
   ]);
 
   const m004 = readFileSync(new URL("../src/migrations/004_menu_variants_and_tax.sql", import.meta.url), "utf8");
@@ -31,6 +32,7 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
   const m006 = readFileSync(new URL("../src/migrations/006_inventory_recipes_purchasing.sql", import.meta.url), "utf8");
   const m019 = readFileSync(new URL("../src/migrations/019_create_offers.sql", import.meta.url), "utf8");
   const m020 = readFileSync(new URL("../src/migrations/020_lan_pagination_indexes.sql", import.meta.url), "utf8");
+  const m021 = readFileSync(new URL("../src/migrations/021_retail_invoice_bill_class.sql", import.meta.url), "utf8");
 
   for (const tbl of ["anchor_local_roles", "anchor_local_devices", "anchor_local_tax_configurations", "anchor_local_tax_audit_log"]) {
     assert.match(m004, new RegExp(`CREATE TABLE IF NOT EXISTS ${tbl}\\b`));
@@ -60,6 +62,9 @@ test("all ordered Phase 1 SQL migrations exist and define expected domain tables
 
   assert.match(m019, /CREATE TABLE IF NOT EXISTS anchor_local_offers\b/);
   assert.match(m019, /trg_anchor_sync_outbox ON anchor_local_offers/);
+  assert.ok(m021.includes("DROP CONSTRAINT IF EXISTS anchor_local_invoices_bill_class_check"));
+  assert.ok(m021.includes("CHECK (bill_class IN ('FOOD', 'BAR', 'COMBINED', 'RETAIL'))"));
+
   for (const table of ["anchor_local_orders", "anchor_local_tickets", "anchor_local_bill_revisions", "anchor_local_payments", "anchor_local_invoices", "anchor_local_operational_records", "anchor_local_table_sessions", "anchor_local_menu_items", "anchor_local_cash_registers", "anchor_local_register_transactions", "anchor_local_session_audit_logs"]) {
     assert.match(m020, new RegExp(`ON\\s+${table}\\b`));
   }
@@ -103,7 +108,8 @@ test("runMigrationsWithClient applies 001..006 in order and skips already applie
     "017_realtime_and_sync_outbox",
     "018_backfill_legacy_stock_operations",
     "019_create_offers",
-    "020_lan_pagination_indexes"
+    "020_lan_pagination_indexes",
+    "021_retail_invoice_bill_class"
   ]);
 
   // Second run is a no-op
