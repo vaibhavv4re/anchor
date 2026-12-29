@@ -1689,7 +1689,18 @@ export function createLocalApi(database, { realtime = null } = {}) {
       const body=await readJson(request),nowMs=Date.now(),onlineAgents=new Set();
       for(const a of printAgents.values())if(a.tenantId===actor.tenant_id&&nowMs-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS)onlineAgents.add(String(a.agentId||"").trim().toLowerCase());
       const result=await database.transaction(client=>enqueueCashierDocumentPrintJob(client,{tenantId:actor.tenant_id,requestId:body.requestId,title:body.title,raster:body.raster,onlineAgents}));
-      if(result.jobs.length){await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:result.jobs});emit(actor.tenant_id,"PRINT_JOB_QUEUED",{count:result.jobs.length,station:"CASHIER"});}
+      if(result.jobs.length){
+        // Persisted QUEUED is the acceptance boundary. A transport dispatch
+        // exception must not turn a successfully enqueued job into an HTTP
+        // failure; the agent can still claim it, and the client must not
+        // launch a second browser copy.
+        try {
+          await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:result.jobs});
+        } catch (dispatchError) {
+          errorLogService.record({level:"WARN",source:"PRINT",code:"CASHIER_DOCUMENT_DISPATCH_DEFERRED",message:String(dispatchError?.message||dispatchError).slice(0,500),tenantId:actor.tenant_id,error:dispatchError});
+        }
+        emit(actor.tenant_id,"PRINT_JOB_QUEUED",{count:result.jobs.length,station:"CASHIER"});
+      }
       return send(response,result.fallbackToBrowser?200:201,result);
     }
 
