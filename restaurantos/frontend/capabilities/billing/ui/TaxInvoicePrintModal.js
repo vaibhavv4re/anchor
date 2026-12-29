@@ -449,12 +449,17 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
     const isLanAuth = Boolean(dg && dg.lanAuthoritative && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function');
     if (isLanAuth) {
       const requestId = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `cashier-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      let postAttempted = false;
       try {
         const config = await dg.cloudAdapter._request('GET', '/api/print-jobs/cashier-document/config');
         if (config && config.fallbackToBrowser) return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
         const doc = docs[0];
         if (!doc) throw new Error('PRINT_DOCUMENT_EMPTY');
-        const raster = { paperWidthMm: config.paperWidthMm || 80, documents: await Promise.all(docs.map(doc => renderHtmlToThermalBitmap(doc, config.paperWidthMm || 80))) };
+        const paperWidthMm = config.paperWidthMm || 80;
+        const raster = { paperWidthMm, documents: await Promise.all(docs.map(doc => renderHtmlToThermalBitmap(doc, paperWidthMm))) };
+        // After POST begins, the server may have accepted the job even if its
+        // response is lost. Never browser-print then, as that risks duplicates.
+        postAttempted = true;
         const result = await dg.cloudAdapter._request('POST', '/api/print-jobs/cashier-document', {
           requestId, title: this.provisional ? 'CUSTOMER SETTLEMENT COPY' : 'TAX INVOICE', raster
         });
@@ -462,8 +467,12 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
         if (result && (result.jobs?.length || result.duplicateRequest)) return result;
         throw new Error('PRINT_QUEUE_RESULT_UNCONFIRMED');
       } catch (err) {
-        console.warn('[TaxInvoicePrintModal] cashier print outcome requires checking:', err && err.message);
-        alert('The print request could not be confirmed. Please check the CASHIER printer queue before trying again to avoid a duplicate copy.');
+        console.warn('[TaxInvoicePrintModal] cashier document print failed:', err && err.message);
+        if (!postAttempted) {
+          console.warn('[TaxInvoicePrintModal] failure occurred before queue submission; using browser fallback');
+          return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
+        }
+        alert('The print request may already be in the CASHIER queue. Check the queue before retrying to avoid a duplicate copy.');
         return null;
       }
     }
