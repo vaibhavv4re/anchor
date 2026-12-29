@@ -1,0 +1,49 @@
+name: Package Inventory Master Fix
+on:
+  push:
+    branches:
+      - package/inventory-master-fix
+    paths:
+      - ".github/workflows/package-inventory-master-fix.yml"
+      - "tools/Install-InventoryMasterFix.ps1"
+      - "README-inventory-master-fix.txt"
+      - "restaurantos/frontend/capabilities/inventory/ui/InventoryWorkspaceView.js"
+      - "server/src/database.mjs"
+      - "server/src/migrations/022_standardize_kingfisher_can_uom.sql"
+permissions:
+  contents: read
+  actions: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble self-contained deployment package
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="AnchorLAN-Inventory-Master-Fix"
+          mkdir -p "$root/tools"
+          mkdir -p "$root/restaurantos/frontend/capabilities/inventory/ui"
+          mkdir -p "$root/server/src/migrations"
+          cp restaurantos/frontend/capabilities/inventory/ui/InventoryWorkspaceView.js "$root/restaurantos/frontend/capabilities/inventory/ui/"
+          cp server/src/database.mjs "$root/server/src/"
+          cp server/src/migrations/022_standardize_kingfisher_can_uom.sql "$root/server/src/migrations/"
+          cp tools/Install-InventoryMasterFix.ps1 "$root/tools/"
+          cp README-inventory-master-fix.txt "$root/README.txt"
+          (
+            cd "$root"
+            sha256sum \
+              restaurantos/frontend/capabilities/inventory/ui/InventoryWorkspaceView.js \
+              server/src/database.mjs \
+              server/src/migrations/022_standardize_kingfisher_can_uom.sql \
+              tools/Install-InventoryMasterFix.ps1 \
+              README.txt > SHA256SUMS.txt
+          )
+          zip -qr AnchorLAN-Inventory-Master-Fix.zip "$root"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnchorLAN-Inventory-Master-Fix
+          path: AnchorLAN-Inventory-Master-Fix/AnchorLAN-Inventory-Master-Fix.zip
+          if-no-files-found: error
+          retention-days: 14
