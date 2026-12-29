@@ -1979,9 +1979,6 @@ export function createLocalApi(database, { realtime = null } = {}) {
         if(!access.allowed && retailActor && colName==="stock_transactions" && isRetailSaleConsumption(body)){
           access={...access,allowed:true,role:"role-retail-manager",sensitive:true,reason:null};
         }
-        if(!access.allowed && retailActor && colName==="stock_balances" && isRetailLocationBalance(body)){
-          access={...access,allowed:true,role:"role-retail-manager",sensitive:true,reason:null};
-        }
         if(!access.allowed)return send(response,403,{error:access.reason||"FORBIDDEN",collection:colName,action:access.action});
         const saved=await upsertCollectionRecord(database,actor.tenant_id,actor.staff_id,colName,null,body);
         if(!saved)return send(response,501,{error:"COLLECTION_WRITE_NOT_IMPLEMENTED",collection:colName});
