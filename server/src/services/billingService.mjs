@@ -276,6 +276,36 @@ export async function generateBillRevision(client, { tenantId, actorId, sessionI
  * section must account for the exact source lines and the bill-level totals
  * must reconcile before any invoice or settlement is written.
  */
+/**
+ * Resolve settlement totals from an immutable bill revision, including older
+ * snapshots that predate the explicit payable/round-off fields.
+ */
+export function resolveBillRevisionSettlementTotals(rev) {
+  const billTotalBeforeRounding = roundMoney(
+    rev?.billTotalBeforeRounding ?? rev?.grandTotal
+  );
+  const roundOffAmount = roundMoney(
+    rev?.roundOffAmount ??
+      (rev?.grandTotalPayable != null
+        ? Number(rev.grandTotalPayable) - billTotalBeforeRounding
+        : 0)
+  );
+  const grandTotalPayable = roundMoney(
+    rev?.grandTotalPayable ??
+      (billTotalBeforeRounding + roundOffAmount)
+  );
+  if (!Number.isFinite(billTotalBeforeRounding)
+    || !Number.isFinite(roundOffAmount)
+    || !Number.isFinite(grandTotalPayable)
+    || grandTotalPayable < 0) {
+    const e = new Error("BILL_REVISION_SETTLEMENT_TOTALS_INVALID");
+    e.status = 409;
+    e.code = "BILL_REVISION_SETTLEMENT_TOTALS_INVALID";
+    throw e;
+  }
+  return { billTotalBeforeRounding, roundOffAmount, grandTotalPayable };
+}
+
 export function assertBillRevisionReconciles(rev) {
   const fail = (code) => {
     const e = new Error(code);
@@ -710,7 +740,13 @@ export async function settleSessionAndIssueInvoices(client, {
 
   const tenderedPaise = normalizedEntries.reduce((s, e) => s + Math.round(e.amount * 100), 0);
   const tendered = roundMoney(tenderedPaise / 100);
-  const payablePaise = Math.round((Number(rev.grandTotalPayable) || 0) * 100);
+  const settlementTotals = resolveBillRevisionSettlementTotals(rev);
+  const {
+    billTotalBeforeRounding: settlementBillTotalBeforeRounding,
+    roundOffAmount: settlementRoundOffAmount,
+    grandTotalPayable: settlementGrandTotalPayable
+  } = settlementTotals;
+  const payablePaise = Math.round(settlementGrandTotalPayable * 100);
   let waivedPaise = 0;
   let complimentaryPaise = 0;
   let effectiveSettlementType = "STANDARD";
@@ -729,7 +765,7 @@ export async function settleSessionAndIssueInvoices(client, {
       const e = new Error("WAIVER_REASON_REQUIRED"); e.status = 400; throw e;
     }
     if (tenderedPaise > payablePaise) {
-      const e = new Error(`PAYMENT_EXCEEDS_PAYABLE_${rev.grandTotalPayable}_GOT_${tendered}`); e.status = 400; throw e;
+      const e = new Error(`PAYMENT_EXCEEDS_PAYABLE_${settlementGrandTotalPayable}_GOT_${tendered}`); e.status = 400; throw e;
     }
     waivedPaise = payablePaise - tenderedPaise;
     if (waivedPaise <= 0) {
@@ -741,7 +777,7 @@ export async function settleSessionAndIssueInvoices(client, {
       const e = new Error("INVALID_PAYMENT_ENTRIES"); e.status = 400; throw e;
     }
     if (tenderedPaise !== payablePaise) {
-      const e = new Error(`PAYMENT_MISMATCH_EXPECTED_${rev.grandTotalPayable}_GOT_${tendered}`);
+      const e = new Error(`PAYMENT_MISMATCH_EXPECTED_${settlementGrandTotalPayable}_GOT_${tendered}`);
       e.status = 400;
       throw e;
     }
@@ -764,14 +800,14 @@ export async function settleSessionAndIssueInvoices(client, {
     `INSERT INTO anchor_local_settlements
      (id, tenant_id, session_id, bill_revision_id, correlation_id, request_fingerprint, grand_total, tendered_total, bill_total_before_rounding, round_off_amount, grand_total_payable, status, settled_by, data)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'SETTLED',$12,$13::jsonb)`,
-    [settlementId, tenantId, sessionId, rev.id, correlationId, requestFingerprint, rev.grandTotal, tendered, rev.billTotalBeforeRounding, rev.roundOffAmount, rev.grandTotalPayable, actorId, JSON.stringify({
+    [settlementId, tenantId, sessionId, rev.id, correlationId, requestFingerprint, rev.grandTotal, tendered, settlementBillTotalBeforeRounding, settlementRoundOffAmount, settlementGrandTotalPayable, actorId, JSON.stringify({
       settlementId,
       settlementType: effectiveSettlementType,
       billNumber: rev.billNumber,
       invoiceCount: invoices.length,
-      billTotalBeforeRounding: rev.billTotalBeforeRounding,
-      roundOffAmount: rev.roundOffAmount,
-      grandTotalPayable: rev.grandTotalPayable,
+      billTotalBeforeRounding: settlementBillTotalBeforeRounding,
+      roundOffAmount: settlementRoundOffAmount,
+      grandTotalPayable: settlementGrandTotalPayable,
       tenderedTotal: tendered,
       waivedAmount,
       waiverReason: cleanWaiverReason || null,
@@ -820,16 +856,16 @@ export async function settleSessionAndIssueInvoices(client, {
       invoiceNumber: invoices.map(i => i.invoiceNumber).join(" + "),
       billNumber: rev.billNumber, settlementId, correlationId,
       amount: en.amount, paymentMethod: en.paymentMethod, referenceNo: en.referenceNo,
-      billTotalBeforeRounding: rev.billTotalBeforeRounding,
-      roundOffAmount: rev.roundOffAmount,
-      grandTotalPayable: rev.grandTotalPayable,
+      billTotalBeforeRounding: settlementBillTotalBeforeRounding,
+      roundOffAmount: settlementRoundOffAmount,
+      grandTotalPayable: settlementGrandTotalPayable,
       receivedBy: actorId, receivedByName: actorName, receivedAt: settledAt, status: "SETTLED"
     };
     payments.push(payData);
   }
 
   const allocations = payments.length > 0
-    ? allocatePaymentsToInvoices(payments, invoices, waivedPaise > 0 ? 0 : rev.roundOffAmount)
+    ? allocatePaymentsToInvoices(payments, invoices, waivedPaise > 0 ? 0 : settlementRoundOffAmount)
     : [];
   for (const payData of payments) {
     const payAllocs = allocations.filter(a => a.paymentId === payData.id);
@@ -838,7 +874,7 @@ export async function settleSessionAndIssueInvoices(client, {
       `INSERT INTO anchor_local_payments
        (id, tenant_id, session_id, invoice_id, bill_number, invoice_number, settlement_id, correlation_id, amount, payment_method, reference_no, bill_total_before_rounding, round_off_amount, grand_total_payable, status, received_by, data)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'SETTLED',$15,$16::jsonb)`,
-      [payData.id, tenantId, sessionId, payData.invoiceId, rev.billNumber, payData.invoiceNumber, settlementId, correlationId, payData.amount, payData.paymentMethod, payData.referenceNo, rev.billTotalBeforeRounding, rev.roundOffAmount, rev.grandTotalPayable, actorId, JSON.stringify(enrichedPay)]
+      [payData.id, tenantId, sessionId, payData.invoiceId, rev.billNumber, payData.invoiceNumber, settlementId, correlationId, payData.amount, payData.paymentMethod, payData.referenceNo, settlementBillTotalBeforeRounding, settlementRoundOffAmount, settlementGrandTotalPayable, actorId, JSON.stringify(enrichedPay)]
     );
   }
 
@@ -960,9 +996,9 @@ export async function settleSessionAndIssueInvoices(client, {
     settlementType: effectiveSettlementType,
     waivedAmount,
     complimentaryAmount,
-    billTotalBeforeRounding: rev.billTotalBeforeRounding,
-    roundOffAmount: rev.roundOffAmount,
-    grandTotalPayable: rev.grandTotalPayable,
+    billTotalBeforeRounding: settlementBillTotalBeforeRounding,
+    roundOffAmount: settlementRoundOffAmount,
+    grandTotalPayable: settlementGrandTotalPayable,
     postedRegisterId,
     session: sessUpdRes.rows?.[0] || null
   };
