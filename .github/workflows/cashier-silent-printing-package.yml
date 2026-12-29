@@ -31,10 +31,9 @@ jobs:
           cp tools/Install-CashierSilentPrinting.ps1 "$ROOT/tools/"
           cp tools/CASHIER-SILENT-PRINTING-README.md "$ROOT/README.md"
           (cd "$ROOT" && find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
-          zip -qr "$ROOT.zip" "$ROOT"
       - uses: actions/upload-artifact@v4
         with:
           name: AnchorLAN-Cashier-Silent-Printing
-          path: AnchorLAN-Cashier-Silent-Printing.zip
+          path: AnchorLAN-Cashier-Silent-Printing/
           if-no-files-found: error
           retention-days: 14
