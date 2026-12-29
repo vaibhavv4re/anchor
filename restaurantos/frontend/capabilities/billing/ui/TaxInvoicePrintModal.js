@@ -482,8 +482,17 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
         status: err && err.status
       });
       if (!postAttempted) {
-        alert(`Silent printing could not prepare the thermal document (${code}). The layout has not been changed. Use the browser-print icon if you need to print now.`);
-        return null;
+        // Rasterization failed before any job was submitted, so opening the
+        // browser dialog cannot create a duplicate. Fall back in this same
+        // user action instead of asking the cashier to find a second control.
+        console.warn('[TaxInvoicePrintModal] opening browser print fallback after thermal preparation failed', code);
+        try {
+          return await browserFallback();
+        } catch (browserError) {
+          const browserCode = browserError && (browserError.code || browserError.message || browserError.name) || 'BROWSER_PRINT_FAILED';
+          alert(`Silent printing could not prepare the thermal document (${code}), and browser printing could not start (${browserCode}). Use the dedicated browser-print icon to retry.`);
+          return null;
+        }
       }
       alert(`Silent print request failed (${code}). Check the CASHIER print queue before retrying to avoid duplicate copies. Use the dedicated browser-print icon only after checking the queue.`);
       return null;
