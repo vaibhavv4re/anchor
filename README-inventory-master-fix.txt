@@ -49,3 +49,5 @@ C:\AnchorLAN\app\current
 If migration 022 has already run, do not delete or reverse it blindly. Stop and review the local data state before any database rollback.
 
 Keep the backup until acceptance testing is complete.
+
+Packaging workflow output path corrected; generated ZIP is placed at repository workspace root.
