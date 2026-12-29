@@ -316,42 +316,42 @@ export async function enqueueCashierDocumentPrintJob(client, { tenantId, request
     "SELECT * FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ORDER BY created_at ASC", [tenantId]
   );
   if (!printersRes.rowCount) return { jobs: [], fallbackToBrowser: true, reason: "NO_CASHIER_PRINTER_CONFIGURED" };
-  const jobs = [];
-  let hasDeliverablePrinter = false;
-  for (const printer of printersRes.rows) {
+  const eligible = printersRes.rows.filter(printer => {
     const transport = String(printer.transport || "").toUpperCase();
-    const assignedAgent = String(printer.agent_id || "").trim().toLowerCase();
-    const deliverable = transport === "RAW_TCP_9100"
-      || (transport === "WINDOWS_SPOOLER" && (assignedAgent ? onlineAgents.has(assignedAgent) : onlineAgents.size > 0));
-    if (!deliverable) continue;
-    hasDeliverablePrinter = true;
-    const paperWidthMm = Number(printer.paper_width_mm) === 58 ? 58 : 80;
-    const raster = rasters && rasters[String(paperWidthMm)];
-    if (!raster || Number(raster.paperWidthMm) !== paperWidthMm) {
-      const e = new Error("CASHIER_RASTER_PAPER_WIDTH_MISMATCH"); e.status = 400; throw e;
-    }
-    const escposBase64 = formatCashierRasterEscPos(raster, { copies: printer.copies });
-    const idempotencyKey = `CASHIER_DOC:${safeRequestId}:${printer.id}`;
-    const jobId = `pjob_${randomUUID().slice(0,12)}`;
-    const ins = await client.query(
-      `INSERT INTO anchor_local_print_jobs
-       (id,tenant_id,printer_id,station,document_type,reference_id,idempotency_key,payload,escpos_base64,status)
-       VALUES ($1,$2,$3,'CASHIER','BILL',$4,$5,$6::jsonb,$7,'QUEUED')
-       ON CONFLICT (tenant_id,idempotency_key) DO NOTHING
-       RETURNING id,printer_id,station,document_type,reference_id,status`,
-      [jobId,tenantId,printer.id,safeRequestId,idempotencyKey,
-       JSON.stringify({title:String(title).slice(0,120),requestId:safeRequestId,paperWidthMm,documentCount:raster.documents?.length || 1}),escposBase64]
-    );
-    if (ins.rowCount) jobs.push({...ins.rows[0],transport:printer.transport,target:printer.target});
-    else {
-      const existing = await client.query(
-        "SELECT id,printer_id,station,document_type,reference_id,status FROM anchor_local_print_jobs WHERE tenant_id=$1 AND idempotency_key=$2",
-        [tenantId,idempotencyKey]
-      );
-      if (existing.rowCount) jobs.push({...existing.rows[0],transport:printer.transport,target:printer.target});
-    }
+    const assigned = String(printer.agent_id || "").trim().toLowerCase();
+    return transport === "RAW_TCP_9100"
+      || (transport === "WINDOWS_SPOOLER" && (assigned ? onlineAgents.has(assigned) : onlineAgents.size > 0));
+  });
+  if (!eligible.length) return { jobs: [], fallbackToBrowser: true, reason: "CASHIER_PRINT_AGENT_OFFLINE" };
+  // The primary configured CASHIER printer determines document width, just
+  // as it does for the existing settlement receipt workflow.
+  const printer = eligible[0];
+  const paperWidthMm = Number(printer.paper_width_mm) === 58 ? 58 : 80;
+  const raster = rasters && rasters[String(paperWidthMm)];
+  if (!raster || Number(raster.paperWidthMm) !== paperWidthMm) {
+    const e = new Error("CASHIER_RASTER_PAPER_WIDTH_MISMATCH"); e.status = 400; throw e;
   }
-  return {jobs,fallbackToBrowser:!hasDeliverablePrinter,reason:hasDeliverablePrinter?null:"CASHIER_PRINT_AGENT_OFFLINE"};
+  const escposBase64 = formatCashierRasterEscPos(raster, { copies: printer.copies });
+  const idempotencyKey = `CASHIER_DOC:${safeRequestId}:${printer.id}`;
+  const jobId = `pjob_${randomUUID().slice(0,12)}`;
+  const ins = await client.query(
+    `INSERT INTO anchor_local_print_jobs
+     (id,tenant_id,printer_id,station,document_type,reference_id,idempotency_key,payload,escpos_base64,status)
+     VALUES ($1,$2,$3,'CASHIER','BILL',$4,$5,$6::jsonb,$7,'QUEUED')
+     ON CONFLICT (tenant_id,idempotency_key) DO NOTHING
+     RETURNING id,printer_id,station,document_type,reference_id,status`,
+    [jobId,tenantId,printer.id,safeRequestId,idempotencyKey,
+     JSON.stringify({title:String(title).slice(0,120),requestId:safeRequestId,paperWidthMm,documentCount:raster.documents?.length || 1}),escposBase64]
+  );
+  if (!ins.rowCount) {
+    const existing = await client.query(
+      "SELECT id,printer_id,station,document_type,reference_id,status FROM anchor_local_print_jobs WHERE tenant_id=$1 AND idempotency_key=$2",
+      [tenantId,idempotencyKey]
+    );
+    return { jobs: existing.rows.map(row=>({...row,transport:printer.transport,target:printer.target})), fallbackToBrowser:false, duplicateRequest:true };
+  }
+  return { jobs:[{...ins.rows[0],transport:printer.transport,target:printer.target}],fallbackToBrowser:false };
+
 }
 
 export async function enqueueCashierReceiptPrintJobs(client, {

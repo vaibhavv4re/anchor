@@ -43,9 +43,9 @@ test("cashier document queues the raster matching each configured printer width"
     onlineAgents:new Set(["cashier-pc"])
   });
   assert.equal(result.fallbackToBrowser,false);
-  assert.equal(result.jobs.length,2);
+  assert.equal(result.jobs.length,1);
   assert.ok(calls[1].params[6]);
-  assert.ok(calls[2].params[6]);
+  assert.ok(calls[1].params[6]);
 });
 
 test("cashier document falls back only when no configured printer can receive jobs", async () => {

@@ -1673,6 +1673,20 @@ export function createLocalApi(database, { realtime = null } = {}) {
       return send(response,200,{job:retried});
     }
 
+    if(request.method==="GET"&&url.pathname==="/api/print-jobs/cashier-document/config"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){
+        return send(response,403,{error:"FORBIDDEN"});
+      }
+      // This is a paper-size lookup only, not a printer/agent readiness gate.
+      const p=await database.query(
+        "SELECT paper_width_mm FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ORDER BY created_at ASC LIMIT 1",
+        [actor.tenant_id]
+      );
+      if(!p.rowCount)return send(response,200,{fallbackToBrowser:true,reason:"NO_CASHIER_PRINTER_CONFIGURED",paperWidthMm:80});
+      return send(response,200,{fallbackToBrowser:false,paperWidthMm:Number(p.rows[0].paper_width_mm)===58?58:80});
+    }
+
     if(request.method==="POST"&&url.pathname==="/api/print-jobs/cashier-document"){
       const role=normalizeRoleId(actor.role_id);
       if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role)){

@@ -445,7 +445,8 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
   async _printCashierDocument({ forceBrowser = false } = {}) {
     const docs = Array.from(this.modalEl.querySelectorAll('[data-print-doc]'));
     const docContent = docs.map(d => d.outerHTML).join('\\n<div style="page-break-after:always;"></div>\\n');
-    const browserFallback = () => printHtmlDocument({ title: 'Print Customer Copy', bodyHtml: docContent, paperWidthMm: 80 });
+    let paperWidthMm = 80;
+    const browserFallback = () => printHtmlDocument({ title: 'Print Customer Copy', bodyHtml: docContent, paperWidthMm });
     if (forceBrowser) return browserFallback();
 
     const dg = invoiceModel._getDataGateway();
@@ -458,17 +459,20 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
       : `cashier-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     let postAttempted = false;
     try {
-      // Rasterize the original, fully styled HTML at both supported widths.
-      // The server selects the exact configured CASHIER printer width.
-      const [raster58, raster80] = await Promise.all([58, 80].map(async paperWidthMm => ({
+      // Read only the configured paper width. Printer readiness is determined
+      // by the actual queue POST, not by a separate heartbeat/name check.
+      const config = await dg.cloudAdapter._request('GET', '/api/print-jobs/cashier-document/config');
+      paperWidthMm = Number(config && config.paperWidthMm) === 58 ? 58 : 80;
+      if (config && config.fallbackToBrowser) return browserFallback();
+      const raster = {
         paperWidthMm,
         documents: await Promise.all(docs.map(doc => renderHtmlToThermalBitmap(doc, paperWidthMm)))
-      })));
+      };
       postAttempted = true;
       const result = await dg.cloudAdapter._request('POST', '/api/print-jobs/cashier-document', {
         requestId,
         title: this.provisional ? 'CUSTOMER SETTLEMENT COPY' : 'TAX INVOICE',
-        rasters: { '58': raster58, '80': raster80 }
+        rasters: { [String(paperWidthMm)]: raster }
       });
       if (result && result.fallbackToBrowser) return browserFallback();
       if (result && (result.jobs?.length || result.duplicateRequest)) return result;
