@@ -317,7 +317,7 @@ export async function enqueueCashierDocumentPrintJob(client, { tenantId, request
   const eligible = printersRes.rows.filter(printer => {
     if (printer.transport !== "WINDOWS_SPOOLER") return true;
     const assigned = String(printer.agent_id || "").trim().toLowerCase();
-    return !assigned || onlineAgents.has(assigned);
+    return assigned ? onlineAgents.has(assigned) : onlineAgents.size > 0;
   });
   if (!eligible.length) return { jobs: [], fallbackToBrowser: true, reason: "CASHIER_PRINT_AGENT_OFFLINE" };
   const printer = eligible[0], safeRequestId = String(requestId || "").trim();
