@@ -2,9 +2,9 @@ name: PR59 billing single-source-of-truth LAN update package
 
 on:
   push:
-    branches: [fix/billing-single-source-of-truth]
+    branches: [fix/billing-single-source-of-truth, fix/mixed-bill-settlement-and-invoice-tax-lines]
   pull_request:
-    branches: [integration/releases-1-6]
+    branches: [integration/releases-1-6, fix/billing-single-source-of-truth]
     paths:
       - "server/src/services/billingService.mjs"
       - "restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js"
