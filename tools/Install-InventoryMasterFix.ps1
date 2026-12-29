@@ -27,7 +27,8 @@ if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) {
 $expected = @{}
 foreach ($line in Get-Content -LiteralPath $manifest) {
   if ($line -match '^([A-Fa-f0-9]{64})\s+\*?(.+)$') {
-    $expected[$matches[2].Trim()] = $matches[1].ToUpperInvariant()
+    $key = $matches[2].Trim().Replace("/", "\\")
+    $expected[$key] = $matches[1].ToUpperInvariant()
   }
 }
 foreach ($relative in $relativeFiles) {
