@@ -452,10 +452,11 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
       let postAttempted = false;
       try {
         const config = await dg.cloudAdapter._request('GET', '/api/print-jobs/cashier-document/config');
-        if (config && config.fallbackToBrowser) return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
+        const paperWidthMm = Number(config && config.paperWidthMm) === 58 ? 58 : 80;
+        const browserFallback = () => printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent, paperWidthMm });
+        if (config && config.fallbackToBrowser) return browserFallback();
         const doc = docs[0];
         if (!doc) throw new Error('PRINT_DOCUMENT_EMPTY');
-        const paperWidthMm = config.paperWidthMm || 80;
         const raster = { paperWidthMm, documents: await Promise.all(docs.map(doc => renderHtmlToThermalBitmap(doc, paperWidthMm))) };
         // After POST begins, the server may have accepted the job even if its
         // response is lost. Never browser-print then, as that risks duplicates.
@@ -463,14 +464,14 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
         const result = await dg.cloudAdapter._request('POST', '/api/print-jobs/cashier-document', {
           requestId, title: this.provisional ? 'CUSTOMER SETTLEMENT COPY' : 'TAX INVOICE', raster
         });
-        if (result && result.fallbackToBrowser) return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
+        if (result && result.fallbackToBrowser) return browserFallback();
         if (result && (result.jobs?.length || result.duplicateRequest)) return result;
         throw new Error('PRINT_QUEUE_RESULT_UNCONFIRMED');
       } catch (err) {
         console.warn('[TaxInvoicePrintModal] cashier document print failed:', err && err.message);
         if (!postAttempted) {
           console.warn('[TaxInvoicePrintModal] failure occurred before queue submission; using browser fallback');
-          return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
+          return browserFallback();
         }
         alert('The print request may already be in the CASHIER queue. Check the queue before retrying to avoid a duplicate copy.');
         return null;
