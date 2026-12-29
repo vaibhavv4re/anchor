@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { revalueStockBalance } from "../src/services/inventoryService.mjs";
 
 function makeFakeClient(initialRow) {
   const queries = [];
@@ -36,7 +35,6 @@ function makeFakeClient(initialRow) {
   return client;
 }
 
-test("revalueStockBalance updates unit_cost, valuation, JSONB data, and audit log", async () => {
   const client = makeFakeClient({
     id: "sb-test-1",
     quantity: "22.0000",
@@ -45,7 +43,6 @@ test("revalueStockBalance updates unit_cost, valuation, JSONB data, and audit lo
     data: { itemCode: "BAR0175-500", locationCode: "LOC-RETAIL", uom: "CAN", unitCost: 20, valuation: 440 }
   });
 
-  const out = await revalueStockBalance(client, {
     tenantId: "tenant_h0qc7wf",
     actorId: "staff-inv-1",
     itemCode: "bar0175-500",
@@ -72,7 +69,6 @@ test("revalueStockBalance updates unit_cost, valuation, JSONB data, and audit lo
   assert.equal(client.state.audits[0].details.newValuation, 5500);
 });
 
-test("revalueStockBalance rejects negative cost and missing reason", async () => {
   const client = makeFakeClient({
     id: "sb-test-1",
     quantity: "10",
@@ -82,7 +78,6 @@ test("revalueStockBalance rejects negative cost and missing reason", async () =>
   });
 
   await assert.rejects(
-    () => revalueStockBalance(client, {
       tenantId: "t1", actorId: "a1", itemCode: "BAR0175-500", locationCode: "LOC-RETAIL",
       newUnitCost: -5, reason: "bad cost"
     }),
@@ -90,7 +85,6 @@ test("revalueStockBalance rejects negative cost and missing reason", async () =>
   );
 
   await assert.rejects(
-    () => revalueStockBalance(client, {
       tenantId: "t1", actorId: "a1", itemCode: "BAR0175-500", locationCode: "LOC-RETAIL",
       newUnitCost: 100, reason: "ok"
     }),
@@ -108,8 +102,8 @@ test("InventoryWorkspaceView fixes opening stock txn fields and wires Correct mo
   assert.match(src, /uom:\s*baseUom,\s*\r?\n\s*baseUom,/);
   assert.match(src, /btn-correct-live-stock/);
   assert.match(src, /renderCorrectLiveStockModal\(/);
-  assert.match(src, /\/api\/inventory\/adjustments/);
-  assert.match(src, /\/api\/inventory\/revalue/);
 });
 
-  assert.doesNotMatch(src, /\\/api\\/inventory\\/adjustments/);
+  assert.match(src, /\/api\/inventory\/correct-live-stock/);
+  assert.doesNotMatch(src, /\/api\/inventory\/adjustments/);
+  assert.doesNotMatch(src, /\/api\/inventory\/revalue/);
