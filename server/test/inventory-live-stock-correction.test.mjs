@@ -102,8 +102,7 @@ test("InventoryWorkspaceView fixes opening stock txn fields and wires Correct mo
   assert.match(src, /uom:\s*baseUom,\s*\r?\n\s*baseUom,/);
   assert.match(src, /btn-correct-live-stock/);
   assert.match(src, /renderCorrectLiveStockModal\(/);
-});
-
   assert.match(src, /\/api\/inventory\/correct-live-stock/);
   assert.doesNotMatch(src, /\/api\/inventory\/adjustments/);
   assert.doesNotMatch(src, /\/api\/inventory\/revalue/);
+});
