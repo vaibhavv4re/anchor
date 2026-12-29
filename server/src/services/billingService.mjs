@@ -414,7 +414,7 @@ export async function issueAuthoritativeInvoicesForRevision(client, {
   const invoices = [];
   const createInvoice = async (billClass, sec, total, svcCharge, prefix) => {
     const existingClassInv = await client.query(
-      `SELECT id, invoice_number, data
+      `SELECT id, invoice_number, bill_revision_id, data
        FROM anchor_local_invoices
        WHERE tenant_id=$1 AND session_id=$2 AND bill_class=$3 AND status='ISSUED'
        LIMIT 1 FOR UPDATE`,
