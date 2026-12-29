@@ -465,4 +465,26 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
     return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
   }
 
+  async printDirect() {
+    // Build the same document markup without presenting the preview modal.
+    this.modalEl = document.createElement('div');
+    this.modalEl.style.position = 'fixed';
+    this.modalEl.style.left = '-10000px';
+    this.modalEl.style.top = '0';
+    this.modalEl.innerHTML = '<div id="invoice-docs"></div>';
+    document.body.appendChild(this.modalEl);
+    try {
+      this.paintDocuments();
+      if (!this.provisional && this._mixedPending && typeof this.onIssueSplit === 'function' && !this._splitResult) {
+        const res = this.onIssueSplit();
+        if (res && res.foodInvoice) this._splitResult = res;
+        this.paintDocuments();
+      }
+      return await this._printCashierDocument();
+    } finally {
+      this.modalEl.remove();
+      this.modalEl = null;
+    }
+  }
+
   _openPrintWindow() { return this._printCashierDocument(); }}
