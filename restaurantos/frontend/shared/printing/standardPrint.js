@@ -85,6 +85,42 @@ export function buildProductionTicketHtml(ticket, ticketType) {
  * Print only the supplied document using the browser dialog, or the separate
  * Electron standard-dialog bridge when running inside the desktop shell.
  */
+
+/** Rasterize the invoice DOM so thermal printing retains its original HTML layout. */
+export async function renderHtmlToThermalBitmap(element, paperWidthMm = 80) {
+  if (!element || typeof document === 'undefined') throw new Error('A rendered print document is required');
+  const widthMm = Number(paperWidthMm) === 58 ? 58 : 80;
+  const targetWidth = widthMm === 58 ? 384 : 576;
+  const cssWidth = widthMm === 58 ? 181 : 272;
+  const scale = targetWidth / cssWidth;
+  const clone = element.cloneNode(true);
+  Object.assign(clone.style, { width: cssWidth+'px', maxWidth:'none', margin:'0', boxSizing:'border-box', background:'#fff', color:'#000' });
+  const wrapper = document.createElement('div');
+  wrapper.style.cssText = `width:${cssWidth}px;background:#fff;color:#000;overflow:visible;font-family:'Courier New',monospace;`;
+  wrapper.appendChild(clone);
+  document.body.appendChild(wrapper);
+  try {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const height = Math.max(1, Math.ceil(wrapper.scrollHeight));
+    if (height > 12000) throw new Error('Invoice is too long for a single thermal print job');
+    const markup = new XMLSerializer().serializeToString(wrapper);
+    const inner = markup.replace(/^<div[^>]*>|<\/div>$/g, '');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${targetWidth}" height="${Math.ceil(height*scale)}" viewBox="0 0 ${cssWidth} ${height}"><foreignObject width="${cssWidth}" height="${height}"><div xmlns="http://www.w3.org/1999/xhtml" style="width:${cssWidth}px;background:#fff;">${inner}</div></foreignObject></svg>`;
+    const url = URL.createObjectURL(new Blob([svg],{type:'image/svg+xml;charset=utf-8'}));
+    try {
+      const img = new Image(); img.src=url;
+      await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(new Error('Could not rasterize invoice layout'));});
+      const canvas=document.createElement('canvas'); canvas.width=targetWidth; canvas.height=Math.ceil(height*scale);
+      const ctx=canvas.getContext('2d',{willReadFrequently:true}); if(!ctx)throw new Error('Canvas unavailable');
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
+      const px=ctx.getImageData(0,0,canvas.width,canvas.height).data, rowBytes=targetWidth/8, bits=new Uint8Array(rowBytes*canvas.height);
+      for(let y=0;y<canvas.height;y++)for(let x=0;x<targetWidth;x++){const p=(y*targetWidth+x)*4;const gray=(px[p]*299+px[p+1]*587+px[p+2]*114)/1000;if(gray<180)bits[y*rowBytes+(x>>3)]|=0x80>>(x&7);}
+      let binary='';for(let i=0;i<bits.length;i+=0x8000)binary+=String.fromCharCode(...bits.subarray(i,i+0x8000));
+      return {width:targetWidth,height:canvas.height,paperWidthMm:widthMm,bitmapBase64:btoa(binary)};
+    } finally { URL.revokeObjectURL(url); }
+  } finally { wrapper.remove(); }
+}
+
 export async function printHtmlDocument({ title = 'Anchor document', bodyHtml = '' } = {}) {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     throw new Error('Standard printing is only available in a browser window');

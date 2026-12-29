@@ -7,7 +7,7 @@
  * one fiscal document without duplicating the other section.
  */
 
-import { printHtmlDocument, escapePrintText } from '../../../shared/printing/standardPrint.js';
+import { printHtmlDocument, escapePrintText, renderHtmlToThermalBitmap } from '../../../shared/printing/standardPrint.js';
 import { sessionProjectionService } from '../../../../../businessos/platform/session/sessionProjectionService.js';
 import { billRevisionModel } from '../../../../../businessos/platform/billing/billRevisionModel.js';
 import { invoiceModel, buildSplitInvoicePrintDocuments } from '../../../../../businessos/platform/billing/invoiceModel.js';
@@ -445,18 +445,23 @@ ${this.provisional && sections && sections.some(section => section && Array.isAr
   async _printCashierDocument() {
     const docs = Array.from(this.modalEl.querySelectorAll('[data-print-doc]'));
     const docContent = docs.map(d => d.outerHTML).join('\n<div style="page-break-after:always;"></div>\n');
-    const lines = docs.flatMap(doc => String(doc.innerText || doc.textContent || '').split(/\r?\n/).map(line => line.replace(/\s+/g, ' ').trimEnd()));
     const dg = invoiceModel._getDataGateway();
     const isLanAuth = Boolean(dg && dg.lanAuthoritative && dg.cloudAdapter && typeof dg.cloudAdapter._request === 'function');
     if (isLanAuth) {
       const requestId = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `cashier-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
-        const result = await dg.cloudAdapter._request('POST', '/api/print-jobs/cashier-document', { requestId, title: this.provisional ? 'CUSTOMER SETTLEMENT COPY' : 'TAX INVOICE', lines });
+        const config = await dg.cloudAdapter._request('GET', '/api/print-jobs/cashier-document/config');
+        if (config && config.fallbackToBrowser) return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
+        const doc = docs[0];
+        if (!doc) throw new Error('PRINT_DOCUMENT_EMPTY');
+        const raster = await renderHtmlToThermalBitmap(doc, config.paperWidthMm || 80);
+        const result = await dg.cloudAdapter._request('POST', '/api/print-jobs/cashier-document', {
+          requestId, title: this.provisional ? 'CUSTOMER SETTLEMENT COPY' : 'TAX INVOICE', raster
+        });
         if (result && result.fallbackToBrowser) return printHtmlDocument({ title: 'Print Invoice', bodyHtml: docContent });
         if (result && (result.jobs?.length || result.duplicateRequest)) return result;
         throw new Error('PRINT_QUEUE_RESULT_UNCONFIRMED');
       } catch (err) {
-        // A lost response can occur after queue insertion; avoid a duplicate browser print.
         console.warn('[TaxInvoicePrintModal] cashier print outcome requires checking:', err && err.message);
         alert('The print request could not be confirmed. Please check the CASHIER printer queue before trying again to avoid a duplicate copy.');
         return null;

@@ -1673,12 +1673,22 @@ export function createLocalApi(database, { realtime = null } = {}) {
       return send(response,200,{job:retried});
     }
 
+    if(request.method==="GET"&&url.pathname==="/api/print-jobs/cashier-document/config"){
+      const role=normalizeRoleId(actor.role_id);
+      if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
+      const p=await database.query("SELECT paper_width_mm,transport,agent_id FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ORDER BY created_at ASC LIMIT 1",[actor.tenant_id]);
+      if(!p.rowCount)return send(response,200,{fallbackToBrowser:true,reason:"NO_CASHIER_PRINTER_CONFIGURED"});
+      const printer=p.rows[0],online=Array.from(printAgents.values()).some(a=>a.tenantId===actor.tenant_id&&Date.now()-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS&&(!printer.agent_id||String(a.agentId).toLowerCase()===String(printer.agent_id).toLowerCase()));
+      if(printer.transport==="WINDOWS_SPOOLER"&&!online)return send(response,200,{fallbackToBrowser:true,reason:"CASHIER_PRINT_AGENT_OFFLINE"});
+      return send(response,200,{fallbackToBrowser:false,paperWidthMm:Number(printer.paper_width_mm)||80});
+    }
+
     if(request.method==="POST"&&url.pathname==="/api/print-jobs/cashier-document"){
       const role=normalizeRoleId(actor.role_id);
       if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
       const body=await readJson(request),nowMs=Date.now(),onlineAgents=new Set();
       for(const a of printAgents.values())if(a.tenantId===actor.tenant_id&&nowMs-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS)onlineAgents.add(String(a.agentId||"").trim().toLowerCase());
-      const result=await database.transaction(client=>enqueueCashierDocumentPrintJob(client,{tenantId:actor.tenant_id,requestId:body.requestId,title:body.title,lines:body.lines,onlineAgents}));
+      const result=await database.transaction(client=>enqueueCashierDocumentPrintJob(client,{tenantId:actor.tenant_id,requestId:body.requestId,title:body.title,raster:body.raster,onlineAgents}));
       if(result.jobs.length){await dispatchRawTcpJobsIfNeeded(database,{tenantId:actor.tenant_id,jobs:result.jobs});emit(actor.tenant_id,"PRINT_JOB_QUEUED",{count:result.jobs.length,station:"CASHIER"});}
       return send(response,result.fallbackToBrowser?200:201,result);
     }
