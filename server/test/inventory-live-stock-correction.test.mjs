@@ -111,3 +111,5 @@ test("InventoryWorkspaceView fixes opening stock txn fields and wires Correct mo
   assert.match(src, /\/api\/inventory\/adjustments/);
   assert.match(src, /\/api\/inventory\/revalue/);
 });
+
+  assert.doesNotMatch(src, /\\/api\\/inventory\\/adjustments/);
