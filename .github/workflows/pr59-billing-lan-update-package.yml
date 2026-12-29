@@ -1,6 +1,8 @@
 name: PR59 billing single-source-of-truth LAN update package
 
 on:
+  push:
+    branches: [fix/billing-single-source-of-truth]
   pull_request:
     branches: [integration/releases-1-6]
     paths:
