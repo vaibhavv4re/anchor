@@ -466,8 +466,16 @@ export async function issueAuthoritativeInvoicesForRevision(client, {
     }
     const invNo = await allocateInvoiceNumber(client, tenantId, fy, prefix);
     const invId = `inv-${randomUUID()}`;
-    const invRoundOff = isSplit ? 0 : rev.roundOffAmount;
-    const invPayable = isSplit ? total : rev.grandTotalPayable;
+    const settlementPreRoundTotal = roundMoney(rev.billTotalBeforeRounding ?? rev.grandTotal);
+    const settlementRoundOff = roundMoney(
+      rev.roundOffAmount ?? (
+        rev.grandTotalPayable != null
+          ? Number(rev.grandTotalPayable) - settlementPreRoundTotal
+          : 0
+      )
+    );
+    const invRoundOff = isSplit ? 0 : settlementRoundOff;
+    const invPayable = isSplit ? total : roundMoney(rev.grandTotalPayable ?? (settlementPreRoundTotal + settlementRoundOff));
     const invData = {
       ...(reusedRow?.data && typeof reusedRow.data === "object" ? reusedRow.data : {}),
       id: invId, tenantId, sessionId, billRevisionId: rev.id, billNumber: rev.billNumber,
@@ -483,7 +491,7 @@ export async function issueAuthoritativeInvoicesForRevision(client, {
       roundOffAmount: invRoundOff,
       grandTotalPayable: invPayable,
       settlementBillTotalBeforeRounding: roundMoney(rev.billTotalBeforeRounding ?? rev.grandTotal),
-      settlementRoundOffAmount: rev.roundOffAmount,
+      settlementRoundOffAmount: settlementRoundOff,
       settlementGrandTotalPayable: rev.grandTotalPayable,
       roundOffAllocationPolicy: isSplit ? "SETTLEMENT_LEVEL_UNALLOCATED_TO_SPLIT_INVOICE" : "CEILING_WHOLE_RUPEE",
       cashierId: reusedRow?.data?.cashierId || actorId || null,
