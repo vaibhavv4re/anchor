@@ -1676,18 +1676,35 @@ export function createLocalApi(database, { realtime = null } = {}) {
     if(request.method==="GET"&&url.pathname==="/api/print-jobs/cashier-document/config"){
       const role=normalizeRoleId(actor.role_id);
       if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
-      const p=await database.query("SELECT paper_width_mm,transport,agent_id FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ORDER BY created_at ASC LIMIT 1",[actor.tenant_id]);
-      if(!p.rowCount)return send(response,200,{fallbackToBrowser:true,reason:"NO_CASHIER_PRINTER_CONFIGURED"});
-      const printer=p.rows[0],online=Array.from(printAgents.values()).some(a=>a.tenantId===actor.tenant_id&&Date.now()-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS&&(!printer.agent_id||String(a.agentId).toLowerCase()===String(printer.agent_id).toLowerCase()));
-      if(printer.transport==="WINDOWS_SPOOLER"&&!online)return send(response,200,{fallbackToBrowser:true,reason:"CASHIER_PRINT_AGENT_OFFLINE"});
-      return send(response,200,{fallbackToBrowser:false,paperWidthMm:Number(printer.paper_width_mm)||80});
+      const p=await database.query("SELECT id,name,target,paper_width_mm,transport,agent_id FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE ORDER BY created_at ASC LIMIT 1",[actor.tenant_id]);
+      if(!p.rowCount)return send(response,200,{fallbackToBrowser:true,reason:"NO_CASHIER_PRINTER_CONFIGURED",paperWidthMm:80});
+      const printer=p.rows[0],now=Date.now();
+      const norm=v=>String(v||"").trim().toLowerCase().replace(/\\s+/g," ");
+      const expected=[printer.name,printer.target].map(norm).filter(Boolean);
+      const onlineAgent=Array.from(printAgents.values()).find(a=>{
+        if(a.tenantId!==actor.tenant_id||now-a.lastSeenMs>=AGENT_ONLINE_WINDOW_MS)return false;
+        if(printer.agent_id&&norm(a.agentId)!==norm(printer.agent_id))return false;
+        return Array.isArray(a.printers)&&a.printers.some(name=>expected.includes(norm(name)));
+      });
+      if(printer.transport==="WINDOWS_SPOOLER"&&!onlineAgent)return send(response,200,{fallbackToBrowser:true,reason:"CASHIER_PRINTER_NOT_CONFIRMED_BY_AGENT",paperWidthMm:Number(printer.paper_width_mm)||80});
+      return send(response,200,{fallbackToBrowser:false,paperWidthMm:Number(printer.paper_width_mm)||80,printerReady:true});
     }
 
     if(request.method==="POST"&&url.pathname==="/api/print-jobs/cashier-document"){
       const role=normalizeRoleId(actor.role_id);
       if(!["role-cashier","role-manager","role-admin","role-owner","role-superadmin"].includes(role))return send(response,403,{error:"FORBIDDEN"});
       const body=await readJson(request),nowMs=Date.now(),onlineAgents=new Set();
-      for(const a of printAgents.values())if(a.tenantId===actor.tenant_id&&nowMs-a.lastSeenMs<AGENT_ONLINE_WINDOW_MS)onlineAgents.add(String(a.agentId||"").trim().toLowerCase());
+      const configured=await database.query("SELECT name,target,agent_id,transport FROM anchor_local_printers WHERE tenant_id=$1 AND station='CASHIER' AND enabled=TRUE",[actor.tenant_id]);
+      const norm=v=>String(v||"").trim().toLowerCase().replace(/\\s+/g," ");
+      for(const printer of configured.rows){
+        if(printer.transport!=="WINDOWS_SPOOLER")continue;
+        const expected=[printer.name,printer.target].map(norm).filter(Boolean);
+        for(const a of printAgents.values()){
+          if(a.tenantId!==actor.tenant_id||nowMs-a.lastSeenMs>=AGENT_ONLINE_WINDOW_MS)continue;
+          if(printer.agent_id&&norm(a.agentId)!==norm(printer.agent_id))continue;
+          if(Array.isArray(a.printers)&&a.printers.some(name=>expected.includes(norm(name))))onlineAgents.add(norm(a.agentId));
+        }
+      }
       const result=await database.transaction(client=>enqueueCashierDocumentPrintJob(client,{tenantId:actor.tenant_id,requestId:body.requestId,title:body.title,raster:body.raster,onlineAgents}));
       if(result.jobs.length){
         // Persisted QUEUED is the acceptance boundary. A transport dispatch
