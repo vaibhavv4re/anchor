@@ -72,6 +72,20 @@ test("zero placeholder fields do not override a valid saved grand total", () => 
   });
 });
 
+test("stale saved payable does not override cashier ceiling rounding", () => {
+  const totals = resolveBillRevisionSettlementTotals({
+    grandTotal: 4067.25,
+    billTotalBeforeRounding: 4067.25,
+    roundOffAmount: 0,
+    grandTotalPayable: 4067
+  });
+  assert.deepEqual(totals, {
+    billTotalBeforeRounding: 4067.25,
+    roundOffAmount: 0.75,
+    grandTotalPayable: 4068
+  });
+});
+
 test("4067.25 bill total rounds up to 4068 like cashier ceiling round-off", () => {
   const totals = resolveBillRevisionSettlementTotals({
     grandTotal: 4067.25,
