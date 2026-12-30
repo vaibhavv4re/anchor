@@ -53,8 +53,34 @@ test("legacy revision without payable fields resolves payable from saved grand t
   });
   assert.deepEqual(totals, {
     billTotalBeforeRounding: 654.5,
+    roundOffAmount: 0.5,
+    grandTotalPayable: 655
+  });
+});
+
+test("zero placeholder fields do not override a valid saved grand total", () => {
+  const totals = resolveBillRevisionSettlementTotals({
+    grandTotal: 4068,
+    billTotalBeforeRounding: 0,
     roundOffAmount: 0,
-    grandTotalPayable: 654.5
+    grandTotalPayable: 0
+  });
+  assert.deepEqual(totals, {
+    billTotalBeforeRounding: 4068,
+    roundOffAmount: 0,
+    grandTotalPayable: 4068
+  });
+});
+
+test("half-rupee bill total rounds to the nearest whole rupee", () => {
+  const totals = resolveBillRevisionSettlementTotals({
+    grandTotal: 3223.5,
+    billTotalBeforeRounding: 3223.5
+  });
+  assert.deepEqual(totals, {
+    billTotalBeforeRounding: 3223.5,
+    roundOffAmount: 0.5,
+    grandTotalPayable: 3224
   });
 });
 
