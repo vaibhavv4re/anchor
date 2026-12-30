@@ -281,17 +281,19 @@ export async function generateBillRevision(client, { tenantId, actorId, sessionI
  * snapshots that predate the explicit payable/round-off fields.
  */
 export function resolveBillRevisionSettlementTotals(rev) {
-  const billTotalBeforeRounding = roundMoney(
-    rev?.billTotalBeforeRounding ?? rev?.grandTotal
-  );
+  const savedBillTotalBeforeRounding = rev?.billTotalBeforeRounding
+    ?? rev?.bill_total_before_rounding ?? rev?.grandTotal ?? rev?.grand_total;
+  const savedGrandTotalPayable = rev?.grandTotalPayable ?? rev?.grand_total_payable;
+  const savedRoundOffAmount = rev?.roundOffAmount ?? rev?.round_off_amount;
+  const billTotalBeforeRounding = roundMoney(savedBillTotalBeforeRounding);
   const roundOffAmount = roundMoney(
-    rev?.roundOffAmount ??
-      (rev?.grandTotalPayable != null
-        ? Number(rev.grandTotalPayable) - billTotalBeforeRounding
+    savedRoundOffAmount ??
+      (savedGrandTotalPayable != null
+        ? Number(savedGrandTotalPayable) - billTotalBeforeRounding
         : 0)
   );
   const grandTotalPayable = roundMoney(
-    rev?.grandTotalPayable ??
+    savedGrandTotalPayable ??
       (billTotalBeforeRounding + roundOffAmount)
   );
   if (!Number.isFinite(billTotalBeforeRounding)
@@ -715,12 +717,30 @@ export async function settleSessionAndIssueInvoices(client, {
   }
 
   const approvedRevRes = await client.query(
-    `SELECT id, data FROM anchor_local_bill_revisions
+    `SELECT id, data, grand_total, bill_total_before_rounding, round_off_amount, grand_total_payable
+     FROM anchor_local_bill_revisions
      WHERE tenant_id=$1 AND session_id=$2
      ORDER BY revision_number DESC LIMIT 1 FOR UPDATE`,
     [tenantId, sessionId]
   );
-  let rev = approvedRevRes.rows?.[0]?.data || null;
+  const approvedRevisionRow = approvedRevRes.rows?.[0] || null;
+  let rev = approvedRevisionRow?.data || null;
+  // The relational columns are the durable settlement ledger. Older JSON
+  // snapshots may omit round-off fields, so hydrate only missing values from
+  // those columns before validating the tendered amount.
+  if (rev && approvedRevisionRow) {
+    rev = {
+      ...rev,
+      ...(rev.grandTotal == null && approvedRevisionRow.grand_total != null
+        ? { grandTotal: Number(approvedRevisionRow.grand_total) } : {}),
+      ...(rev.billTotalBeforeRounding == null && approvedRevisionRow.bill_total_before_rounding != null
+        ? { billTotalBeforeRounding: Number(approvedRevisionRow.bill_total_before_rounding) } : {}),
+      ...(rev.roundOffAmount == null && approvedRevisionRow.round_off_amount != null
+        ? { roundOffAmount: Number(approvedRevisionRow.round_off_amount) } : {}),
+      ...(rev.grandTotalPayable == null && approvedRevisionRow.grand_total_payable != null
+        ? { grandTotalPayable: Number(approvedRevisionRow.grand_total_payable) } : {})
+    };
+  }
   if (!rev) {
     // Legacy fallback only: create the first snapshot when no bill revision
     // exists. Once a cashier revision exists, settlement must use it verbatim.
