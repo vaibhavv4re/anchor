@@ -75,6 +75,9 @@ jobs:
       - name: Cashier fiscal invoice integrity tests
         run: npm run test:cashier-invoice-integrity
 
+      - name: Cashier percentage and fixed-amount discount tests
+        run: npm run test:cashier-discount
+
       - name: Commercial waiver settlement regression tests
         run: npm run test:commercial-waiver
 
