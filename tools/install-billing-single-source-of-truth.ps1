@@ -7,7 +7,8 @@ $PackageRoot = Split-Path -Parent $PSScriptRoot
 $Files = @(
   "server\\src\\services\\billingService.mjs",
   "restaurantos\\frontend\\capabilities\\billing\\ui\\TaxInvoicePrintModal.js",
-  "restaurantos\\frontend\\capabilities\\billing\\ui\\CashierWorkspaceView.js"
+  "restaurantos\\frontend\\capabilities\\billing\\ui\\CashierWorkspaceView.js",
+  "restaurantos\\frontend\\capabilities\\billing\\ui\\CashierBillEditModal.js"
 )
 foreach ($relative in $Files) {
   $source = Join-Path $PackageRoot $relative
