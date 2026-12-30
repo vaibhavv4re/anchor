@@ -2069,27 +2069,32 @@ export class CashierWorkspaceView {
         || splitInvoiceTotal
         || (invoice ? (invoice.grandTotal ?? invoice.grand_total) : (proj ? proj.grandTotal : 0)));
     const settlementInvoice = sessionInvoices.find(row =>
-      Number(row.settlementGrandTotalPayable ?? row.settlement_grand_total_payable) > 0
-      || Number(row.grandTotalPayable ?? row.grand_total_payable) > 0) || invoice;
+      Number(row.settlementGrandTotalPayable ?? row.settlement_grand_total_payable) > 0) || invoice;
     const invoiceSettlementPayable = Number(settlementInvoice
-      && (settlementInvoice.settlementGrandTotalPayable ?? settlementInvoice.settlement_grand_total_payable
-        ?? settlementInvoice.grandTotalPayable ?? settlementInvoice.grand_total_payable));
+      && (settlementInvoice.settlementGrandTotalPayable ?? settlementInvoice.settlement_grand_total_payable));
     const revisionSettlementPayable = Number(latestRev && (latestRev.grandTotalPayable ?? latestRev.grand_total_payable));
-    const rounding = Number.isFinite(invoiceSettlementPayable) && invoiceSettlementPayable > 0
+    const hasMixedInvoices = Boolean(foodInvoice && barInvoice);
+    // Split fiscal invoices are section-level amounts. Resolve a mixed bill
+    // from the approved session revision (or sum both fiscal slices), never
+    // from a single invoice's grandTotalPayable.
+    const rounding = Number.isFinite(revisionSettlementPayable) && revisionSettlementPayable > 0
       ? {
-          billTotalBeforeRounding: Number(settlementInvoice.settlementBillTotalBeforeRounding ?? settlementInvoice.settlement_bill_total_before_rounding
-            ?? settlementInvoice.billTotalBeforeRounding ?? settlementInvoice.bill_total_before_rounding ?? rawBillTotal),
-          roundOffAmount: Number(settlementInvoice.settlementRoundOffAmount ?? settlementInvoice.settlement_round_off_amount
-            ?? settlementInvoice.roundOffAmount ?? settlementInvoice.round_off_amount ?? 0),
-          grandTotalPayable: invoiceSettlementPayable
+          billTotalBeforeRounding: Number(latestRev.billTotalBeforeRounding ?? latestRev.bill_total_before_rounding ?? rawBillTotal),
+          roundOffAmount: Number(latestRev.roundOffAmount ?? latestRev.round_off_amount
+            ?? (revisionSettlementPayable - Number(latestRev.billTotalBeforeRounding ?? latestRev.bill_total_before_rounding ?? rawBillTotal))),
+          grandTotalPayable: revisionSettlementPayable
         }
-      : Number.isFinite(revisionSettlementPayable) && revisionSettlementPayable > 0
-        ? {
-            billTotalBeforeRounding: Number(latestRev.billTotalBeforeRounding ?? latestRev.bill_total_before_rounding ?? rawBillTotal),
-            roundOffAmount: Number(latestRev.roundOffAmount ?? latestRev.round_off_amount ?? 0),
-            grandTotalPayable: revisionSettlementPayable
-          }
-        : calculateCeilingRoundOff(rawBillTotal);
+      : hasMixedInvoices
+        ? calculateCeilingRoundOff(splitInvoiceTotal)
+        : Number.isFinite(invoiceSettlementPayable) && invoiceSettlementPayable > 0
+          ? {
+              billTotalBeforeRounding: Number(settlementInvoice.settlementBillTotalBeforeRounding ?? settlementInvoice.settlement_bill_total_before_rounding
+                ?? settlementInvoice.billTotalBeforeRounding ?? settlementInvoice.bill_total_before_rounding ?? rawBillTotal),
+              roundOffAmount: Number(settlementInvoice.settlementRoundOffAmount ?? settlementInvoice.settlement_round_off_amount
+                ?? settlementInvoice.roundOffAmount ?? settlementInvoice.round_off_amount ?? 0),
+              grandTotalPayable: invoiceSettlementPayable
+            }
+          : calculateCeilingRoundOff(rawBillTotal);
     const billTotal = rounding.grandTotalPayable;
     const tenantForSettlement = tenantModel.getPrimaryTenant() || {};
     const tenantIdForSettlement = tenantForSettlement.tenantId || 'tenant_h0qc7wf';
@@ -2100,8 +2105,11 @@ export class CashierWorkspaceView {
 
     // Keep invoice issuance until confirmation so the cashier can waive the
     // optional charge before an immutable fiscal document is created.
-    let invoiceNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
-    let barInvoiceNo = invoice ? (invoice.barInvoiceNumber || null) : null;
+    const sessionInvoiceNumbers = sessionInvoices.map(row => row.invoiceNumber || row.invoice_number).filter(Boolean);
+    let invoiceNo = sessionInvoiceNumbers.length
+      ? sessionInvoiceNumbers.join(' + ')
+      : (latestRev ? latestRev.invoiceNumber : null);
+    let barInvoiceNo = null;
 
     const tableNo = proj ? proj.tableNumber : (latestRev ? latestRev.tableNumber : 1);
     const tableLabel = this.getCashierTableLabel(proj,latestRev);
