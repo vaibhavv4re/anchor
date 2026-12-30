@@ -281,35 +281,42 @@ export async function generateBillRevision(client, { tenantId, actorId, sessionI
  * snapshots that predate the explicit payable/round-off fields.
  */
 export function resolveBillRevisionSettlementTotals(rev) {
-  const savedBillTotalBeforeRounding = rev?.billTotalBeforeRounding
-    ?? rev?.bill_total_before_rounding ?? rev?.grandTotal ?? rev?.grand_total;
-  const savedGrandTotalPayable = rev?.grandTotalPayable ?? rev?.grand_total_payable;
-  const savedRoundOffAmount = rev?.roundOffAmount ?? rev?.round_off_amount;
-  // Do not let roundMoney() turn missing persisted totals into zero. A zero
-  // payable is valid only when it was explicitly saved as a real numeric value.
-  const hasBillTotal = savedBillTotalBeforeRounding !== undefined
-    && savedBillTotalBeforeRounding !== null && savedBillTotalBeforeRounding !== "";
-  const hasPayable = savedGrandTotalPayable !== undefined
-    && savedGrandTotalPayable !== null && savedGrandTotalPayable !== "";
-  const hasRoundOff = savedRoundOffAmount !== undefined
-    && savedRoundOffAmount !== null && savedRoundOffAmount !== "";
-  const rawBillTotal = hasBillTotal ? Number(savedBillTotalBeforeRounding) : NaN;
-  const rawPayable = hasPayable ? Number(savedGrandTotalPayable) : NaN;
-  const rawRoundOff = hasRoundOff ? Number(savedRoundOffAmount) : NaN;
-  const billTotalBeforeRounding = roundMoney(rawBillTotal);
-  const roundOffAmount = hasRoundOff
-    ? roundMoney(rawRoundOff)
-    : (hasPayable && Number.isFinite(rawPayable) && Number.isFinite(rawBillTotal)
-      ? roundMoney(rawPayable - billTotalBeforeRounding) : 0);
-  const grandTotalPayable = hasPayable
-    ? roundMoney(rawPayable)
-    : roundMoney(billTotalBeforeRounding + roundOffAmount);
-  if (!Number.isFinite(rawBillTotal) || rawBillTotal < 0
-    || (hasPayable && (!Number.isFinite(rawPayable) || rawPayable < 0))
-    || (hasRoundOff && !Number.isFinite(rawRoundOff))
-    || !Number.isFinite(roundOffAmount)
-    || !Number.isFinite(grandTotalPayable)
-    || grandTotalPayable < 0) {
+  const savedBillTotal = rev?.billTotalBeforeRounding ?? rev?.bill_total_before_rounding;
+  const savedGrandTotal = rev?.grandTotal ?? rev?.grand_total;
+  const savedPayable = rev?.grandTotalPayable ?? rev?.grand_total_payable;
+  const hasValue = value => value !== undefined && value !== null && value !== "";
+  const rawBillTotal = hasValue(savedBillTotal) ? Number(savedBillTotal) : NaN;
+  const rawGrandTotal = hasValue(savedGrandTotal) ? Number(savedGrandTotal) : NaN;
+  const rawSavedPayable = hasValue(savedPayable) ? Number(savedPayable) : NaN;
+
+  // Some older/local revisions contain a defaulted zero in
+  // bill_total_before_rounding while grand_total still has the real bill.
+  // Prefer the non-zero saved bill total; never let that placeholder zero
+  // erase a valid grand_total.
+  const rawBaseTotal = Number.isFinite(rawBillTotal) && rawBillTotal > 0
+    ? rawBillTotal
+    : (Number.isFinite(rawGrandTotal) && rawGrandTotal > 0
+      ? rawGrandTotal
+      : (Number.isFinite(rawBillTotal) ? rawBillTotal : rawGrandTotal));
+  const hasBaseTotal = Number.isFinite(rawBaseTotal) && rawBaseTotal >= 0;
+
+  // Cashier settlement is to the nearest whole rupee. A missing or
+  // defaulted-zero payable is derived from the saved bill amount, not zero.
+  const useSavedPayable = Number.isFinite(rawSavedPayable)
+    && rawSavedPayable >= 0
+    && (rawSavedPayable > 0 || rawBaseTotal === 0);
+  const billTotalBeforeRounding = roundMoney(rawBaseTotal);
+  const grandTotalPayable = useSavedPayable
+    ? roundMoney(rawSavedPayable)
+    : Math.round(billTotalBeforeRounding);
+  const roundOffAmount = roundMoney(grandTotalPayable - billTotalBeforeRounding);
+
+  if (!hasBaseTotal
+    || (hasValue(savedBillTotal) && !Number.isFinite(rawBillTotal))
+    || (hasValue(savedGrandTotal) && !Number.isFinite(rawGrandTotal))
+    || (hasValue(savedPayable) && !Number.isFinite(rawSavedPayable))
+    || grandTotalPayable < 0
+    || !Number.isFinite(roundOffAmount)) {
     const e = new Error("BILL_REVISION_SETTLEMENT_TOTALS_INVALID");
     e.status = 409;
     e.code = "BILL_REVISION_SETTLEMENT_TOTALS_INVALID";
