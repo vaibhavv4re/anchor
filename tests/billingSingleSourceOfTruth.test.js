@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TaxInvoicePrintModal } from '../restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js';
+import { resolveCashierEditServiceChargeChoice } from '../restaurantos/frontend/capabilities/billing/ui/CashierBillEditModal.js';
 
 test('customer-copy rendering consolidates identical lines without changing quantity or amount', () => {
   const modal = new TaxInvoicePrintModal({ sessionId: 'session-1', provisional: true });
@@ -30,4 +31,25 @@ test('customer-copy rendering keeps identical names separate when fiscal treatme
     ]
   }]);
   assert.equal((html.match(/<td style="padding:1\.5px 0;vertical-align:top;">Beverage<\/td>/g) || []).length, 2);
+});
+
+test('cashier bill edit preserves an explicitly enabled service-charge choice', () => {
+  assert.equal(resolveCashierEditServiceChargeChoice({
+    billingSource: 'CASHIER', serviceChargeApplied: true, serviceChargeAmount: 125
+  }), true);
+});
+
+test('cashier bill edit preserves an explicitly disabled service-charge choice', () => {
+  assert.equal(resolveCashierEditServiceChargeChoice({
+    billingSource: 'CASHIER', serviceChargeApplied: false, serviceChargeAmount: 0
+  }), false);
+});
+
+test('cashier bill edit infers legacy service-charge choice from saved amount', () => {
+  assert.equal(resolveCashierEditServiceChargeChoice({
+    billingSource: 'CASHIER_EDIT', serviceChargeAmount: 87.5
+  }), true);
+  assert.equal(resolveCashierEditServiceChargeChoice({
+    billingSource: 'CASHIER_EDIT', serviceChargeAmount: 0
+  }), false);
 });
