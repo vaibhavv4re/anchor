@@ -293,11 +293,12 @@ export function resolveBillRevisionSettlementTotals(rev) {
   // bill_total_before_rounding while grand_total still has the real bill.
   // Prefer the non-zero saved bill total; never let that placeholder zero
   // erase a valid grand_total.
-  const rawBaseTotal = Number.isFinite(rawBillTotal) && rawBillTotal > 0
-    ? rawBillTotal
-    : (Number.isFinite(rawGrandTotal) && rawGrandTotal > 0
-      ? rawGrandTotal
-      : (Number.isFinite(rawBillTotal) ? rawBillTotal : rawGrandTotal));
+  // grandTotal is the reconciled bill amount (taxable + tax + service
+  // charge). billTotalBeforeRounding is a derived/legacy field and may be
+  // stale on older revisions; never let it override the reconciled total.
+  const rawBaseTotal = Number.isFinite(rawGrandTotal) && rawGrandTotal >= 0
+    ? rawGrandTotal
+    : rawBillTotal;
   const hasBaseTotal = Number.isFinite(rawBaseTotal) && rawBaseTotal >= 0;
 
   // The cashier's calculateCeilingRoundOff() is authoritative for
@@ -400,12 +401,13 @@ export function assertBillRevisionReconciles(rev) {
     e.code = "BILL_GRAND_TOTAL_MISMATCH";
     throw e;
   }
-  if (rev.billTotalBeforeRounding !== undefined && !near(rev.billTotalBeforeRounding, rev.grandTotal)) {
-    fail("BILL_PRE_ROUNDING_TOTAL_MISMATCH");
-  }
-  if (rev.grandTotalPayable !== undefined
-    && !near(Number(rev.billTotalBeforeRounding ?? rev.grandTotal) + Number(rev.roundOffAmount || 0), rev.grandTotalPayable)) {
-    fail("BILL_ROUND_OFF_RECONCILIATION_FAILED");
+  // Legacy settlement columns can be stale even when the bill itself
+  // reconciles correctly. Resolve canonical settlement totals from the
+  // reconciled grandTotal and the cashier's ceiling-rounding rule.
+  try {
+    resolveBillRevisionSettlementTotals(rev);
+  } catch (error) {
+    fail(error?.code || "BILL_REVISION_SETTLEMENT_TOTALS_INVALID");
   }
   return true;
 }
