@@ -310,7 +310,7 @@ export function resolveBillRevisionSettlementTotals(rev) {
   const roundOffAmount = roundMoney(grandTotalPayable - billTotalBeforeRounding);
 
   if (!hasBaseTotal
-    || (hasValue(savedBillTotal) && !Number.isFinite(rawBillTotal))
+    || (!Number.isFinite(rawGrandTotal) && hasValue(savedBillTotal) && !Number.isFinite(rawBillTotal))
     || (hasValue(savedGrandTotal) && !Number.isFinite(rawGrandTotal))
     || (hasValue(savedPayable) && !Number.isFinite(rawSavedPayable))
     || grandTotalPayable < 0
