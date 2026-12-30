@@ -29,6 +29,34 @@ import { CashRegisterPanel } from '../../common/ui/CashRegisterPanel.js';
 import { CashierEmergencyBillModal } from './CashierEmergencyBillModal.js';
 import { CashierBillEditModal } from './CashierBillEditModal.js';
 
+export function calculateCashierDiscount({ mode = 'percentage', value, grossSales = 0, existingDiscounts = 0 } = {}) {
+  const enteredValue = Number(value);
+  const gross = Number(grossSales) || 0;
+  const priorDiscounts = Number(existingDiscounts) || 0;
+  if (!Number.isFinite(enteredValue) || enteredValue < 0) {
+    throw new Error(mode === 'amount'
+      ? 'Enter a valid discount amount of zero or more.'
+      : 'Enter a valid discount percentage between 0 and 100.');
+  }
+  if (!Number.isFinite(gross) || gross < 0 || !Number.isFinite(priorDiscounts) || priorDiscounts < 0) {
+    throw new Error('Bill value or existing discounts are invalid.');
+  }
+  if (mode === 'percentage' && enteredValue > 100) {
+    throw new Error('Enter a valid discount percentage between 0 and 100.');
+  }
+  const discountAmount = mode === 'amount'
+    ? Math.round(enteredValue * 100) / 100
+    : Math.round(gross * enteredValue) / 100;
+  if (priorDiscounts + discountAmount > gross + 0.009) {
+    throw new Error('Total discounts cannot exceed the original pre-tax bill value.');
+  }
+  return {
+    discountType: mode === 'amount' ? 'CASHIER_AMOUNT' : 'CASHIER_PERCENTAGE',
+    ...(mode === 'percentage' ? { discountPercent: enteredValue } : {}),
+    discountAmount
+  };
+}
+
 export class CashierWorkspaceView {
   constructor(deps = {}) {
     this.container = null;
@@ -787,9 +815,13 @@ export class CashierWorkspaceView {
               <div style="font-size:0.78rem; color:var(--text-muted);">Calculated on original combined pre-tax Food + Bar value. Waiter discounts remain separate.</div>
             </div>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-              <label style="font-size:0.82rem; font-weight:700;">Discount %</label>
-              <input id="cashier-discount-percent" type="number" min="0" max="100" step="0.01" inputmode="decimal" placeholder="0" value="${(discountRecords.find(d => d.discountType === 'CASHIER_PERCENTAGE') || {}).discountPercent || ''}" style="width:100px; padding:8px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-app); color:var(--text-primary);" />
-              <input id="cashier-discount-note" type="text" maxlength="160" placeholder="Reason / note (optional)" value="${(discountRecords.find(d => d.discountType === 'CASHIER_PERCENTAGE') || {}).reason || ''}" style="flex:1; min-width:180px; padding:8px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-app); color:var(--text-primary);" />
+              <label for="cashier-discount-mode" style="font-size:0.82rem; font-weight:700;">Discount</label>
+              <select id="cashier-discount-mode" style="padding:8px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-app); color:var(--text-primary);">
+                <option value="percentage" ${(discountRecords.find(d => d.discountType === 'CASHIER_PERCENTAGE' || d.discountType === 'CASHIER_AMOUNT') || {}).discountType !== 'CASHIER_AMOUNT' ? 'selected' : ''}>Percentage (%)</option>
+                <option value="amount" ${(discountRecords.find(d => d.discountType === 'CASHIER_PERCENTAGE' || d.discountType === 'CASHIER_AMOUNT') || {}).discountType === 'CASHIER_AMOUNT' ? 'selected' : ''}>Amount (₹)</option>
+              </select>
+              <input id="cashier-discount-value" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0" value="${(() => { const d = discountRecords.find(row => row.discountType === 'CASHIER_PERCENTAGE' || row.discountType === 'CASHIER_AMOUNT'); return d ? (d.discountType === 'CASHIER_AMOUNT' ? d.discountAmount : d.discountPercent) || '' : ''; })()}" style="width:120px; padding:8px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-app); color:var(--text-primary);" />
+              <input id="cashier-discount-note" type="text" maxlength="160" placeholder="Reason / note (optional)" value="${(discountRecords.find(d => d.discountType === 'CASHIER_PERCENTAGE' || d.discountType === 'CASHIER_AMOUNT') || {}).reason || ''}" style="flex:1; min-width:180px; padding:8px; border:1px solid var(--border-subtle); border-radius:6px; background:var(--bg-app); color:var(--text-primary);" />
               <button id="btn-apply-cashier-discount" class="btn-secondary" style="padding:8px 12px; font-weight:800;">Apply Discount</button>
             </div>
           </div>
@@ -1829,27 +1861,30 @@ export class CashierWorkspaceView {
         const sessionId = this.selectedSessionId;
         const latest = billRevisionModel.getLatestRevisionForSession(sessionId);
         if (!latest) return alert('Bill revision not found. Please refresh and try again.');
-        const percentInput = this.container.querySelector('#cashier-discount-percent');
+        const modeInput = this.container.querySelector('#cashier-discount-mode');
+        const valueInput = this.container.querySelector('#cashier-discount-value');
         const noteInput = this.container.querySelector('#cashier-discount-note');
-        const percent = Number(percentInput && percentInput.value);
-        if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
-          return alert('Enter a valid discount percentage between 0 and 100.');
-        }
+        const mode = modeInput && modeInput.value === 'amount' ? 'amount' : 'percentage';
+        const enteredValue = Number(valueInput && valueInput.value);
         const gross = Number(latest.grossSales || latest.subtotal || 0);
-        const cashierAmount = Math.round(gross * percent) / 100;
-        const records = (latest.discountRecords || []).filter(d => d.discountType !== 'CASHIER_PERCENTAGE');
+        const records = (latest.discountRecords || []).filter(d =>
+          d.discountType !== 'CASHIER_PERCENTAGE' && d.discountType !== 'CASHIER_AMOUNT'
+        );
         const existingDiscounts = records.reduce((sum, d) => sum + (Number(d.discountAmount) || 0), 0);
-        if (existingDiscounts + cashierAmount > gross + 0.009) {
-          return alert('Total discounts cannot exceed the original pre-tax bill value.');
+        let cashierDiscount;
+        try {
+          cashierDiscount = calculateCashierDiscount({ mode, value: enteredValue, grossSales: gross, existingDiscounts });
+        } catch (error) {
+          return alert(error.message || 'Enter a valid cashier discount.');
         }
-        if (percent > 0 && cashierAmount > 0) {
+        if (cashierDiscount.discountAmount > 0) {
           const user = this.authEngine ? this.authEngine.getCurrentSession() : null;
           records.push({
-            discountType: 'CASHIER_PERCENTAGE',
+            discountType: cashierDiscount.discountType,
             source: 'CASHIER',
-            discountPercent: percent,
+            ...(mode === 'percentage' ? { discountPercent: cashierDiscount.discountPercent } : {}),
             discountBase: gross,
-            discountAmount: cashierAmount,
+            discountAmount: cashierDiscount.discountAmount,
             reason: (noteInput && noteInput.value || '').trim(),
             appliedById: user ? (user.employeeId || user.id || 'emp-cashier') : 'emp-cashier',
             appliedByName: user ? (user.employeeName || user.name || 'Cashier') : 'Cashier Desk',
