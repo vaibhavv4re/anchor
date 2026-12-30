@@ -72,7 +72,21 @@ test("zero placeholder fields do not override a valid saved grand total", () => 
   });
 });
 
-test("half-rupee bill total rounds to the nearest whole rupee", () => {
+test("4067.25 bill total rounds up to 4068 like cashier ceiling round-off", () => {
+  const totals = resolveBillRevisionSettlementTotals({
+    grandTotal: 4067.25,
+    billTotalBeforeRounding: 4067.25,
+    roundOffAmount: 0,
+    grandTotalPayable: 0
+  });
+  assert.deepEqual(totals, {
+    billTotalBeforeRounding: 4067.25,
+    roundOffAmount: 0.75,
+    grandTotalPayable: 4068
+  });
+});
+
+test("half-rupee bill total rounds up to the next whole rupee", () => {
   const totals = resolveBillRevisionSettlementTotals({
     grandTotal: 3223.5,
     billTotalBeforeRounding: 3223.5
