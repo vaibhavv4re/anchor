@@ -558,10 +558,10 @@ export class CashierWorkspaceView {
                   ?? sessionInvoices.find(row => Number(row.grandTotalPayable ?? row.grand_total_payable) > 0)?.grandTotalPayable);
                 const sessionTotal = Number.isFinite(revisionBillTotal) && revisionBillTotal > 0
                   ? revisionBillTotal
-                  : (Number.isFinite(invoiceSettlementTotal) && invoiceSettlementTotal > 0
-                    ? invoiceSettlementTotal
-                    : (Number.isFinite(splitInvoiceTotal) && splitInvoiceTotal > 0
-                      ? splitInvoiceTotal
+                  : (Number.isFinite(splitInvoiceTotal) && splitInvoiceTotal > 0
+                    ? splitInvoiceTotal
+                    : (Number.isFinite(invoiceSettlementTotal) && invoiceSettlementTotal > 0
+                      ? invoiceSettlementTotal
                       : Number(invoice && (invoice.combinedGrandTotal ?? invoice.grandTotal ?? invoice.grand_total)
                         || (proj ? proj.grandTotal : 0))));
                 const totalDisplay = payment
