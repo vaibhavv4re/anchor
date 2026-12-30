@@ -111,3 +111,34 @@ test("settlement totals preserve explicit saved round-off and payable", () => {
     grandTotalPayable: 655
   });
 });
+
+test("settlement totals reject an empty or incomplete revision instead of treating it as zero", () => {
+  assert.throws(
+    () => resolveBillRevisionSettlementTotals({}),
+    { code: "BILL_REVISION_SETTLEMENT_TOTALS_INVALID", status: 409 }
+  );
+  assert.throws(
+    () => resolveBillRevisionSettlementTotals({ grandTotalPayable: 4068 }),
+    { code: "BILL_REVISION_SETTLEMENT_TOTALS_INVALID", status: 409 }
+  );
+});
+
+test("settlement totals reject non-numeric persisted totals", () => {
+  assert.throws(
+    () => resolveBillRevisionSettlementTotals({ grandTotal: "not-a-number" }),
+    { code: "BILL_REVISION_SETTLEMENT_TOTALS_INVALID", status: 409 }
+  );
+});
+
+test("an explicitly persisted zero bill total remains a valid zero total", () => {
+  assert.deepEqual(resolveBillRevisionSettlementTotals({
+    grandTotal: 0,
+    billTotalBeforeRounding: 0,
+    roundOffAmount: 0,
+    grandTotalPayable: 0
+  }), {
+    billTotalBeforeRounding: 0,
+    roundOffAmount: 0,
+    grandTotalPayable: 0
+  });
+});
