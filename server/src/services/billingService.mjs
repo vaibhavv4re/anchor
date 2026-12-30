@@ -306,9 +306,12 @@ export function resolveBillRevisionSettlementTotals(rev) {
     && rawSavedPayable >= 0
     && (rawSavedPayable > 0 || rawBaseTotal === 0);
   const billTotalBeforeRounding = roundMoney(rawBaseTotal);
+  // Match the cashier's calculateCeilingRoundOff() exactly: round the
+  // bill to paise first, then ceil to the next whole rupee (not Math.round).
+  const billTotalPaise = Math.max(0, Math.round(billTotalBeforeRounding * 100));
   const grandTotalPayable = useSavedPayable
     ? roundMoney(rawSavedPayable)
-    : Math.round(billTotalBeforeRounding);
+    : (Math.ceil(billTotalPaise / 100) * 100) / 100;
   const roundOffAmount = roundMoney(grandTotalPayable - billTotalBeforeRounding);
 
   if (!hasBaseTotal
