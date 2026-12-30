@@ -71,6 +71,33 @@ test("legacy revision derives missing round-off from an explicit saved payable",
   });
 });
 
+test("settlement totals read snake-case persisted round-off columns", () => {
+  const totals = resolveBillRevisionSettlementTotals({
+    grand_total: 3223.5,
+    bill_total_before_rounding: 3223.5,
+    round_off_amount: 0.5,
+    grand_total_payable: 3224
+  });
+  assert.deepEqual(totals, {
+    billTotalBeforeRounding: 3223.5,
+    roundOffAmount: 0.5,
+    grandTotalPayable: 3224
+  });
+});
+
+test("settlement totals derive round-off from persisted payable when amount column is absent", () => {
+  const totals = resolveBillRevisionSettlementTotals({
+    grand_total: 3223.5,
+    bill_total_before_rounding: 3223.5,
+    grand_total_payable: 3224
+  });
+  assert.deepEqual(totals, {
+    billTotalBeforeRounding: 3223.5,
+    roundOffAmount: 0.5,
+    grandTotalPayable: 3224
+  });
+});
+
 test("settlement totals preserve explicit saved round-off and payable", () => {
   const totals = resolveBillRevisionSettlementTotals({
     grandTotal: 654.5,
