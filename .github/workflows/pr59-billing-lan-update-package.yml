@@ -2,7 +2,7 @@ name: PR59 billing single-source-of-truth LAN update package
 
 on:
   push:
-    branches: [fix/billing-single-source-of-truth, fix/mixed-bill-settlement-and-invoice-tax-lines]
+    branches: [fix/billing-single-source-of-truth, fix/mixed-bill-settlement-and-invoice-tax-lines, fix/settlement-roundoff-payable]
   pull_request:
     branches: [integration/releases-1-6, fix/billing-single-source-of-truth]
     paths:
