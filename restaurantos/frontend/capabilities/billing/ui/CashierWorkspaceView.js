@@ -678,7 +678,7 @@ export class CashierWorkspaceView {
       <div class="card" style="background:var(--bg-surface-2); padding:16px; border:1px solid var(--border-subtle); font-size:0.9rem;">
         <div style="display:flex; flex-direction:column; gap:6px; max-width:360px; margin-left:auto;">
           ${row('Gross Sales Subtotal:', money(grossSales))}
-          ${discountsTotal > 0 ? (row('Discounts Total:', '-' + money(discountsTotal), 'var(--status-warning)') + (discountRecords || []).map(d => `<div style="font-size:0.75rem; color:var(--text-muted); text-align:right; padding-left:12px;">• ${d.reason || d.discountType} (-₹${parseFloat(d.discountAmount).toFixed(2)})</div>`).join('')) : ''}
+          ${discountsTotal > 0 ? (row('Discounts Total:', '-' + money(discountsTotal), 'var(--status-warning)') + (discountRecords || []).map(d => `<div style="font-size:0.75rem; color:var(--text-muted); text-align:right; padding-left:12px;">• ${d.reason || (d.discountType === 'CASHIER_AMOUNT' ? 'Cashier amount discount' : d.discountType)} (-₹${parseFloat(d.discountAmount).toFixed(2)})</div>`).join('')) : ''}
           ${row('Taxable Value:', money(taxableAmount), 'var(--text-primary)', true)}
           ${taxLines.length > 0 ? taxLines.map(t => row(`${t.type} (${t.rate}%):`, money(t.amount))).join('') : (row('CGST (2.5%):', money(cgst)) + row('SGST (2.5%):', money(sgst)))}
           ${charges.length > 0 ? charges.map(c => row(`${String(c.type || '').replace('_', ' ')} (${c.rate}%):`, money(c.amount))).join('') : (serviceCharge > 0 ? row('Service Charge (5%):', money(serviceCharge)) : '')}
