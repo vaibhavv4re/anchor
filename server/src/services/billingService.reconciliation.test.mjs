@@ -29,6 +29,19 @@ test("approved bill revision reconciles source lines, fiscal sections and payabl
   assert.equal(assertBillRevisionReconciles(makeRevision()), true);
 });
 
+test("bill revision ignores stale settlement fields when fiscal totals reconcile", () => {
+  const revision = makeRevision();
+  revision.billTotalBeforeRounding = 164;
+  revision.roundOffAmount = 0;
+  revision.grandTotalPayable = 164;
+  assert.equal(assertBillRevisionReconciles(revision), true);
+  assert.deepEqual(resolveBillRevisionSettlementTotals(revision), {
+    billTotalBeforeRounding: 165,
+    roundOffAmount: 0,
+    grandTotalPayable: 165
+  });
+});
+
 test("bill revision fails closed when a fiscal line is missing", () => {
   const revision = makeRevision();
   revision.fiscalSections[1].items = [];
