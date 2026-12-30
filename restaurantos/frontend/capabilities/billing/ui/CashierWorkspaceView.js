@@ -527,6 +527,11 @@ export class CashierWorkspaceView {
                 const revisions = billRevisionModel.getRevisionsForSession(s.id);
                 const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
                 const invoice = invoiceModel.getInvoiceForSession(s.id);
+                const sessionInvoices = typeof invoiceModel.getAllInvoicesForSession === 'function'
+                  ? invoiceModel.getAllInvoicesForSession(s.id)
+                  : (invoice ? [invoice] : []);
+                const foodInvoice = sessionInvoices.find(row => String(row.billClass || row.bill_class || '').toUpperCase() === 'FOOD');
+                const barInvoice = sessionInvoices.find(row => String(row.billClass || row.bill_class || '').toUpperCase() === 'BAR');
                 const payments = paymentModel.getPaymentsForSession(s.id);
                 const payment = payments[0] || null;
                 const proj = sessionProjectionService.getSessionProjection(s.id);
@@ -541,13 +546,31 @@ export class CashierWorkspaceView {
                 else if (isRecalled) badgeHtml = `<span class="badge badge-warning">🟡 RECALLED</span>`;
                 else if (isIssued) badgeHtml = `<span class="badge badge-info">🔵 INVOICED</span>`;
 
+                const revisionBillTotal = Number(latestRev && (latestRev.grandTotalPayable ?? latestRev.grand_total_payable
+                  ?? latestRev.grandTotal ?? latestRev.grand_total));
+                const splitInvoiceTotal = foodInvoice && barInvoice
+                  ? Number(foodInvoice.grandTotal ?? foodInvoice.grand_total ?? 0)
+                    + Number(barInvoice.grandTotal ?? barInvoice.grand_total ?? 0)
+                  : NaN;
+                const invoiceSettlementTotal = Number(sessionInvoices.find(row =>
+                  Number(row.settlementGrandTotalPayable ?? row.settlement_grand_total_payable) > 0
+                  || Number(row.grandTotalPayable ?? row.grand_total_payable) > 0)?.settlementGrandTotalPayable
+                  ?? sessionInvoices.find(row => Number(row.grandTotalPayable ?? row.grand_total_payable) > 0)?.grandTotalPayable);
+                const sessionTotal = Number.isFinite(revisionBillTotal) && revisionBillTotal > 0
+                  ? revisionBillTotal
+                  : (Number.isFinite(invoiceSettlementTotal) && invoiceSettlementTotal > 0
+                    ? invoiceSettlementTotal
+                    : (Number.isFinite(splitInvoiceTotal) && splitInvoiceTotal > 0
+                      ? splitInvoiceTotal
+                      : Number(invoice && (invoice.combinedGrandTotal ?? invoice.grandTotal ?? invoice.grand_total)
+                        || (proj ? proj.grandTotal : 0))));
                 const totalDisplay = payment
                   ? payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
-                  : (invoice
-                      ? Number(invoice.settlementGrandTotalPayable ?? invoice.combinedGrandTotal ?? invoice.grandTotalPayable ?? invoice.grandTotal ?? 0)
-                      : (latestRev ? Number(latestRev.grandTotalPayable ?? latestRev.grandTotal ?? 0) : (proj ? Number(proj.grandTotal || 0) : 0)));
+                  : (latestRev || sessionInvoices.length ? calculateCeilingRoundOff(sessionTotal).grandTotalPayable : sessionTotal);
                 const revCount = revisions.length > 0 ? revisions.length : 1;
-                const invNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
+                const invoiceNumbers = sessionInvoices.map(row => row.invoiceNumber || row.invoice_number).filter(Boolean);
+                const invNo = invoiceNumbers.length > 1 ? invoiceNumbers.join(' + ')
+                  : (invoiceNumbers[0] || (latestRev ? latestRev.invoiceNumber : null));
 
                 return `
                   <div class="card bill-inbox-card ${isSelected ? 'active-bill' : ''}" data-session-id="${s.id}" style="cursor:pointer; padding:12px 14px; border-radius:8px; border:2px solid ${isSelected ? 'var(--accent-primary)' : 'var(--border-subtle)'}; background:${isSelected ? 'var(--bg-surface-1)' : 'var(--bg-surface-2)'}; transition:all var(--transition-fast);">
