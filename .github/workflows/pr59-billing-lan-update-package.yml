@@ -2,12 +2,14 @@ name: PR59 billing single-source-of-truth LAN update package
 
 on:
   push:
-    branches: [fix/billing-single-source-of-truth]
+    branches: [fix/billing-single-source-of-truth, fix/mixed-bill-settlement-and-invoice-tax-lines, fix/settlement-roundoff-payable]
   pull_request:
-    branches: [integration/releases-1-6]
+    branches: [integration/releases-1-6, fix/billing-single-source-of-truth]
     paths:
       - "server/src/services/billingService.mjs"
       - "restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js"
+      - "restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js"
+      - "restaurantos/frontend/capabilities/billing/ui/CashierBillEditModal.js"
       - "tools/install-billing-single-source-of-truth.ps1"
       - "tools/BILLING-SINGLE-SOURCE-OF-TRUTH-UPDATE-README.md"
       - ".github/workflows/pr59-billing-lan-update-package.yml"
@@ -28,6 +30,8 @@ jobs:
           mkdir -p "$ROOT/server/src/services" "$ROOT/restaurantos/frontend/capabilities/billing/ui" "$ROOT/tools"
           cp server/src/services/billingService.mjs "$ROOT/server/src/services/"
           cp restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js "$ROOT/restaurantos/frontend/capabilities/billing/ui/"
+          cp restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js "$ROOT/restaurantos/frontend/capabilities/billing/ui/"
+          cp restaurantos/frontend/capabilities/billing/ui/CashierBillEditModal.js "$ROOT/restaurantos/frontend/capabilities/billing/ui/"
           cp tools/install-billing-single-source-of-truth.ps1 "$ROOT/tools/"
           cp tools/BILLING-SINGLE-SOURCE-OF-TRUTH-UPDATE-README.md "$ROOT/README.md"
           (cd "$ROOT" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)

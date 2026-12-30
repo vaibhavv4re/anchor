@@ -281,23 +281,40 @@ export async function generateBillRevision(client, { tenantId, actorId, sessionI
  * snapshots that predate the explicit payable/round-off fields.
  */
 export function resolveBillRevisionSettlementTotals(rev) {
-  const billTotalBeforeRounding = roundMoney(
-    rev?.billTotalBeforeRounding ?? rev?.grandTotal
-  );
-  const roundOffAmount = roundMoney(
-    rev?.roundOffAmount ??
-      (rev?.grandTotalPayable != null
-        ? Number(rev.grandTotalPayable) - billTotalBeforeRounding
-        : 0)
-  );
-  const grandTotalPayable = roundMoney(
-    rev?.grandTotalPayable ??
-      (billTotalBeforeRounding + roundOffAmount)
-  );
-  if (!Number.isFinite(billTotalBeforeRounding)
-    || !Number.isFinite(roundOffAmount)
-    || !Number.isFinite(grandTotalPayable)
-    || grandTotalPayable < 0) {
+  const savedBillTotal = rev?.billTotalBeforeRounding ?? rev?.bill_total_before_rounding;
+  const savedGrandTotal = rev?.grandTotal ?? rev?.grand_total;
+  const savedPayable = rev?.grandTotalPayable ?? rev?.grand_total_payable;
+  const hasValue = value => value !== undefined && value !== null && value !== "";
+  const rawBillTotal = hasValue(savedBillTotal) ? Number(savedBillTotal) : NaN;
+  const rawGrandTotal = hasValue(savedGrandTotal) ? Number(savedGrandTotal) : NaN;
+  const rawSavedPayable = hasValue(savedPayable) ? Number(savedPayable) : NaN;
+
+  // Some older/local revisions contain a defaulted zero in
+  // bill_total_before_rounding while grand_total still has the real bill.
+  // Prefer the non-zero saved bill total; never let that placeholder zero
+  // erase a valid grand_total.
+  // grandTotal is the reconciled bill amount (taxable + tax + service
+  // charge). billTotalBeforeRounding is a derived/legacy field and may be
+  // stale on older revisions; never let it override the reconciled total.
+  const rawBaseTotal = Number.isFinite(rawGrandTotal) && rawGrandTotal >= 0
+    ? rawGrandTotal
+    : rawBillTotal;
+  const hasBaseTotal = Number.isFinite(rawBaseTotal) && rawBaseTotal >= 0;
+
+  // The cashier's calculateCeilingRoundOff() is authoritative for
+  // settlement: saved payable/round-off columns can be stale from older
+  // revisions, so always derive both from the saved bill total.
+  const billTotalBeforeRounding = roundMoney(rawBaseTotal);
+  const billTotalPaise = Math.max(0, Math.round(billTotalBeforeRounding * 100));
+  const grandTotalPayable = (Math.ceil(billTotalPaise / 100) * 100) / 100;
+  const roundOffAmount = roundMoney(grandTotalPayable - billTotalBeforeRounding);
+
+  if (!hasBaseTotal
+    || (!Number.isFinite(rawGrandTotal) && hasValue(savedBillTotal) && !Number.isFinite(rawBillTotal))
+    || (hasValue(savedGrandTotal) && !Number.isFinite(rawGrandTotal))
+    || (hasValue(savedPayable) && !Number.isFinite(rawSavedPayable))
+    || grandTotalPayable < 0
+    || !Number.isFinite(roundOffAmount)) {
     const e = new Error("BILL_REVISION_SETTLEMENT_TOTALS_INVALID");
     e.status = 409;
     e.code = "BILL_REVISION_SETTLEMENT_TOTALS_INVALID";
@@ -384,12 +401,13 @@ export function assertBillRevisionReconciles(rev) {
     e.code = "BILL_GRAND_TOTAL_MISMATCH";
     throw e;
   }
-  if (rev.billTotalBeforeRounding !== undefined && !near(rev.billTotalBeforeRounding, rev.grandTotal)) {
-    fail("BILL_PRE_ROUNDING_TOTAL_MISMATCH");
-  }
-  if (rev.grandTotalPayable !== undefined
-    && !near(Number(rev.billTotalBeforeRounding ?? rev.grandTotal) + Number(rev.roundOffAmount || 0), rev.grandTotalPayable)) {
-    fail("BILL_ROUND_OFF_RECONCILIATION_FAILED");
+  // Legacy settlement columns can be stale even when the bill itself
+  // reconciles correctly. Resolve canonical settlement totals from the
+  // reconciled grandTotal and the cashier's ceiling-rounding rule.
+  try {
+    resolveBillRevisionSettlementTotals(rev);
+  } catch (error) {
+    fail(error?.code || "BILL_REVISION_SETTLEMENT_TOTALS_INVALID");
   }
   return true;
 }
@@ -506,6 +524,15 @@ export async function issueAuthoritativeInvoicesForRevision(client, {
     );
     const invRoundOff = isSplit ? 0 : settlementRoundOff;
     const invPayable = isSplit ? total : roundMoney(rev.grandTotalPayable ?? (settlementPreRoundTotal + settlementRoundOff));
+    const invoiceCharges = (Array.isArray(sec.charges) ? sec.charges : [])
+      .filter(charge => String(charge?.type || "").toUpperCase() !== "SERVICE_CHARGE");
+    if (Number(svcCharge) > 0) {
+      invoiceCharges.push({
+        type: "SERVICE_CHARGE",
+        rate: Number(rev.serviceChargePercent) || 0,
+        amount: roundMoney(svcCharge)
+      });
+    }
     const invData = {
       ...(reusedRow?.data && typeof reusedRow.data === "object" ? reusedRow.data : {}),
       id: invId, tenantId, sessionId, billRevisionId: rev.id, billNumber: rev.billNumber,
@@ -513,6 +540,15 @@ export async function issueAuthoritativeInvoicesForRevision(client, {
       items: sec.items, grossSales: sec.subtotal, discountsTotal: sec.discounts,
       discountRecords: allocateSectionDiscountRecords(rev.discountRecords || [], sec.discounts || 0, rev.discountsTotal || 0, sec.items),
       taxableAmount: sec.taxableAmount, totalTax: sec.totalTax,
+      // Keep the exact tax breakdown from the approved fiscal section so
+      // official FOOD/GST and BAR/VAT invoices show the tax rows, not only a
+      // tax-inclusive grand total. Service charge remains a separate line.
+      taxLines: Array.isArray(sec.taxLines) ? sec.taxLines : [],
+      charges: invoiceCharges,
+      cgstAmount: sec.cgstAmount,
+      sgstAmount: sec.sgstAmount,
+      igstAmount: sec.igstAmount,
+      vatAmount: sec.vatAmount,
       serviceChargeAmount: svcCharge, grandTotal: total,
       // Legacy revisions may omit billTotalBeforeRounding. Their saved
       // grandTotal is the pre-rounding amount; roundOffAmount is stored
@@ -697,17 +733,45 @@ export async function settleSessionAndIssueInvoices(client, {
   }
 
   const approvedRevRes = await client.query(
-    `SELECT id, data FROM anchor_local_bill_revisions
+    `SELECT id, data, grand_total, bill_total_before_rounding, round_off_amount, grand_total_payable
+     FROM anchor_local_bill_revisions
      WHERE tenant_id=$1 AND session_id=$2
      ORDER BY revision_number DESC LIMIT 1 FOR UPDATE`,
     [tenantId, sessionId]
   );
-  let rev = approvedRevRes.rows?.[0]?.data || null;
+  const approvedRevisionRow = approvedRevRes.rows?.[0] || null;
+  let rev = approvedRevisionRow?.data || null;
+  // The relational columns are the durable settlement ledger. Older JSON
+  // snapshots may omit round-off fields, so hydrate only missing values from
+  // those columns before validating the tendered amount.
+  if (rev && approvedRevisionRow) {
+    rev = {
+      ...rev,
+      ...(rev.grandTotal == null && approvedRevisionRow.grand_total != null
+        ? { grandTotal: Number(approvedRevisionRow.grand_total) } : {}),
+      ...(rev.billTotalBeforeRounding == null && approvedRevisionRow.bill_total_before_rounding != null
+        ? { billTotalBeforeRounding: Number(approvedRevisionRow.bill_total_before_rounding) } : {}),
+      ...(rev.roundOffAmount == null && approvedRevisionRow.round_off_amount != null
+        ? { roundOffAmount: Number(approvedRevisionRow.round_off_amount) } : {}),
+      ...(rev.grandTotalPayable == null && approvedRevisionRow.grand_total_payable != null
+        ? { grandTotalPayable: Number(approvedRevisionRow.grand_total_payable) } : {})
+    };
+  }
   if (!rev) {
     // Legacy fallback only: create the first snapshot when no bill revision
     // exists. Once a cashier revision exists, settlement must use it verbatim.
     rev = await generateBillRevision(client, { tenantId, actorId, sessionId, discountRecords, includeServiceCharge });
   } else {
+    // A persisted row with {} (or an incomplete JSON payload) is not a usable
+    // bill snapshot. Never regenerate it from live orders: that could discard
+    // cashier edits. Stop before invoice/payment writes with a diagnosable 409.
+    if (!rev || typeof rev !== "object" || !rev.id
+      || !Array.isArray(rev.items) || !Array.isArray(rev.fiscalSections)) {
+      const e = new Error("BILL_REVISION_SNAPSHOT_INCOMPLETE");
+      e.status = 409;
+      e.code = "BILL_REVISION_SNAPSHOT_INCOMPLETE";
+      throw e;
+    }
     if (rev.sessionId !== sessionId || (rev.tenantId && rev.tenantId !== tenantId)
       || (approvedRevRes.rows?.[0]?.id && rev.id && approvedRevRes.rows[0].id !== rev.id)) {
       const e = new Error("BILL_REVISION_SCOPE_MISMATCH");
