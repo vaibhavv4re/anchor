@@ -285,18 +285,28 @@ export function resolveBillRevisionSettlementTotals(rev) {
     ?? rev?.bill_total_before_rounding ?? rev?.grandTotal ?? rev?.grand_total;
   const savedGrandTotalPayable = rev?.grandTotalPayable ?? rev?.grand_total_payable;
   const savedRoundOffAmount = rev?.roundOffAmount ?? rev?.round_off_amount;
-  const billTotalBeforeRounding = roundMoney(savedBillTotalBeforeRounding);
-  const roundOffAmount = roundMoney(
-    savedRoundOffAmount ??
-      (savedGrandTotalPayable != null
-        ? Number(savedGrandTotalPayable) - billTotalBeforeRounding
-        : 0)
-  );
-  const grandTotalPayable = roundMoney(
-    savedGrandTotalPayable ??
-      (billTotalBeforeRounding + roundOffAmount)
-  );
-  if (!Number.isFinite(billTotalBeforeRounding)
+  // Do not let roundMoney() turn missing persisted totals into zero. A zero
+  // payable is valid only when it was explicitly saved as a real numeric value.
+  const hasBillTotal = savedBillTotalBeforeRounding !== undefined
+    && savedBillTotalBeforeRounding !== null && savedBillTotalBeforeRounding !== "";
+  const hasPayable = savedGrandTotalPayable !== undefined
+    && savedGrandTotalPayable !== null && savedGrandTotalPayable !== "";
+  const hasRoundOff = savedRoundOffAmount !== undefined
+    && savedRoundOffAmount !== null && savedRoundOffAmount !== "";
+  const rawBillTotal = hasBillTotal ? Number(savedBillTotalBeforeRounding) : NaN;
+  const rawPayable = hasPayable ? Number(savedGrandTotalPayable) : NaN;
+  const rawRoundOff = hasRoundOff ? Number(savedRoundOffAmount) : NaN;
+  const billTotalBeforeRounding = roundMoney(rawBillTotal);
+  const roundOffAmount = hasRoundOff
+    ? roundMoney(rawRoundOff)
+    : (hasPayable && Number.isFinite(rawPayable) && Number.isFinite(rawBillTotal)
+      ? roundMoney(rawPayable - billTotalBeforeRounding) : 0);
+  const grandTotalPayable = hasPayable
+    ? roundMoney(rawPayable)
+    : roundMoney(billTotalBeforeRounding + roundOffAmount);
+  if (!Number.isFinite(rawBillTotal) || rawBillTotal < 0
+    || (hasPayable && (!Number.isFinite(rawPayable) || rawPayable < 0))
+    || (hasRoundOff && !Number.isFinite(rawRoundOff))
     || !Number.isFinite(roundOffAmount)
     || !Number.isFinite(grandTotalPayable)
     || grandTotalPayable < 0) {
@@ -746,6 +756,16 @@ export async function settleSessionAndIssueInvoices(client, {
     // exists. Once a cashier revision exists, settlement must use it verbatim.
     rev = await generateBillRevision(client, { tenantId, actorId, sessionId, discountRecords, includeServiceCharge });
   } else {
+    // A persisted row with {} (or an incomplete JSON payload) is not a usable
+    // bill snapshot. Never regenerate it from live orders: that could discard
+    // cashier edits. Stop before invoice/payment writes with a diagnosable 409.
+    if (!rev || typeof rev !== "object" || !rev.id
+      || !Array.isArray(rev.items) || !Array.isArray(rev.fiscalSections)) {
+      const e = new Error("BILL_REVISION_SNAPSHOT_INCOMPLETE");
+      e.status = 409;
+      e.code = "BILL_REVISION_SNAPSHOT_INCOMPLETE";
+      throw e;
+    }
     if (rev.sessionId !== sessionId || (rev.tenantId && rev.tenantId !== tenantId)
       || (approvedRevRes.rows?.[0]?.id && rev.id && approvedRevRes.rows[0].id !== rev.id)) {
       const e = new Error("BILL_REVISION_SCOPE_MISMATCH");
