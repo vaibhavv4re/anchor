@@ -43,7 +43,9 @@ export function aggregatePrintableItems(items = []) {
     'variant', 'variantName', 'size', 'modifiers', 'addons', 'addOns',
     'notes', 'note', 'taxCategory', 'taxType', 'taxRate', 'gstRate',
     'vatRate', 'price', 'rate', 'unitPrice', 'discount',
-    'discountPercent', 'discountAmount'
+    'discountPercent', 'discountAmount', 'category', 'rawCategory',
+    'fiscalClassification', 'taxProfile', 'taxCategoryCode', 'taxRuleCode',
+    'isLiquor', 'pricingMode', 'originalPrice', 'priceOverride'
   ];
   (Array.isArray(items) ? items : []).forEach(item => {
     if (!item || typeof item !== 'object') return;
@@ -179,13 +181,11 @@ export class TaxInvoicePrintModal {
     const grossSales = parseFloat(activeRev ? (activeRev.grossSales || activeRev.subtotal) : (invoice ? (invoice.grossSales || invoice.grandTotal) : (proj ? proj.subtotal : 0))) || 0;
     const discountsTotal = parseFloat(activeRev ? (activeRev.discountsTotal || activeRev.discounts || 0) : (invoice ? (invoice.discountsTotal || 0) : 0)) || 0;
     const discountRecords = activeRev ? (activeRev.discountRecords || []) : (invoice ? (invoice.discountRecords || []) : []);
-    // Provisional copies must use the same default/explicit service-charge choice
-    // as cashier review, even before the cashier has toggled and saved a new revision.
-    const provisionalTax = this.provisional && activeRev
-      ? billRevisionModel.previewRevisionTax(activeRev, activeRev.billingSource === 'CASHIER'
-        ? activeRev.serviceChargeApplied !== false
-        : true)
-      : null;
+    // A persisted bill revision is already the approved financial snapshot.
+    // Do not recalculate it against today's tax configuration for a customer
+    // copy: doing so can make the printout differ from the invoice/settlement.
+    // Cashier edits must first create a new revision; all documents then read it.
+    const provisionalTax = null;
     const taxableAmount = parseFloat(provisionalTax ? provisionalTax.taxableAmount : (activeRev && activeRev.taxableAmount !== undefined ? activeRev.taxableAmount : (invoice && invoice.taxableAmount !== undefined ? invoice.taxableAmount : (grossSales - discountsTotal)))) || 0;
 
     const taxLines = provisionalTax ? (provisionalTax.taxLines || []) : (activeRev ? (activeRev.taxLines || []) : []);

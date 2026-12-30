@@ -527,6 +527,11 @@ export class CashierWorkspaceView {
                 const revisions = billRevisionModel.getRevisionsForSession(s.id);
                 const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
                 const invoice = invoiceModel.getInvoiceForSession(s.id);
+                const sessionInvoices = typeof invoiceModel.getAllInvoicesForSession === 'function'
+                  ? invoiceModel.getAllInvoicesForSession(s.id)
+                  : (invoice ? [invoice] : []);
+                const foodInvoice = sessionInvoices.find(row => String(row.billClass || row.bill_class || '').toUpperCase() === 'FOOD');
+                const barInvoice = sessionInvoices.find(row => String(row.billClass || row.bill_class || '').toUpperCase() === 'BAR');
                 const payments = paymentModel.getPaymentsForSession(s.id);
                 const payment = payments[0] || null;
                 const proj = sessionProjectionService.getSessionProjection(s.id);
@@ -541,13 +546,31 @@ export class CashierWorkspaceView {
                 else if (isRecalled) badgeHtml = `<span class="badge badge-warning">🟡 RECALLED</span>`;
                 else if (isIssued) badgeHtml = `<span class="badge badge-info">🔵 INVOICED</span>`;
 
+                const revisionBillTotal = Number(latestRev && (latestRev.grandTotalPayable ?? latestRev.grand_total_payable
+                  ?? latestRev.grandTotal ?? latestRev.grand_total));
+                const splitInvoiceTotal = foodInvoice && barInvoice
+                  ? Number(foodInvoice.grandTotal ?? foodInvoice.grand_total ?? 0)
+                    + Number(barInvoice.grandTotal ?? barInvoice.grand_total ?? 0)
+                  : NaN;
+                const invoiceSettlementTotal = Number(sessionInvoices.find(row =>
+                  Number(row.settlementGrandTotalPayable ?? row.settlement_grand_total_payable) > 0
+                  || Number(row.grandTotalPayable ?? row.grand_total_payable) > 0)?.settlementGrandTotalPayable
+                  ?? sessionInvoices.find(row => Number(row.grandTotalPayable ?? row.grand_total_payable) > 0)?.grandTotalPayable);
+                const sessionTotal = Number.isFinite(revisionBillTotal) && revisionBillTotal > 0
+                  ? revisionBillTotal
+                  : (Number.isFinite(splitInvoiceTotal) && splitInvoiceTotal > 0
+                    ? splitInvoiceTotal
+                    : (Number.isFinite(invoiceSettlementTotal) && invoiceSettlementTotal > 0
+                      ? invoiceSettlementTotal
+                      : Number(invoice && (invoice.combinedGrandTotal ?? invoice.grandTotal ?? invoice.grand_total)
+                        || (proj ? proj.grandTotal : 0))));
                 const totalDisplay = payment
                   ? payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
-                  : (invoice
-                      ? Number(invoice.settlementGrandTotalPayable ?? invoice.combinedGrandTotal ?? invoice.grandTotalPayable ?? invoice.grandTotal ?? 0)
-                      : (latestRev ? Number(latestRev.grandTotalPayable ?? latestRev.grandTotal ?? 0) : (proj ? Number(proj.grandTotal || 0) : 0)));
+                  : (latestRev || sessionInvoices.length ? calculateCeilingRoundOff(sessionTotal).grandTotalPayable : sessionTotal);
                 const revCount = revisions.length > 0 ? revisions.length : 1;
-                const invNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
+                const invoiceNumbers = sessionInvoices.map(row => row.invoiceNumber || row.invoice_number).filter(Boolean);
+                const invNo = invoiceNumbers.length > 1 ? invoiceNumbers.join(' + ')
+                  : (invoiceNumbers[0] || (latestRev ? latestRev.invoiceNumber : null));
 
                 return `
                   <div class="card bill-inbox-card ${isSelected ? 'active-bill' : ''}" data-session-id="${s.id}" style="cursor:pointer; padding:12px 14px; border-radius:8px; border:2px solid ${isSelected ? 'var(--accent-primary)' : 'var(--border-subtle)'}; background:${isSelected ? 'var(--bg-surface-1)' : 'var(--bg-surface-2)'}; transition:all var(--transition-fast);">
@@ -2025,25 +2048,52 @@ export class CashierWorkspaceView {
     const revisions = billRevisionModel.getRevisionsForSession(sessionId);
     const latestRev = revisions.length > 0 ? revisions[revisions.length - 1] : null;
     const invoice = invoiceModel.getInvoiceForSession(sessionId);
+    const sessionInvoices = typeof invoiceModel.getAllInvoicesForSession === 'function'
+      ? invoiceModel.getAllInvoicesForSession(sessionId)
+      : (invoice ? [invoice] : []);
+    const invoiceRows = sessionInvoices.filter(row =>
+      Number.isFinite(Number(row.grandTotal ?? row.grand_total ?? row.sectionTotal ?? row.section_total)));
+    const splitInvoiceTotal = invoiceRows.length >= 2
+      ? Math.round(invoiceRows.reduce((sum, row) =>
+          sum + Number(row.grandTotal ?? row.grand_total ?? row.sectionTotal ?? row.section_total ?? 0), 0) * 100) / 100
+      : null;
 
-    // Amount due: mixed settlements carry combinedGrandTotal on the invoice
-    // records (each record's own grandTotal is only its section subtotal).
-    const rawBillTotal = Number((invoice && invoice.combinedGrandTotal)
-      ? invoice.combinedGrandTotal
-      : (invoice ? invoice.grandTotal : (latestRev ? latestRev.grandTotal : (proj ? proj.grandTotal : 0))));
-    const rounding = (invoice && Number(invoice.settlementGrandTotalPayable || invoice.grandTotalPayable) > 0)
-      ? {
-          billTotalBeforeRounding: Number(invoice.settlementBillTotalBeforeRounding ?? invoice.billTotalBeforeRounding ?? rawBillTotal),
-          roundOffAmount: Number(invoice.settlementRoundOffAmount ?? invoice.roundOffAmount ?? 0),
-          grandTotalPayable: Number(invoice.settlementGrandTotalPayable ?? invoice.grandTotalPayable)
-        }
-      : (latestRev && Number(latestRev.grandTotalPayable) > 0 && Number(latestRev.billTotalBeforeRounding) > 0)
+    // A mixed session is one settlement backed by multiple fiscal invoices.
+    // Resolve the amount from the approved session revision or the sum of all
+    // its fiscal invoice slices; never rely on one invoice's payable metadata.
+    const revisionBillTotal = latestRev
+      ? Number(latestRev.grandTotal ?? latestRev.grand_total)
+      : NaN;
+    const rawBillTotal = Number.isFinite(revisionBillTotal) && revisionBillTotal > 0
+      ? revisionBillTotal
+      : (Number.isFinite(splitInvoiceTotal) && splitInvoiceTotal > 0
+        ? splitInvoiceTotal
+        : Number((invoice && invoice.combinedGrandTotal)
+          || (invoice ? (invoice.grandTotal ?? invoice.grand_total) : (proj ? proj.grandTotal : 0))));
+    const hasSplitInvoices = invoiceRows.length >= 2;
+    const settlementInvoice = sessionInvoices.find(row =>
+      Number(row.settlementGrandTotalPayable ?? row.settlement_grand_total_payable) > 0) || invoice;
+    const invoiceSettlementPayable = Number(settlementInvoice
+      && (settlementInvoice.settlementGrandTotalPayable ?? settlementInvoice.settlement_grand_total_payable));
+    const revisionSettlementPayable = Number(latestRev && (latestRev.grandTotalPayable ?? latestRev.grand_total_payable));
+    const rounding = hasSplitInvoices
+      ? calculateCeilingRoundOff(rawBillTotal)
+      : Number.isFinite(revisionSettlementPayable) && revisionSettlementPayable > 0
         ? {
-            billTotalBeforeRounding: Number(latestRev.billTotalBeforeRounding),
-            roundOffAmount: Number(latestRev.roundOffAmount || 0),
-            grandTotalPayable: Number(latestRev.grandTotalPayable)
+            billTotalBeforeRounding: Number(latestRev.billTotalBeforeRounding ?? latestRev.bill_total_before_rounding ?? rawBillTotal),
+            roundOffAmount: Number(latestRev.roundOffAmount ?? latestRev.round_off_amount
+              ?? (revisionSettlementPayable - Number(latestRev.billTotalBeforeRounding ?? latestRev.bill_total_before_rounding ?? rawBillTotal))),
+            grandTotalPayable: revisionSettlementPayable
           }
-        : calculateCeilingRoundOff(rawBillTotal);
+        : Number.isFinite(invoiceSettlementPayable) && invoiceSettlementPayable > 0
+          ? {
+              billTotalBeforeRounding: Number(settlementInvoice.settlementBillTotalBeforeRounding ?? settlementInvoice.settlement_bill_total_before_rounding
+                ?? settlementInvoice.billTotalBeforeRounding ?? settlementInvoice.bill_total_before_rounding ?? rawBillTotal),
+              roundOffAmount: Number(settlementInvoice.settlementRoundOffAmount ?? settlementInvoice.settlement_round_off_amount
+                ?? settlementInvoice.roundOffAmount ?? settlementInvoice.round_off_amount ?? 0),
+              grandTotalPayable: invoiceSettlementPayable
+            }
+          : calculateCeilingRoundOff(rawBillTotal);
     const billTotal = rounding.grandTotalPayable;
     const tenantForSettlement = tenantModel.getPrimaryTenant() || {};
     const tenantIdForSettlement = tenantForSettlement.tenantId || 'tenant_h0qc7wf';
@@ -2054,8 +2104,11 @@ export class CashierWorkspaceView {
 
     // Keep invoice issuance until confirmation so the cashier can waive the
     // optional charge before an immutable fiscal document is created.
-    let invoiceNo = invoice ? invoice.invoiceNumber : (latestRev ? latestRev.invoiceNumber : null);
-    let barInvoiceNo = invoice ? (invoice.barInvoiceNumber || null) : null;
+    const sessionInvoiceNumbers = sessionInvoices.map(row => row.invoiceNumber || row.invoice_number).filter(Boolean);
+    let invoiceNo = sessionInvoiceNumbers.length
+      ? sessionInvoiceNumbers.join(' + ')
+      : (latestRev ? latestRev.invoiceNumber : null);
+    let barInvoiceNo = null;
 
     const tableNo = proj ? proj.tableNumber : (latestRev ? latestRev.tableNumber : 1);
     const tableLabel = this.getCashierTableLabel(proj,latestRev);

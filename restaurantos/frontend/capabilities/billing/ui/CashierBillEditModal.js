@@ -6,6 +6,22 @@ import { menuMasterModel } from '../../../../../businessos/platform/ordering/men
 import { tenantModel } from '../../../../../businessos/platform/tenant/tenantModel.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+export function resolveCashierEditServiceChargeChoice(revision) {
+  if (!revision) return true;
+  if (typeof revision.serviceChargeApplied === 'boolean') return revision.serviceChargeApplied;
+  const amount = revision.serviceChargeAmount ?? revision.service_charge_amount;
+  if (amount !== undefined && amount !== null && Number.isFinite(Number(amount))) {
+    return Number(amount) > 0;
+  }
+  // Older cashier-created revisions defaulted to service charge included
+  // unless they explicitly stored the choice as false.
+  if (String(revision.billingSource || '').toUpperCase().startsWith('CASHIER')) {
+    return revision.serviceChargeApplied !== false;
+  }
+  return true;
+}
+
 export class CashierBillEditModal {
   constructor({sessionId,onClose=()=>{},onSaved=()=>{}}={}) {
     this.sessionId=sessionId;this.onClose=onClose;this.onSaved=onSaved;this.root=null;
@@ -45,7 +61,8 @@ export class CashierBillEditModal {
       const latest=billRevisionModel.getLatestRevisionForSession(this.sessionId,tenantId);
       if(!latest)throw new Error('Latest bill revision not found.');
       const items=this.items.map(i=>({...i,lineTotal:Math.round(i.price*i.quantity*100)/100,originalPrice:i.originalPrice,priceOverride:i.price!==i.originalPrice?{originalPrice:i.originalPrice,overriddenPrice:i.price,overriddenByRole:'CASHIER',overriddenAt:new Date().toISOString()}:i.priceOverride||null}));
-      const revision=billRevisionModel.createRevision({sessionId:this.sessionId,tableNumber:session.tableNumber,tableCode:session.tableCode,items,subtotal:items.reduce((s,i)=>s+i.lineTotal,0),waiterId:latest.waiterId,waiterName:latest.waiterName,tenantId,correlationId:`CASHIER-EDIT-${this.sessionId}-${Date.now()}`,billingSource:'CASHIER_EDIT',createdByRole:'CASHIER'});
+      const includeServiceCharge=resolveCashierEditServiceChargeChoice(latest);
+      const revision=billRevisionModel.createRevision({sessionId:this.sessionId,tableNumber:session.tableNumber,tableCode:session.tableCode,items,subtotal:items.reduce((s,i)=>s+i.lineTotal,0),waiterId:latest.waiterId,waiterName:latest.waiterName,tenantId,correlationId:`CASHIER-EDIT-${this.sessionId}-${Date.now()}`,includeServiceCharge,billingSource:'CASHIER_EDIT',createdByRole:'CASHIER'});
       this.root.remove();this.onSaved(session,revision);
     } catch(e){alert(e.message||'Unable to save bill revision.');}
   }
