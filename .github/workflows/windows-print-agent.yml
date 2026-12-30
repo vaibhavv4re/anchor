@@ -1,0 +1,33 @@
+name: Windows Print Agent
+
+on:
+  push:
+    branches: [feat/windows-print-agent]
+    paths:
+      - "windows-print-agent/**"
+      - ".github/workflows/windows-print-agent.yml"
+  pull_request:
+    paths:
+      - "windows-print-agent/**"
+      - ".github/workflows/windows-print-agent.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore
+        run: dotnet restore windows-print-agent/Anchor.PrintAgent/Anchor.PrintAgent.csproj
+      - name: Build
+        run: dotnet build windows-print-agent/Anchor.PrintAgent/Anchor.PrintAgent.csproj --configuration Release --no-restore
+      - name: Publish self-contained Windows executable
+        run: dotnet publish windows-print-agent/Anchor.PrintAgent/Anchor.PrintAgent.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true --output artifacts/AnchorPrintAgent
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnchorPrintAgent-win-x64
+          path: artifacts/AnchorPrintAgent/*.exe
+          if-no-files-found: error
