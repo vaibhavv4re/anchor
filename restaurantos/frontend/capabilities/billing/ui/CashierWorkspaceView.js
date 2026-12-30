@@ -2051,41 +2051,40 @@ export class CashierWorkspaceView {
     const sessionInvoices = typeof invoiceModel.getAllInvoicesForSession === 'function'
       ? invoiceModel.getAllInvoicesForSession(sessionId)
       : (invoice ? [invoice] : []);
-    const foodInvoice = sessionInvoices.find(row => String(row.billClass || row.bill_class || '').toUpperCase() === 'FOOD');
-    const barInvoice = sessionInvoices.find(row => String(row.billClass || row.bill_class || '').toUpperCase() === 'BAR');
-    const splitInvoiceTotal = foodInvoice && barInvoice
-      ? Math.round((Number(foodInvoice.grandTotal ?? foodInvoice.grand_total ?? 0)
-        + Number(barInvoice.grandTotal ?? barInvoice.grand_total ?? 0)) * 100) / 100
+    const invoiceRows = sessionInvoices.filter(row =>
+      Number.isFinite(Number(row.grandTotal ?? row.grand_total ?? row.sectionTotal ?? row.section_total)));
+    const splitInvoiceTotal = invoiceRows.length >= 2
+      ? Math.round(invoiceRows.reduce((sum, row) =>
+          sum + Number(row.grandTotal ?? row.grand_total ?? row.sectionTotal ?? row.section_total ?? 0), 0) * 100) / 100
       : null;
 
-    // The saved bill revision is the session-level authority. A mixed bill's
-    // FOOD and BAR invoice totals are fiscal slices, never the whole amount due.
+    // A mixed session is one settlement backed by multiple fiscal invoices.
+    // Resolve the amount from the approved session revision or the sum of all
+    // its fiscal invoice slices; never rely on one invoice's payable metadata.
     const revisionBillTotal = latestRev
       ? Number(latestRev.grandTotal ?? latestRev.grand_total)
       : NaN;
-    const rawBillTotal = Number.isFinite(revisionBillTotal)
+    const rawBillTotal = Number.isFinite(revisionBillTotal) && revisionBillTotal > 0
       ? revisionBillTotal
-      : Number((invoice && invoice.combinedGrandTotal)
-        || splitInvoiceTotal
-        || (invoice ? (invoice.grandTotal ?? invoice.grand_total) : (proj ? proj.grandTotal : 0)));
+      : (Number.isFinite(splitInvoiceTotal) && splitInvoiceTotal > 0
+        ? splitInvoiceTotal
+        : Number((invoice && invoice.combinedGrandTotal)
+          || (invoice ? (invoice.grandTotal ?? invoice.grand_total) : (proj ? proj.grandTotal : 0))));
+    const hasSplitInvoices = invoiceRows.length >= 2;
     const settlementInvoice = sessionInvoices.find(row =>
       Number(row.settlementGrandTotalPayable ?? row.settlement_grand_total_payable) > 0) || invoice;
     const invoiceSettlementPayable = Number(settlementInvoice
       && (settlementInvoice.settlementGrandTotalPayable ?? settlementInvoice.settlement_grand_total_payable));
     const revisionSettlementPayable = Number(latestRev && (latestRev.grandTotalPayable ?? latestRev.grand_total_payable));
-    const hasMixedInvoices = Boolean(foodInvoice && barInvoice);
-    // Split fiscal invoices are section-level amounts. Resolve a mixed bill
-    // from the approved session revision (or sum both fiscal slices), never
-    // from a single invoice's grandTotalPayable.
-    const rounding = Number.isFinite(revisionSettlementPayable) && revisionSettlementPayable > 0
-      ? {
-          billTotalBeforeRounding: Number(latestRev.billTotalBeforeRounding ?? latestRev.bill_total_before_rounding ?? rawBillTotal),
-          roundOffAmount: Number(latestRev.roundOffAmount ?? latestRev.round_off_amount
-            ?? (revisionSettlementPayable - Number(latestRev.billTotalBeforeRounding ?? latestRev.bill_total_before_rounding ?? rawBillTotal))),
-          grandTotalPayable: revisionSettlementPayable
-        }
-      : hasMixedInvoices
-        ? calculateCeilingRoundOff(splitInvoiceTotal)
+    const rounding = hasSplitInvoices
+      ? calculateCeilingRoundOff(rawBillTotal)
+      : Number.isFinite(revisionSettlementPayable) && revisionSettlementPayable > 0
+        ? {
+            billTotalBeforeRounding: Number(latestRev.billTotalBeforeRounding ?? latestRev.bill_total_before_rounding ?? rawBillTotal),
+            roundOffAmount: Number(latestRev.roundOffAmount ?? latestRev.round_off_amount
+              ?? (revisionSettlementPayable - Number(latestRev.billTotalBeforeRounding ?? latestRev.bill_total_before_rounding ?? rawBillTotal))),
+            grandTotalPayable: revisionSettlementPayable
+          }
         : Number.isFinite(invoiceSettlementPayable) && invoiceSettlementPayable > 0
           ? {
               billTotalBeforeRounding: Number(settlementInvoice.settlementBillTotalBeforeRounding ?? settlementInvoice.settlement_bill_total_before_rounding
