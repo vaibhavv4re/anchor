@@ -9,6 +9,7 @@ on:
       - "server/src/services/billingService.mjs"
       - "restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js"
       - "restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js"
+      - "restaurantos/frontend/capabilities/billing/ui/CashierBillEditModal.js"
       - "tools/install-billing-single-source-of-truth.ps1"
       - "tools/BILLING-SINGLE-SOURCE-OF-TRUTH-UPDATE-README.md"
       - ".github/workflows/pr59-billing-lan-update-package.yml"
@@ -30,6 +31,7 @@ jobs:
           cp server/src/services/billingService.mjs "$ROOT/server/src/services/"
           cp restaurantos/frontend/capabilities/billing/ui/TaxInvoicePrintModal.js "$ROOT/restaurantos/frontend/capabilities/billing/ui/"
           cp restaurantos/frontend/capabilities/billing/ui/CashierWorkspaceView.js "$ROOT/restaurantos/frontend/capabilities/billing/ui/"
+          cp restaurantos/frontend/capabilities/billing/ui/CashierBillEditModal.js "$ROOT/restaurantos/frontend/capabilities/billing/ui/"
           cp tools/install-billing-single-source-of-truth.ps1 "$ROOT/tools/"
           cp tools/BILLING-SINGLE-SOURCE-OF-TRUTH-UPDATE-README.md "$ROOT/README.md"
           (cd "$ROOT" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
