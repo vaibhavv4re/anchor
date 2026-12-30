@@ -300,18 +300,12 @@ export function resolveBillRevisionSettlementTotals(rev) {
       : (Number.isFinite(rawBillTotal) ? rawBillTotal : rawGrandTotal));
   const hasBaseTotal = Number.isFinite(rawBaseTotal) && rawBaseTotal >= 0;
 
-  // Cashier settlement is to the nearest whole rupee. A missing or
-  // defaulted-zero payable is derived from the saved bill amount, not zero.
-  const useSavedPayable = Number.isFinite(rawSavedPayable)
-    && rawSavedPayable >= 0
-    && (rawSavedPayable > 0 || rawBaseTotal === 0);
+  // The cashier's calculateCeilingRoundOff() is authoritative for
+  // settlement: saved payable/round-off columns can be stale from older
+  // revisions, so always derive both from the saved bill total.
   const billTotalBeforeRounding = roundMoney(rawBaseTotal);
-  // Match the cashier's calculateCeilingRoundOff() exactly: round the
-  // bill to paise first, then ceil to the next whole rupee (not Math.round).
   const billTotalPaise = Math.max(0, Math.round(billTotalBeforeRounding * 100));
-  const grandTotalPayable = useSavedPayable
-    ? roundMoney(rawSavedPayable)
-    : (Math.ceil(billTotalPaise / 100) * 100) / 100;
+  const grandTotalPayable = (Math.ceil(billTotalPaise / 100) * 100) / 100;
   const roundOffAmount = roundMoney(grandTotalPayable - billTotalBeforeRounding);
 
   if (!hasBaseTotal
